@@ -30,17 +30,24 @@ template <class Event> struct Results {
     }
 };
 
-struct Monitor final : Video {
+struct Monitor : Video {
     Frame seen{};
     unsigned draws = 0;
     unsigned releases = 0;
     bool succeeds = true;
+    Desktop *poll_on_release = nullptr;
+    bool early_shutdown = false;
     bool draw(const Frame &frame) noexcept override {
         seen = frame;
         ++draws;
         return succeeds;
     }
-    void release() noexcept override { ++releases; }
+    void release() noexcept override {
+        if (poll_on_release) {
+            early_shutdown = poll_on_release->poll();
+        }
+        ++releases;
+    }
 };
 
 struct Fixture {
@@ -301,7 +308,7 @@ TEST_CASE("a stalled draw drops intermediate snapshots and preserves the newest"
         desk.poll();
     }
     CHECK(f.transfers.count == 20);
-    CHECK(window->dropped() == 19);
+    CHECK(window->undrawn_strip_snapshots() == 19);
     CHECK(desk.pump());
     CHECK(desk.pump());
     CHECK(video->draws == 1);
@@ -344,7 +351,7 @@ TEST_CASE("close during presentation drains loans before one shutdown") {
         CHECK(submit(i) == Status::ok);
         CHECK_FALSE(desk.poll());
     }
-    CHECK(window->dropped() == 3);
+    CHECK(window->undrawn_strip_snapshots() == 3);
     close_with_pending_work(desk, f, video);
     video.resume.set_value();
     presenter.join();
@@ -357,7 +364,7 @@ TEST_CASE("close during presentation drains loans before one shutdown") {
     CHECK_FALSE(desk.poll());
     CHECK(f.transfers.count == 6);
     CHECK(f.keys.count == 1);
-    CHECK(window->dropped() == 4);
+    CHECK(window->undrawn_strip_snapshots() == 4);
 }
 
 TEST_CASE("window close quit and failed draw each release video once") {
@@ -369,6 +376,7 @@ TEST_CASE("window close quit and failed draw each release video once") {
         REQUIRE(desk.screen.present(request(1), f.pattern, f.transfers.receiver()) == Status::ok);
         desk.poll();
         video->succeeds = false;
+        video->poll_on_release = &desk;
         SDL_Event event{};
         event.type = type;
         desk.event(event);
@@ -377,7 +385,164 @@ TEST_CASE("window close quit and failed draw each release video once") {
         CHECK_FALSE(desk.pump());
         CHECK(video->draws == (type == SDL_EVENT_FIRST ? 1 : 0));
         CHECK(video->releases == 1);
+        CHECK_FALSE(video->early_shutdown);
         CHECK(desk.poll());
         CHECK_FALSE(desk.poll());
     }
+}
+
+TEST_CASE("queued Escape survives a stall and keeps the original hold interval") {
+    struct Queued final : Monitor {
+        unsigned popped = 0;
+        bool poll_event(SDL_Event &input, std::uint64_t &ticks_ns) noexcept override {
+            if (popped == 2) {
+                return false;
+            }
+            input = key_event(SDL_SCANCODE_ESCAPE, popped == 0);
+            input.key.timestamp = popped == 0 ? 11'000'000'000ULL : 14'000'000'000ULL;
+            ticks_ns = 15'000'000'000ULL;
+            ++popped;
+            return true;
+        }
+    } video;
+    Fixture f;
+    auto window = std::make_unique<Window>(video);
+    Desktop desk(f.clock, f.pool, window.get());
+    REQUIRE(desk.buttons.next(request(1, 1, 6000000), f.keys.receiver()) == Status::ok);
+    f.clock.us = 5'000'000;
+    desk.pump();
+    desk.pump();
+    CHECK(video.popped == 1);
+    desk.poll();
+    CHECK(f.keys.last.result.status == Status::ok);
+    CHECK(f.keys.last.button == Button::primary);
+    CHECK(f.keys.last.edge == ButtonEdge::pressed);
+    CHECK(f.keys.last.observed_at.us == 1'000'000);
+    desk.pump();
+    CHECK(video.popped == 1);
+    REQUIRE(desk.buttons.next(request(2, 1, 6000000), f.keys.receiver()) == Status::ok);
+    desk.pump();
+    desk.poll();
+    CHECK(f.keys.count == 2);
+    CHECK(f.keys.last.result.status == Status::ok);
+    CHECK(f.keys.last.edge == ButtonEdge::released);
+    CHECK(f.keys.last.observed_at.us == 4'000'000);
+    desk.request_close();
+    CHECK_FALSE(desk.pump());
+    CHECK(desk.poll());
+}
+
+TEST_CASE("expose redraws the current snapshot without consuming a strip") {
+    Fixture f;
+    auto video = std::make_unique<Monitor>();
+    auto window = std::make_unique<Window>(*video);
+    Desktop desk(f.clock, f.pool, window.get());
+    REQUIRE(desk.screen.present(request(1), f.pattern, f.transfers.receiver()) == Status::ok);
+    desk.poll();
+    CHECK(desk.pump());
+    video->seen.pixels.fill(0);
+    SDL_Event event{};
+    event.type = SDL_EVENT_WINDOW_EXPOSED;
+    desk.event(event);
+    CHECK(desk.pump());
+    CHECK(desk.pump());
+    CHECK(video->draws == 2);
+    CHECK(video->seen.digest() == 0x2a80e407U);
+    CHECK(window->undrawn_strip_snapshots() == 0);
+    desk.request_close();
+    CHECK_FALSE(desk.pump());
+    CHECK(desk.poll());
+}
+
+TEST_CASE("undrawn snapshots count strips within one visual update") {
+    Fixture f;
+    auto video = std::make_unique<Monitor>();
+    auto window = std::make_unique<Window>(*video);
+    Desktop desk(f.clock, f.pool, window.get());
+    for (unsigned row = 0; row < 24; ++row) {
+        f.pattern.y = static_cast<std::uint16_t>(row * 2);
+        REQUIRE(desk.screen.present(request(row + 1), f.pattern, f.transfers.receiver()) ==
+                Status::ok);
+        desk.poll();
+    }
+    CHECK(desk.pump());
+    CHECK(video->draws == 1);
+    CHECK(window->undrawn_strip_snapshots() == 23);
+    desk.request_close();
+    CHECK_FALSE(desk.pump());
+    CHECK(desk.poll());
+}
+
+TEST_CASE("close from an owner callback requires a full drain pass") {
+    Fixture f;
+    Desktop desk(f.clock, f.pool);
+    Receiver<ButtonEvent> stop{&desk, [](void *context, const ButtonEvent &) noexcept {
+                                   static_cast<Desktop *>(context)->request_close();
+                               }};
+    REQUIRE(desk.buttons.next(request(1), stop) == Status::ok);
+    desk.buttons.key(Key::space, true);
+    CHECK_FALSE(desk.poll());
+    CHECK(desk.poll());
+    CHECK_FALSE(desk.poll());
+}
+
+struct ConcurrentVideo final : Video {
+    static constexpr unsigned updates = 128;
+    unsigned keys = 0;
+    unsigned draws = 0;
+    std::uint16_t last = 0;
+    bool ordered = true;
+
+    bool poll_event(SDL_Event &input, std::uint64_t &ticks_ns) noexcept override {
+        if (keys == updates) {
+            return false;
+        }
+        input = key_event(SDL_SCANCODE_UP, (++keys % 2) != 0);
+        ticks_ns = 0;
+        return true;
+    }
+    bool draw(const Frame &frame) noexcept override {
+        const auto first = frame.pixels[238 * Frame::width + 294];
+        ordered = ordered && first > last && frame.pixels.back() == first;
+        last = first;
+        ++draws;
+        return true;
+    }
+    void release() noexcept override {}
+};
+
+TEST_CASE("concurrent draws and button reads preserve strip and edge order") {
+    Fixture f;
+    ConcurrentVideo video;
+    auto window = std::make_unique<Window>(video);
+    Desktop desk(f.clock, f.pool, window.get());
+    REQUIRE(desk.buttons.next(request(1), f.keys.receiver()) == Status::ok);
+    std::atomic<bool> done{false};
+    std::thread presenter([&] {
+        while (!done.load()) {
+            desk.pump();
+        }
+        desk.pump();
+    });
+    for (std::uint16_t i = 1; i <= video.updates; ++i) {
+        std::memcpy(f.pixels.data() + 16, &i, sizeof(i));
+        std::memcpy(f.pixels.data() + 25, &i, sizeof(i));
+        CHECK(desk.screen.present(request(i), f.pattern, f.transfers.receiver()) == Status::ok);
+        do {
+            desk.poll();
+        } while (f.keys.count < i);
+        CHECK(f.keys.last.result.status == Status::ok);
+        CHECK(f.keys.last.edge == (i % 2 ? ButtonEdge::pressed : ButtonEdge::released));
+        if (i < video.updates) {
+            CHECK(desk.buttons.next(request(i + 1U), f.keys.receiver()) == Status::ok);
+        }
+    }
+    done.store(true);
+    presenter.join();
+    CHECK(video.ordered);
+    CHECK(video.last == video.updates);
+    CHECK(video.draws + window->undrawn_strip_snapshots() == video.updates);
+    desk.request_close();
+    CHECK_FALSE(desk.pump());
+    CHECK(desk.poll());
 }

@@ -12,6 +12,11 @@ from inventory import ROOT, git_paths
 
 POLICY = ROOT / "docs/quality/host.toml"
 TASK_ID = re.compile(r"FW-[0-9]{3}")
+SDL_BLOCK = '''option(MIKROBI_HOST_SDL "Enable SDL host drivers" OFF)
+if(MIKROBI_HOST_SDL)
+    find_package(SDL3 3.4.22 EXACT CONFIG REQUIRED)
+endif()'''
+SDL_HEADERS = {Path("third_party/sdl3/include/SDL3") / name for name in ("SDL.h", "SDL_audio.h")}
 
 
 def host_policy():
@@ -65,16 +70,14 @@ def audit_build_inputs(root, paths, vendor):
         if path.suffix == ".cmake" or path.name == "CMakeLists.txt":
             # Keep lines that could end a quoted or bracket argument begun earlier.
             content = re.sub(r"""(?m)^[ \t]*#[^"\\\]\n]*$""", "", (root / path).read_text())
-            # FW-060 permits one opt-in lookup of the locally installed, pinned SDL config.
-            if (path == Path("host/desktop/CMakeLists.txt")
-                    and Path("third_party/sdl3/include/SDL3/SDL.h") in vendor
-                    and host_policy()["vendor"]["sdl3"]["version"] == "3.4.22"):
-                content = re.sub(
-                    r"(?m)^if\(MIKROBI_HOST_SDL\)\n    find_package\(SDL3 3\.4\.22 EXACT CONFIG REQUIRED\)$",
-                    "", content, count=1,
-                )
+            # FW-059 and FW-060 share one optional package in their parent directory.
+            if (path == Path("host/CMakeLists.txt") and SDL_HEADERS <= vendor
+                    and host_policy()["vendor"].get("sdl3", {}).get("version") == "3.4.22"):
+                content = re.sub(r"(?m)^" + re.escape(SDL_BLOCK) + "$", "", content, count=1)
             if re.search(
-                r"\b(?:FetchContent\w*|ExternalProject\w*|execute_process|cmake_language)\s*\("
+                r'\b(?:set|option)\s*\(\s*(?:"|\[=*\[)?(?:(?:ENV|CACHE)\{)?'
+                r'(?:MIKROBI_HOST_SDL|SDL3_DIR|SDL3_ROOT)\b'
+                r"|\b(?:FetchContent\w*|ExternalProject\w*|execute_process|cmake_language)\s*\("
                 r"|\bfile\s*\(\s*(?:DOWNLOAD|UPLOAD)\b"
                 r"|\bfind_(?:package|library|program|path|file)\s*\((?!\s*(?:Python3|Threads)\b)",
                 content, flags=re.IGNORECASE,

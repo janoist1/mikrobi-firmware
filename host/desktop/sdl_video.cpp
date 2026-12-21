@@ -3,6 +3,7 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_render.h>
+#include <SDL3/SDL_timer.h>
 
 namespace mikrobi::desktop {
 
@@ -27,11 +28,15 @@ bool SdlVideo::open() noexcept {
 
 bool SdlVideo::step(Desktop &desktop) noexcept {
     MIKROBI_REQUIRE(initialized_);
-    SDL_Event event{};
-    for (unsigned i = 0; i < 64 && SDL_PollEvent(&event); ++i) {
-        desktop.event(event);
-    }
     return desktop.pump();
+}
+
+bool SdlVideo::poll_event(SDL_Event &input, std::uint64_t &ticks_ns) noexcept {
+    if (!SDL_PollEvent(&input)) {
+        return false;
+    }
+    ticks_ns = SDL_GetTicksNS();
+    return true;
 }
 
 bool SdlVideo::draw(const Frame &frame) noexcept {

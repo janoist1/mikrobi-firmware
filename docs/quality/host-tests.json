@@ -62,7 +62,12 @@
     "desktop::button reads fence old edges and report overruns",
     "desktop::a stalled draw drops intermediate snapshots and preserves the newest",
     "desktop::close during presentation drains loans before one shutdown",
-    "desktop::window close quit and failed draw each release video once"
+    "desktop::window close quit and failed draw each release video once",
+    "desktop::queued Escape survives a stall and keeps the original hold interval",
+    "desktop::expose redraws the current snapshot without consuming a strip",
+    "desktop::undrawn snapshots count strips within one visual update",
+    "desktop::close from an owner callback requires a full drain pass",
+    "desktop::concurrent draws and button reads preserve strip and edge order"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",

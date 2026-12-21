@@ -9,7 +9,8 @@ struct SDL_Texture;
 
 namespace mikrobi::desktop {
 
-// Main thread only. Open before binding a Window. Call step on that thread until false.
+// Main thread only. Open before binding a Window. The caller must pace step until
+// it returns false. It never waits for events. A failed draw closes the desktop.
 // Own just the video subsystem reference. Composition owns process-wide SDL shutdown.
 class SdlVideo final : public Video {
   public:
@@ -20,6 +21,7 @@ class SdlVideo final : public Video {
 
     bool open() noexcept;
     bool step(Desktop &desktop) noexcept;
+    bool poll_event(SDL_Event &input, std::uint64_t &ticks_ns) noexcept override;
     bool draw(const Frame &frame) noexcept override;
     void release() noexcept override;
 

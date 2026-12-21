@@ -58,6 +58,11 @@ if(BUILD_TESTING)
     doctest_discover_tests(hal_test TEST_PREFIX "hal::" PROPERTIES TIMEOUT 20)
 endif()
 
+option(MIKROBI_HOST_SDL "Enable SDL host drivers" OFF)
+if(MIKROBI_HOST_SDL)
+    find_package(SDL3 3.4.22 EXACT CONFIG REQUIRED)
+endif()
+
 if(TARGET mikrobi::hal)
     add_subdirectory(desktop)
 endif()

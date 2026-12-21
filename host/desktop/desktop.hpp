@@ -40,6 +40,9 @@ struct PixelPool {
 class Video {
   public:
     virtual ~Video() = default;
+    // On success sample SDL's nanosecond clock after dequeue. Only the producer
+    // polls events. Leave queued events with SDL until the owner re-arms a read.
+    virtual bool poll_event(SDL_Event &, std::uint64_t &) noexcept { return false; }
     virtual bool draw(const Frame &frame) noexcept = 0;
     virtual void release() noexcept = 0;
 };
@@ -49,13 +52,15 @@ class Video {
 class Window {
   public:
     explicit Window(Video &video) noexcept : video_(video) {}
-    std::uint64_t dropped() const noexcept { return dropped_.load(); }
+    // One snapshot per HAL strip, with no visual frame boundary. Count superseded
+    // snapshots, failed initial draws and the unread snapshot discarded on close.
+    std::uint64_t undrawn_strip_snapshots() const noexcept { return undrawn_.load(); }
 
   private:
     friend class Desktop;
     friend class Screen;
     void publish(const Frame &frame) noexcept;
-    bool draw() noexcept;
+    bool draw(bool exposed) noexcept;
     void release() noexcept;
     // Owner after main-thread release. Account for the last unread publication.
     void discard() noexcept;
@@ -66,7 +71,7 @@ class Window {
     unsigned writer_ = 0;
     unsigned reader_ = 1;
     std::atomic<unsigned> middle_{2};
-    std::atomic<std::uint64_t> dropped_{0};
+    std::atomic<std::uint64_t> undrawn_{0};
 };
 
 namespace detail {
@@ -136,11 +141,15 @@ class Keyboard final : public hal::Buttons {
     void cancel(hal::Generation through) noexcept override;
 
     // One producer (script OR window). Repeats and duplicate transitions have no effect.
-    // Only edges after next count. Two edges before poll signal HAL input overrun.
-    void key(Key code, bool down, bool repeat = false) noexcept;
-    void release_all() noexcept;
+    // Scripts re-arm immediately after poll. Two injected edges on one read report
+    // overrun. SDL leaves subsequent events queued through the gap before next().
+    void key(Key code, bool down, bool repeat = false, std::uint64_t age_us = 0) noexcept;
+    void release_all(std::uint64_t age_us = 0) noexcept;
 
   private:
+    friend class Desktop;
+    // Only successful next() advances consumed_, including after terminal delivery.
+    bool unread() const noexcept { return written_.load() != consumed_.load(); }
     detail::Pending<hal::ButtonEvent> pending_;
     const hal::MonotonicClock &clock_;
     bool primary_held() const noexcept;
@@ -158,6 +167,7 @@ class Desktop {
     std::atomic<bool> closing_{false};
     std::atomic<bool> released_{false};
     bool shutdown_ = false;
+    bool exposed_ = false;
     Window *window_;
 
   public:
@@ -166,9 +176,11 @@ class Desktop {
     Screen screen;
     Keyboard buttons;
 
-    void event(const SDL_Event &input) noexcept;
+    // Pass SDL_GetTicksNS at dequeue. Zero keeps synthetic events on the injected clock.
+    void event(const SDL_Event &input, std::uint64_t ticks_ns = 0) noexcept;
     void request_close() noexcept { closing_.store(true); }
-    // Pump through false. Main-thread resources are then released exactly once.
+    // A failed draw requests desktop shutdown, just like a close event. Pump through
+    // false. Main-thread resources are then released exactly once.
     bool pump() noexcept;
     // Poll through true. This one-shot shutdown event follows all terminal callbacks
     // and video release. The owner never waits for a stalled presenter.

@@ -216,29 +216,45 @@ class GatePolicyTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid vendor approval"):
             vendor_files(policy={"vendor": {"doctest": {**entry, "task": "other"}}})
 
-    def test_desktop_sdl_lookup_requires_guard_pin_and_vendor(self):
-        desktop = Path("host/desktop/CMakeLists.txt")
-        vendor = {Path("third_party/sdl3/include/SDL3/SDL.h")}
+    def test_only_pinned_opt_in_host_sdl_lookup_is_approved(self):
+        option = 'option(MIKROBI_HOST_SDL "Enable SDL host drivers" OFF)\n'
         lookup = "find_package(SDL3 3.4.22 EXACT CONFIG REQUIRED)"
-        guarded = f"if(MIKROBI_HOST_SDL)\n    {lookup}\nendif()\n"
+        block = option + f"if(MIKROBI_HOST_SDL)\n    {lookup}\nendif()\n"
+        host = Path("host/CMakeLists.txt")
+        other = Path("host/desktop/CMakeLists.txt")
+        header = Path("third_party/sdl3/include/SDL3/SDL.h")
+        audio = header.with_name("SDL_audio.h")
+        vendor = {header, audio}
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            (root / desktop.parent).mkdir(parents=True)
-            (root / desktop).write_text(guarded)
-            audit_build_inputs(root, [desktop], vendor)
-            for path, text, approved in (
-                (desktop, guarded, set()),
-                (Path("CMakeLists.txt"), guarded, vendor),
-                (desktop, lookup, vendor),
-                (desktop, guarded.replace("3.4.22", "3.4.21"), vendor),
-                (desktop, guarded.replace("EXACT ", ""), vendor),
-                (desktop, guarded + "find_package(Other)", vendor),
-                (desktop, guarded.replace("find_package", "find_library"), vendor),
+            (root / other.parent).mkdir(parents=True)
+            for path, text, files in (
+                (host, block, {header}), (host, block, {audio}),
+                (other, block, vendor), (other, block.removeprefix(option), vendor),
+                (host, block.removeprefix(option), vendor),
+                (host, block.replace("OFF", "ON"), vendor),
+                (host, block.replace("if(MIKROBI_HOST_SDL)", "if(TRUE)"), vendor),
+                (host, lookup, vendor),
+                (host, block.replace("3.4.22", "3.4.21"), vendor),
+                (host, block.replace("EXACT ", ""), vendor),
+                (host, block.replace("find_package", "find_library"), vendor),
+                (host, block + lookup, vendor), (host, block * 2, vendor),
+                (host, block + "find_package(Other)", vendor),
+                (host, "set(MIKROBI_HOST_SDL ON)\n" + block, vendor),
+                (host, block + option, vendor),
+                (host, 'set(SDL3_DIR "fixture")\n' + block, vendor),
+                (other, 'SET ( "SDL3_ROOT" fixture)', vendor),
+                (other, "set(ENV{SDL3_DIR} fixture)", vendor),
             ):
-                with self.subTest(path=path, text=text):
+                with self.subTest(path=path, text=text, files=files):
                     (root / path).write_text(text)
                     with self.assertRaisesRegex(ValueError, "undeclared CMake dependency"):
-                        audit_build_inputs(root, [path], approved)
+                        audit_build_inputs(root, [path], files)
+            (root / host).write_text(block)
+            with patch("toolchain.host_policy", return_value={"vendor": {"sdl3": {"version": "3.4.21"}}}):
+                with self.assertRaisesRegex(ValueError, "undeclared CMake dependency"):
+                    audit_build_inputs(root, [host], vendor)
+            audit_build_inputs(root, [host], vendor)
 
     def test_notice_declarations_cover_supported_platforms(self):
         entry = load("docs/quality/dependencies.toml")["packages"]["pyyaml"]

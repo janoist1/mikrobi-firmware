@@ -29,14 +29,14 @@ void Window::publish(const Frame &frame) noexcept {
     const auto previous = middle_.exchange(writer_ | ready);
     writer_ = previous & ~ready;
     if ((previous & ready) != 0) {
-        ++dropped_;
+        ++undrawn_;
     }
     MIKROBI_ENSURE(writer_ < frames_.size());
 }
 
-bool Window::draw() noexcept {
+bool Window::draw(bool exposed) noexcept {
     if ((middle_.load() & ready) == 0) {
-        return true;
+        return !exposed || video_.draw(frames_[reader_]);
     }
     // Only the reader can clear ready. A racing publish can only replace the snapshot.
     const auto latest = middle_.exchange(reader_);
@@ -47,7 +47,7 @@ bool Window::draw() noexcept {
         return false;
     }
     if (!video_.draw(frames_[reader_])) {
-        ++dropped_;
+        ++undrawn_;
         return false;
     }
     return true;
@@ -57,7 +57,7 @@ void Window::release() noexcept { video_.release(); }
 
 void Window::discard() noexcept {
     if ((middle_.fetch_and(~ready) & ready) != 0) {
-        ++dropped_;
+        ++undrawn_;
     }
 }
 
@@ -185,7 +185,7 @@ bool Keyboard::primary_held() const noexcept {
            held_[static_cast<std::size_t>(Key::escape)];
 }
 
-void Keyboard::key(Key code, bool down, bool repeat) noexcept {
+void Keyboard::key(Key code, bool down, bool repeat, std::uint64_t age_us) noexcept {
     const auto index = static_cast<std::size_t>(code);
     if (repeat || index >= held_.size() || held_[index] == down) {
         return;
@@ -205,15 +205,17 @@ void Keyboard::key(Key code, bool down, bool repeat) noexcept {
     // while poll reads it. Unsigned subtraction also covers counter wrap.
     const auto end = written_.load();
     if (end - consumed_.load() < edges_.size()) {
+        const auto now = clock_.now().us;
+        const hal::MonotonicTime observed{now - std::min(now, age_us)};
         edges_[end % edges_.size()] = {
-            {}, clock_.now(), button, down ? ButtonEdge::pressed : ButtonEdge::released};
+            {}, observed, button, down ? ButtonEdge::pressed : ButtonEdge::released};
         written_.store(end + 1U);
     }
 }
 
-void Keyboard::release_all() noexcept {
+void Keyboard::release_all(std::uint64_t age_us) noexcept {
     for (std::size_t i = 0; i < held_.size(); ++i) {
-        key(static_cast<Key>(i), false);
+        key(static_cast<Key>(i), false, false, age_us);
     }
 }
 
@@ -236,27 +238,42 @@ void Keyboard::poll() noexcept {
     }
 }
 
-void Desktop::event(const SDL_Event &input) noexcept {
+void Desktop::event(const SDL_Event &input, std::uint64_t ticks_ns) noexcept {
+    // The SDL and HAL clock origins can differ. Only elapsed time crosses domains.
+    const auto age_us = [ticks_ns](std::uint64_t stamp) {
+        return (ticks_ns - std::min(ticks_ns, stamp)) / 1000;
+    };
     if (input.type == SDL_EVENT_QUIT || input.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
         request_close();
+    } else if (input.type == SDL_EVENT_WINDOW_EXPOSED) {
+        exposed_ = true;
     } else if (input.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
-        buttons.release_all();
+        buttons.release_all(age_us(input.window.timestamp));
     } else if (input.type == SDL_EVENT_KEY_DOWN || input.type == SDL_EVENT_KEY_UP) {
         constexpr std::array codes{SDL_SCANCODE_SPACE, SDL_SCANCODE_RETURN, SDL_SCANCODE_ESCAPE,
                                    SDL_SCANCODE_UP, SDL_SCANCODE_DOWN};
         const auto it = std::find(codes.begin(), codes.end(), input.key.scancode);
         if (it != codes.end()) {
             buttons.key(static_cast<Key>(it - codes.begin()), input.type == SDL_EVENT_KEY_DOWN,
-                        input.key.repeat);
+                        input.key.repeat, age_us(input.key.timestamp));
         }
     }
 }
 
 bool Desktop::pump() noexcept {
     MIKROBI_REQUIRE(window_ != nullptr);
-    if (!closing_.load() && !window_->draw()) {
+    SDL_Event input{};
+    std::uint64_t ticks_ns = 0;
+    for (unsigned i = 0; i < 64 && !closing_.load() && !buttons.unread(); ++i) {
+        if (!window_->video_.poll_event(input, ticks_ns)) {
+            break;
+        }
+        event(input, ticks_ns);
+    }
+    if (!closing_.load() && !window_->draw(exposed_)) {
         request_close();
     }
+    exposed_ = false;
     if (!closing_.load()) {
         return true;
     }
