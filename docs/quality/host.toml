@@ -1,0 +1,27 @@
+# Bootstrap host dependency approval, FW-049.
+[tools]
+cppcheck = { version = "2.23.0", url = "https://github.com/cppcheck-opensource/cppcheck/archive/refs/tags/2.23.0.tar.gz", sha256 = "ea25fe22db2b8570f8a08b38ffd1d669ef08428a84e64a22089e5a9c5a1d17b6", license = "GPL-3.0-or-later", notice = "COPYING", bundled = "tinyxml2 (Zlib), picojson (BSD-2-Clause)" }
+clang = { license = "Apache-2.0 WITH LLVM-exception", notice = "LLVM and compiler-rt LICENSE.TXT, or Xcode and Apple SDK terms" }
+
+[profiles.darwin]
+compiler = ["Apple clang version 15.0", "Apple clang version 17.0"]
+sdk = ["14.5", "15.5"]
+# A different compiler/SDK pair requires an exact-banner, exact-SDK exception with task, reviewer and rationale.
+[profiles.linux]
+compiler = ["Ubuntu clang version 18.1.3", "Ubuntu clang version 18.1.8"]
+sdk = []
+
+[portable]
+"components/gate_smoke" = []
+
+[vendor.doctest]
+version = "2.4.12"
+url = "https://github.com/doctest/doctest/tree/v2.4.12"
+license = "MIT"
+notice = "third_party/doctest/LICENSE.txt"
+task = "FW-049"
+[vendor.doctest.files]
+"third_party/doctest/LICENSE.txt" = "0fe0b331fa1513dcce8604ff1fa925f32d1cea17d8aeb1c2471fad40d291adc5"
+"third_party/doctest/doctest.cmake" = "671d9715e33e84a990a55a145a120b8e5d47583cbf84595dfe133e3b853bc4d1"
+"third_party/doctest/doctestAddTests.cmake" = "68ff6641f7fed897e8579be58b96d01cd5a3cae3abe9ecb185e2d0a94ff7cce2"
+"third_party/doctest/doctest.h" = "94029a7d32da24a56249658147dbd2b33ff0b9ed665295cbbaf19aafff5b0ced"

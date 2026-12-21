@@ -1,0 +1,16 @@
+[project]
+name = "mikrobi-firmware-tools"
+version = "0.0.0"
+requires-python = "==3.12.12"
+
+[dependency-groups]
+dev = [
+    "clang-format==21.1.0",
+    "clang-tidy==21.1.0",
+    "cmake==3.31.6",
+    "ninja==1.11.1.4",
+    "pyyaml==6.0.3",
+]
+
+[tool.uv]
+package = false

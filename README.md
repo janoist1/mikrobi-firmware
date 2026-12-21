@@ -1,6 +1,6 @@
 # Mikrobi firmware
 
-A new client for the current ai-chatbot-t25s prototype. Phase 1 replaces the xiaozhi fork in daily household use with our firmware and [our server](../mikrobi-server/README.md). Success requires Hungarian voice and feature parity, measured reductions in latency and local boot time, more free internal RAM and proven two-slot recovery. Every part must pass its [10/10 scorecard gate](docs/SCORECARD.md). This checkout is a plan. It has no buildable firmware yet.
+A new client for the current ai-chatbot-t25s prototype. Phase 1 replaces the xiaozhi fork in daily household use with our firmware and [our server](../mikrobi-server/README.md). Success requires Hungarian voice and feature parity, measured reductions in latency and local boot time, more free internal RAM and proven two-slot recovery. Every part must pass its [10/10 scorecard gate](docs/SCORECARD.md). This checkout includes the host quality-gate smoke target. The sim robot and ESP-IDF application are planned.
 
 ## Technology
 
@@ -13,6 +13,17 @@ Use one portable C++ core with a thin HAL and two targets. Start with the [macOS
 - [Tasks](docs/TASKS.md) and [schedule](docs/SCHEDULE.md) define AI effort, owner time and board windows. The [joint schedule](../mikrobi-server/docs/SCHEDULE.md#start-together) assigns the first four sessions.
 - The server repository owns the [wire contract](../mikrobi-server/docs/PROTOCOL.md), [shared PR tasks](../mikrobi-server/docs/TASKS.md), [measurement rules and rollback](../mikrobi-server/docs/MIGRATION.md).
 - Read [agent rules](AGENTS.md) before work. Keep both repositories as siblings for these links.
+
+## Run the quality gates
+
+Use CPython 3.12.12, uv 0.9.13, cppcheck 2.23.0 and a reviewed Clang toolchain with the host sanitizer runtimes. The gate installs CMake, Ninja and the LLVM lint tools from the lock. The hosted uv wheel bootstrap is also available locally.
+
+```sh
+python3.12 -m pip install --only-binary=:all: --require-hashes -r docs/quality/uv-bootstrap.txt
+tools/ci.sh
+```
+
+The script runs the debug ASan/UBSan, optimized release and TSan presets in separate build directories. Run `tools/ci.sh --fast` for pre-commit checks. [Host toolchain](docs/quality/host.toml) · [Gate proof](docs/quality/GATE_PROOF.md)
 
 ## Planned layout
 

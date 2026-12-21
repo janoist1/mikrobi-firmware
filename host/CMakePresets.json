@@ -1,0 +1,50 @@
+{
+  "version": 5,
+  "configurePresets": [
+    {
+      "name": "host-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/../build/${presetName}",
+      "cacheVariables": {
+        "BUILD_TESTING": "ON",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "CMAKE_MAKE_PROGRAM": "${sourceDir}/../.venv/bin/ninja"
+      }
+    },
+    {
+      "name": "host-debug",
+      "inherits": "host-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "MIKROBI_SANITIZER": "address,undefined"
+      }
+    },
+    {
+      "name": "host-tsan",
+      "inherits": "host-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "MIKROBI_SANITIZER": "thread"
+      }
+    },
+    {
+      "name": "host-release",
+      "inherits": "host-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "MIKROBI_SANITIZER": ""
+      }
+    }
+  ],
+  "buildPresets": [
+    {"name": "host-debug", "configurePreset": "host-debug"},
+    {"name": "host-tsan", "configurePreset": "host-tsan"},
+    {"name": "host-release", "configurePreset": "host-release"}
+  ],
+  "testPresets": [
+    {"name": "host-debug", "configurePreset": "host-debug", "execution": {"noTestsAction": "error"}},
+    {"name": "host-tsan", "configurePreset": "host-tsan", "execution": {"noTestsAction": "error"}},
+    {"name": "host-release", "configurePreset": "host-release", "execution": {"noTestsAction": "error"}}
+  ]
+}

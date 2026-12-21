@@ -162,7 +162,9 @@ Provide scripted HAL test doubles for monotonic time, I2S, flash, radio and peer
 
 **Needs** FW-058, FW-050, PR-005 · **Lane** CI
 
-**Own** `.github/workflows/firmware.yml`, `tools/quality/`
+**Own** `.github/workflows/ci.yml`, `tools/ci.sh`, `tools/gates/`, gate configuration and smoke targets.
+
+**Status** Host gate infrastructure delivered early by owner request. FW-058, FW-050 and PR-005 remain prerequisites for the real core, harness and wire checks. Replace the smoke source manifest and register the headless, golden, conformance and stack suites as their owners land them. FW-066 enables the target job and freezes per-profile map ceilings. Hosted runs and different-model approval remain open. [Gate proof](quality/GATE_PROOF.md)
 
 Run the locked [host quality commands](QUALITY.md#required-ci-on-every-commit), including the CMake/CTest sanitizer matrix, static analysis and dependency allow-list. Register FW-068 stack checks when available. Register the FW-062 headless scenario, FW-063 golden audio and PR-017 conformance jobs as required when their runners land. FW-066 owns the IDF matrix.
 

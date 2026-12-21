@@ -1,0 +1,343 @@
+"""Regression cases for authored inputs, build coverage, and review bypasses."""
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/gates"))
+from dependencies import load, validate_actions, validate_artifacts, validate_installation, validate_terms
+from host_tests import check_runtime, verify_inventory, verify_results
+from inventory import ROOT, Source, classify, size_check, source_kind
+from source import (
+    WARNING_FLAGS, Compile, allowed_headers, check_flags, check_pragma, check_suppressions, directives,
+    header_profile, include_search, portable_include, reconcile, validate_deps,
+)
+from toolchain import audit_build_inputs, vendor_files, verify_platform
+
+
+class GatePolicyTest(unittest.TestCase):
+    def test_repository_classification_and_line_budget(self):
+        for name in ("src/session.cpp", "components/session/session.cpp"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "unclassified source"):
+                classify(Path(name), ".cpp")
+        self.assertEqual(classify(Path("host/audio/device.cpp"), ".cpp"), "host-platform")
+        self.assertEqual(classify(Path("host/audio/device.h"), ".h"), "host-platform")
+        for name in ("host/cmake/portable.cmake", "components/gate_smoke/kernel.C", "components/gate_smoke/filter.inl",
+                     "components/gate_smoke/parser.inc", "tools/audio_helper.cpp", "CMakeLists.txt"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                path = Path(name)
+                (root / path.parent).mkdir(parents=True, exist_ok=True)
+                (root / path).write_bytes(b"// fixture\n" * 600)
+                kind = source_kind(root, path)
+                self.assertTrue(kind)
+                source = Source(path, classify(path, kind))
+                size_check(root, [source])
+                (root / path).write_bytes(b"// fixture\n" * 601)
+                with self.assertRaisesRegex(ValueError, "601 physical lines"):
+                    size_check(root, [source])
+                (root / path).write_bytes(b"// fixture\r" * 601)
+                with self.assertRaisesRegex(ValueError, "use LF"):
+                    size_check(root, [source])
+
+    def test_compile_database_requires_all_and_only_expected_sources(self):
+        expected = {ROOT / "core.cpp": "portable", ROOT / "test.cpp": "test"}
+        entry = {"directory": str(ROOT), "file": "core.cpp", "command": "clang++ -c core.cpp"}
+        with self.assertRaisesRegex(ValueError, "missing: .*test.cpp"):
+            reconcile([entry], expected)
+        with self.assertRaisesRegex(ValueError, "unexpected: .*platform.cpp"):
+            reconcile([entry, {**entry, "file": "platform.cpp"}], expected)
+        with self.assertRaisesRegex(ValueError, "duplicate compiled TU"):
+            reconcile([entry, entry], expected)
+
+    def test_portable_header_spelling_and_resolution(self):
+        compiler = os.environ.get("CXX", "clang++")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp).resolve()
+            unit = path / "core.cpp"
+            flags = ("-std=c++17", "-I", str(path))
+            search = include_search(compiler, flags, path, "c++")
+            _, roots = include_search(compiler, (), path, "c++")
+            prefix = "constexpr int kHz = 16'000;\n// ' /*\n"
+            for body in ("#if 0\n#include <unistd.h>\n#endif", "%:include <unistd.h>",
+                         "#include_next <cstdint>", "#include HEADER",
+                         '#include "../unapproved.hpp"'):
+                with self.subTest(body=body), self.assertRaisesRegex(ValueError, "forbidden portable"):
+                    unit.write_text(prefix + body + "\n// */\n")
+                    for directive in directives(unit, compiler, "c++"):
+                        portable_include(unit, directive, search, set(), roots)
+            for name in ("netdb.h", "syslog.h", "zlib.h", "dispatch/dispatch.h",
+                         "os/log.h", "SDL2/SDL.h", "./stdint.h"):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "forbidden portable"):
+                    portable_include(unit, f"include <{name}>")
+            unit.write_text(prefix + "#\\\npragma clang diagnostic ignored \"-Wconversion\"\n")
+            with self.assertRaisesRegex(ValueError, "diagnostic pragma"):
+                for directive in directives(unit, compiler, "c++"):
+                    check_pragma(unit, directive)
+            header = path / "hal" / "storage.hpp"
+            header.parent.mkdir()
+            header.touch()
+            with self.assertRaisesRegex(ValueError, "forbidden portable"):
+                portable_include(unit, 'include "hal/storage.hpp"', search, set(), roots)
+            with self.assertRaisesRegex(ValueError, "forbidden portable"):
+                portable_include(unit, 'include "hal/storage.hpp"', search, set(), (path,))
+            unit.write_text(
+                "constexpr int kRate = 16'000;\n/*\n#include <freertos/FreeRTOS.h>\n*/\n"
+                "// Don't change\n#include <stdint.h>\n"
+                '#include \\\n "hal/storage.hpp"\n#include <variant>\n#include <cstdint>\n#include <atomic>\n'
+            )
+            for directive in directives(unit, compiler, "c++"):
+                portable_include(unit, directive, search, {header}, roots)
+
+            (path / "cstdint").touch()
+            unit.write_text("#include <cstdint>\n")
+            with self.assertRaisesRegex(ValueError, "forbidden portable"):
+                portable_include(unit, "include <cstdint>", search, {path / "cstdint"}, roots)
+            dependencies = subprocess.check_output(
+                [compiler, "-I", path, "-M", "-MT", "gate", unit], text=True,
+            )
+            with self.assertRaisesRegex(ValueError, "nonportable resolved dependency cstdint"):
+                validate_deps(dependencies, path, set(), roots, unit)
+        a, b, c = map(Path, ("components/a", "components/b", "components/c"))
+        headers = {ROOT / component / "fixture.hpp" for component in (a, b, c)}
+        edges = {a: {b}, b: {c}, c: set()}
+        self.assertEqual(allowed_headers(a / "core.cpp", headers, edges),
+                         {ROOT / component / "fixture.hpp" for component in (a, b)})
+        self.assertEqual(allowed_headers(a / "core.cpp", headers, edges, transitive=True), headers)
+
+    def test_c11_trigraphs_in_source_and_header(self):
+        compiler = os.environ.get("CC", "clang")
+        with tempfile.TemporaryDirectory() as temp:
+            owner = ROOT / "components/gate_smoke"
+            candidates = {owner / "core.c"}
+            profile = Compile(owner / "core.c", owner, [compiler, "-std=c11"])
+            unit = Path(temp) / "fixture.c"
+            header = owner / "fixture.h"
+            _, language = header_profile(header, owner, {profile.path: profile},
+                                         [candidates], {}, None, "host-debug")
+            self.assertEqual(language, "c")
+            for path, lang in ((unit, "c"), (unit.with_suffix(".h"), language)):
+                path.write_text('??=pragma clang diagnostic ignored "-Wconversion"\n')
+                with self.assertRaisesRegex(ValueError, "diagnostic pragma"):
+                    for directive in directives(path, compiler, lang):
+                        check_pragma(path, directive)
+                path.write_text("#if 0\n??=include <unistd.h>\n#endif\n")
+                with self.assertRaisesRegex(ValueError, "forbidden portable"):
+                    for directive in directives(path, compiler, lang):
+                        portable_include(path, directive)
+                path.write_text("??=define FIXTURE 1\n")
+                result = subprocess.run([compiler, "-std=c11", "-Werror=trigraphs", "-x", lang,
+                                         "-fsyntax-only", path], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("[-Werror,-Wtrigraphs]", result.stderr)
+
+    def test_effective_warning_language_and_sanitizer_flags(self):
+        flags = ["clang++", *sorted(WARNING_FLAGS),
+                 "-DNDEBUG", "-fno-exceptions", "-fno-rtti", "-std=c++17"]
+        missing = [flag for flag in flags if flag != "-Werror=trigraphs"]
+        with self.assertRaisesRegex(ValueError, "warning flags"):
+            check_flags(Compile(ROOT / "fixture.cpp", ROOT, missing), "portable", "host-release")
+        for option, message in (
+            ("-w", "warning flags"), ("-Wno-error", "warning flags"),
+            ("-fexceptions", "disable exceptions"), ("-frtti", "disable exceptions"),
+            ("-fno-sanitize=all", "sanitizer flags"), ("-UNDEBUG", "NDEBUG"),
+            ("--system-header-prefix=components", "warning flags"), ("-std=gnu++17", "expected -std"),
+            ("-ansi", "warning flags"), ("--std=gnu++17", "expected -std"),
+        ):
+            with self.subTest(option=option), self.assertRaisesRegex(ValueError, message):
+                check_flags(Compile(ROOT / "fixture.cpp", ROOT, flags + [option]),
+                            "portable", "host-release")
+        with self.assertRaisesRegex(ValueError, "expected -std=c11"):
+            check_flags(Compile(ROOT / "fixture.c", ROOT, flags), "portable", "host-release")
+
+    def test_vendor_system_paths_and_owning_target_header_profiles(self):
+        flags = ["clang++", *sorted(WARNING_FLAGS), "-DNDEBUG", "-std=c++17"]
+        approved = ROOT / "third_party/fixture/include"
+        owner = ROOT / "host/desktop"
+        headless = Compile(owner / "headless.cpp", ROOT, flags)
+        desktop = Compile(owner / "desktop.cpp", ROOT, [*flags, "-isystem", str(approved)])
+        check_flags(desktop, "host-platform", "host-release", {approved})
+        with self.assertRaisesRegex(ValueError, "unapproved system include"):
+            check_flags(desktop, "host-platform", "host-release", {approved.parent})
+        header = owner / "screen.hpp"
+        compiled = {tu.path: tu for tu in (headless, desktop)}
+        targets = [{headless.path}, {desktop.path, header}]
+        (item,), lang = header_profile(header, owner, compiled, targets, {}, None, "host-release")
+        self.assertEqual(lang, "c++")
+        self.assertIn(str(approved), item.command)
+        with self.assertRaisesRegex(ValueError, "unique owning target"):
+            header_profile(header, owner, compiled, [{headless.path}, {desktop.path}], {}, None, "host-release")
+        owner = ROOT / "components/fixture"
+        (item,), _ = header_profile(owner / "include/fixture/api.hpp", owner, {}, [],
+                                    {"CXX": "clang++"}, None, "host-release")
+        self.assertIn(str(owner / "include"), item.command)
+
+    def test_dependency_mismatches_and_new_acquisition(self):
+        policy = load("docs/quality/dependencies.toml")
+        entry = policy["packages"]["clang-format"]
+        with self.assertRaisesRegex(ValueError, "license disagrees"):
+            validate_terms("clang-format", {**entry, "license": "MIT"})
+        with self.assertRaisesRegex(ValueError, "unknown notice platform"):
+            validate_terms("clang-format", {**entry, "notices": {"macos:LICENSE": []}})
+        with self.assertRaisesRegex(ValueError, "installed distribution mismatch"):
+            validate_installation(policy, [], "mikrobi-firmware-tools", "darwin")
+        package = next(p for p in load("uv.lock")["package"] if p["name"] == "clang-format")
+        package["wheels"][0]["hash"] = "sha256:" + "f" * 64
+        with self.assertRaisesRegex(ValueError, "artifact inventory differs"):
+            validate_artifacts(package, entry)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path("CMakeLists.txt")
+            (Path(temp) / path).write_text("# FetchContent_Declare(other GIT_REPOSITORY fixture)")
+            audit_build_inputs(Path(temp), [path], set())
+            (Path(temp) / path).write_text("FetchContent_Declare(other GIT_REPOSITORY fixture)")
+            with self.assertRaisesRegex(ValueError, "undeclared CMake dependency"):
+                audit_build_inputs(Path(temp), [path], set())
+        with self.assertRaisesRegex(ValueError, "unapproved Clang"):
+            verify_platform({"compiler": ["reviewed"], "sdk": []}, "other", "")
+        profile = {"compiler": ["Apple clang version 17.0"], "sdk": ["15.5"]}
+        verify_platform(profile, "Apple clang version 17.0.2 (clang-synthetic)", "15.5")
+        with self.assertRaisesRegex(ValueError, "unapproved macOS SDK"):
+            verify_platform(profile, "Apple clang version 17.0.2 (clang-synthetic)", "15.2")
+        exception = {"compiler": "Apple clang version 18.1.0 (clang-synthetic)",
+                     "sdk": "16.2", "task": "FW-049", "reviewer": "synthetic",
+                     "rationale": "synthetic exception"}
+        profile["exception"] = exception
+        verify_platform(profile, exception["compiler"], exception["sdk"])
+        exception["reviewer"] = ""
+        with self.assertRaisesRegex(ValueError, "unapproved Clang"):
+            verify_platform(profile, exception["compiler"], exception["sdk"])
+        policy = load("docs/quality/host.toml")
+        entry = policy["vendor"]["doctest"]
+        vendor_files(policy={"vendor": {"doctest": {**entry, "task": "FW-003"}}})
+        with self.assertRaisesRegex(ValueError, "invalid vendor approval"):
+            vendor_files(policy={"vendor": {"doctest": {**entry, "task": "other"}}})
+
+    def test_notice_declarations_cover_supported_platforms(self):
+        entry = load("docs/quality/dependencies.toml")["packages"]["pyyaml"]
+        checksums = entry["notices"]["licenses/LICENSE"]
+        for prefix, missing in (("mac", "linux"), ("linux", "mac")):
+            notices = {f"{prefix}:licenses/LICENSE": checksums}
+            with self.assertRaisesRegex(ValueError, f"missing notice declarations for .*{missing}"):
+                validate_terms("fixture", {**entry, "notices": notices})
+        mac_only = {"mac:licenses/LICENSE": checksums}
+        validate_terms("fixture", {**entry, "platform": "darwin", "notices": mac_only})
+        with self.assertRaisesRegex(ValueError, "empty notice digest list"):
+            validate_terms("fixture", {**entry, "notices": {**mac_only, "linux:LICENSE": []}})
+
+    def test_workflow_action_approvals_cover_yaml_nodes(self):
+        policy = {"actions": {"approved/action": {"revision": "a" * 40, "license": "MIT"}}}
+        pinned = "approved/action@" + "a" * 40
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "fixture.yml"
+            for step in (f'- {{ "uses": {pinned} }}', f"- uses: {pinned}"):
+                path.write_text(f"jobs:\n  fixture:\n    steps:\n      {step}\n")
+                validate_actions(policy, [path])
+            for step in ("- { uses: unapproved/action@main }",
+                         "- uses: approved/action@" + "a" * 39,
+                         f"- {{uses: unapproved/action@main, uses: {pinned}}}"):
+                path.write_text(f"jobs:\n  fixture:\n    steps:\n      {step}\n")
+                with self.assertRaisesRegex(ValueError, "unapproved workflow action"):
+                    validate_actions(policy, [path])
+            policy["actions"]["approved/action"]["revision"] = "main"
+            path.write_text("jobs: {fixture: {uses: approved/action@main}}\n")
+            with self.assertRaisesRegex(ValueError, "unapproved workflow action"):
+                validate_actions(policy, [path])
+
+    def test_missing_disabled_and_skipped_ctest(self):
+        build = ROOT / "build"
+        test = {"name": "case", "properties": [{"name": "DISABLED", "value": True}]}
+        with self.assertRaisesRegex(ValueError, "missing or duplicate host tests"):
+            verify_inventory([], {"case"}, build)
+        with self.assertRaisesRegex(ValueError, "disabling"):
+            verify_inventory([test], {"case"}, build)
+        with tempfile.TemporaryDirectory() as temp:
+            build = Path(temp).resolve()
+            binary = build / "second_test"
+            binary.touch()
+            case = {"name": "hal::case, with comma", "command": [str(binary), r"--test-case=case\, with comma"],
+                    "properties": [{"name": "TIMEOUT", "value": 35}]}
+            prefixes = {"second_test": "hal::"}
+            self.assertEqual(verify_inventory([case], {case["name"]}, build, prefixes),
+                             ({case["name"]}, {binary}))
+            case["command"][1] = "--test-case=case"
+            with self.assertRaisesRegex(ValueError, "does not select"):
+                verify_inventory([case], {case["name"]}, build, prefixes)
+            path = build / "report.xml"
+            path.write_text('<testsuite><testcase name="case"><skipped/></testcase></testsuite>')
+            with self.assertRaisesRegex(ValueError, "execution differs"):
+                verify_results(path, {"case"})
+
+    def test_sanitizer_test_binary_requires_exact_runtime_set(self):
+        with patch("host_tests.subprocess.check_output", return_value="__asan_init __ubsan_handle_add"):
+            check_runtime(Path("fixture"), "host-debug")
+        with patch("host_tests.subprocess.check_output", return_value="__asan_init __ubsan_handle_add __tsan_init"):
+            with self.assertRaisesRegex(ValueError, "incorrect host-debug sanitizer runtime linkage"):
+                check_runtime(Path("fixture"), "host-debug")
+        for platform, symbols in (("darwin", "__tsan_init"), ("linux", "__tsan_init __ubsan_handle_add")):
+            with patch("host_tests.sys.platform", platform), patch("host_tests.subprocess.check_output",
+                                                                    return_value=symbols):
+                check_runtime(Path("fixture"), "host-tsan")
+
+    def test_suppressions_require_matching_approval_for_each_token(self):
+        with tempfile.TemporaryDirectory() as temp, patch("source.ROOT", Path(temp)):
+            root = Path(temp)
+            (root / "tools/gates").mkdir(parents=True)
+            rules = root / "tools/gates/cppcheck.suppressions"
+            rules.touch()
+            path = Path("fixture.cpp")
+            approved = "// NOLINTNEXTLINE(clang-analyzer-core.NullDereference)"
+            policy = {"approvals": [{"path": str(path), "line": 1,
+                                    "diagnostic": "clang-analyzer-core.NullDereference", "task": "FW-049",
+                                    "rationale": "synthetic", "reviewer": "synthetic"}]}
+            (root / path).write_text(approved)
+            check_suppressions([path], policy)
+            (root / path).write_text(approved.replace("NullDereference", "DivisionByZero"))
+            with self.assertRaisesRegex(ValueError, "unapproved diagnostic"):
+                check_suppressions([path], policy)
+            (root / path).write_text(approved + " NOLINT(*) clang-format off")
+            with self.assertRaisesRegex(ValueError, "unapproved diagnostic"):
+                check_suppressions([path], policy)
+            rules.write_text("unusedVariable:fixture.cpp:1\n")
+            with self.assertRaisesRegex(ValueError, "unapproved cppcheck"):
+                check_suppressions([], {"approvals": []})
+            approval = {**policy["approvals"][0], "rule": rules.read_text().strip()}
+            (root / path).write_text("// Synthetic source\n")
+            check_suppressions([path], {"approvals": [], "cppcheck": [approval]})
+
+    def test_notice_path_cannot_be_substituted_and_empty_files_fail(self):
+        from importlib.metadata import PathDistribution
+
+        from dependencies import digest, validate_notice_files
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            info = root / "synthetic-1.0.dist-info"
+            nested = root / "synthetic/include"
+            nested.mkdir(parents=True)
+            info.mkdir()
+            (info / "METADATA").write_text("Name: synthetic\nVersion: 1.0\n")
+            (nested / "LICENSE.txt").write_text("approved fixture notice")
+            record = info / "RECORD"
+            record.write_text("synthetic-1.0.dist-info/METADATA,,\nsynthetic/include/LICENSE.txt,,\n")
+            wheel = PathDistribution(info)
+            expected = {"licenses/LICENSE.txt": [digest(b"approved fixture notice")]}
+            with self.assertRaisesRegex(ValueError, "missing installed notice"):
+                validate_notice_files("synthetic", wheel, expected)
+            (info / "licenses").mkdir()
+            (info / "licenses/LICENSE.txt").write_text("")
+            with record.open("a") as out:
+                out.write("synthetic-1.0.dist-info/licenses/LICENSE.txt,,\n")
+            with self.assertRaisesRegex(ValueError, "notice digest mismatch"):
+                validate_notice_files("synthetic", wheel, expected)
+
+    def test_legitimate_source_paths_are_not_ignored(self):
+        paths = ["components/store/nvs.cpp", "components/store/nvs_store.hpp",
+                 "components/media/data/pcm.cpp", "tests/local/socket_test.cpp"]
+        result = subprocess.run(["git", "check-ignore", "--no-index", *paths], cwd=ROOT,
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")

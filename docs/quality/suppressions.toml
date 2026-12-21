@@ -1,0 +1,5 @@
+# Only single-diagnostic NOLINTNEXTLINE approvals are supported.
+# Each entry needs path, line, diagnostic, task, rationale and reviewer.
+approvals = []
+# Each cppcheck entry requires rule ("diagnostic:repository-relative-file:line"), task, rationale and reviewer.
+cppcheck = []

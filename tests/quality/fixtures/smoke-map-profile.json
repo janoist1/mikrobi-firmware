@@ -1,0 +1,51 @@
+{
+  "regions": {
+    "dram_seg": [
+      "dram",
+      0
+    ],
+    "iram_seg": [
+      "iram",
+      32
+    ],
+    "flash_seg": [
+      "flash",
+      0
+    ],
+    "psram_seg": [
+      "psram",
+      0
+    ]
+  },
+  "required_sections": [
+    ".dram0.bss",
+    ".dram0.noinit",
+    ".dram0.data",
+    ".iram0.text",
+    ".flash.text",
+    ".ext_ram.bss"
+  ],
+  "synthetic": true,
+  "baseline": {
+    "map": "smoke.ldmap",
+    "revision": "FW-049 synthetic v2",
+    "sha256": "ab39b484ae7c3372dfab623ab47c09021018078587b5800c6f32ed747aa54cd5"
+  },
+  "budgets": {
+    "internal": {
+      "frozen_usage": 48,
+      "capacity": 288,
+      "ceiling": 48
+    },
+    "dram": {
+      "frozen_usage": 32,
+      "capacity": 256,
+      "ceiling": 32
+    },
+    "iram": {
+      "frozen_usage": 32,
+      "capacity": 256,
+      "ceiling": 32
+    }
+  }
+}

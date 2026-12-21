@@ -1,0 +1,30 @@
+# FW-049 portable include spellings. Freeze changes through dependency review.
+# ISO C11, 7.1.2 (WG14 N1570).
+# https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
+c11 = [
+    "assert.h", "complex.h", "ctype.h", "errno.h", "fenv.h", "float.h",
+    "inttypes.h", "iso646.h", "limits.h", "locale.h", "math.h", "setjmp.h",
+    "signal.h", "stdalign.h", "stdarg.h", "stdatomic.h", "stdbool.h", "stddef.h",
+    "stdint.h", "stdio.h", "stdlib.h", "stdnoreturn.h", "string.h", "tgmath.h",
+    "threads.h", "time.h", "uchar.h", "wchar.h", "wctype.h",
+]
+
+# ISO C++17 additions to the union, [headers] tables 16 and 17 (WG21 N4659).
+# The [depr.c.headers] spellings are already listed under C11.
+# https://timsong-cpp.github.io/cppwp/n4659/headers
+cpp17 = [
+    "algorithm", "any", "array", "atomic", "bitset", "cassert", "ccomplex",
+    "cctype", "cerrno", "cfenv", "cfloat", "chrono", "cinttypes", "ciso646",
+    "climits", "clocale", "cmath", "codecvt", "complex", "condition_variable",
+    "csetjmp", "csignal", "cstdalign", "cstdarg", "cstdbool", "cstddef",
+    "cstdint", "cstdio", "cstdlib", "cstring", "ctgmath", "ctime", "cuchar",
+    "cwchar", "cwctype", "deque", "exception", "execution", "filesystem",
+    "forward_list", "fstream", "functional", "future", "iomanip",
+    "initializer_list", "ios", "iosfwd", "iostream", "istream", "iterator",
+    "limits", "list", "locale", "map", "memory", "memory_resource", "mutex",
+    "new", "numeric", "optional", "ostream", "queue", "random", "ratio",
+    "regex", "scoped_allocator", "set", "shared_mutex", "sstream", "stack",
+    "stdexcept", "streambuf", "string", "string_view", "strstream",
+    "system_error", "thread", "tuple", "type_traits", "typeindex", "typeinfo",
+    "unordered_map", "unordered_set", "utility", "valarray", "variant", "vector",
+]

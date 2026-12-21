@@ -1,0 +1,6 @@
+uv==0.9.13 \
+    --hash=sha256:1d4c624bb2b81f885b7182d99ebdd5c2842219d2ac355626a4a2b6c1e3e6f8c1 \
+    --hash=sha256:318d0b9a39fa26f95a428a551d44cbefdfd58178954a831669248a42f39d3c75 \
+    --hash=sha256:6627d0abbaf58f9ff6e07e3f8522d65421230969aa2d7b10421339f0cb30dec4 \
+    --hash=sha256:6a641ed7bcc8d317d22a7cb1ad0dfa41078c8e392f6f9248b11451abff0ccf50
+# In order: macOS x86_64, macOS arm64, Linux manylinux x86_64, Linux manylinux aarch64.

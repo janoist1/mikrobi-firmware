@@ -1,0 +1,7 @@
+# Analyzer for lifetime/UB, focused bug checks and a few mechanical conventions.
+Checks: >
+  -*,clang-analyzer-*,bugprone-branch-clone,bugprone-sizeof-expression,
+  bugprone-suspicious-semicolon,bugprone-use-after-move,modernize-use-nullptr,
+  performance-for-range-copy,readability-braces-around-statements
+WarningsAsErrors: '*'
+HeaderFilterRegex: '/(components|host|main|tests)/'

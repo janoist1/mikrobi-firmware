@@ -1,0 +1,84 @@
+# Gate dependency approvals. Production dependency review remains separate.
+registry = "https://pypi.org/simple"
+
+[packages.clang-format]
+version = "21.1.0"
+license = "Apache-2.0 WITH LLVM-exception"
+metadata_spdx = ""
+artifacts_sha256 = "e90899c8675c7327cd50a8176794d86441bf7e5afecd24abcc7a5c05495e5e4a"
+notice_license = "Apache-2.0 WITH LLVM-exception"
+[packages.clang-format.notices]
+"licenses/LICENSE.md" = ["73ba74dfaa520b49a401b5d21459a8523a146f3b7518a833eea5efa85130bf68"]
+"licenses/COPYING.md" = ["272ff22ee13e20e82c16b0d2c03bcefbc00800e3f09ae03bce52e2a367ddfaa1"]
+
+[packages.clang-tidy]
+version = "21.1.0"
+license = "Apache-2.0 WITH LLVM-exception"
+metadata_spdx = ""
+artifacts_sha256 = "a57801a00f2bd8229ffefab192b8ad0e2b10f9537bfe8838bce2e2f488439826"
+notice_license = "Apache-2.0 WITH LLVM-exception"
+[packages.clang-tidy.notices]
+"licenses/LICENSE.md" = ["73ba74dfaa520b49a401b5d21459a8523a146f3b7518a833eea5efa85130bf68"]
+"licenses/COPYING.md" = ["272ff22ee13e20e82c16b0d2c03bcefbc00800e3f09ae03bce52e2a367ddfaa1"]
+
+[packages.cmake]
+version = "3.31.6"
+license = "BSD-3-Clause AND Apache-2.0"
+metadata_spdx = ""
+artifacts_sha256 = "f5082c1ed90797aae592eb65e976f183ebfaf00cbee775c4eef4dbc3d2ba9608"
+notice_license = "BSD-3-Clause AND Apache-2.0"
+[packages.cmake.notices]
+"licenses/LICENSE_Apache_20" = ["73ba74dfaa520b49a401b5d21459a8523a146f3b7518a833eea5efa85130bf68"]
+"licenses/LICENSE_BSD_3" = ["a39f63ec8a8e9d63ee8fd85eac9eda615995216eff43c500f68c08d4c922bf3f"]
+"mac:cmake/data/doc/cmake/Copyright.txt" = ["0676e30827684487aa0ea8f72f01e9460a6320fa34a2888df0ad1dd3e8a06eb8"]
+"mac:cmake/data/doc/cmake/cmliblzma/COPYING" = ["bcb02973ef6e87ea73d331b3a80df7748407f17efdb784b61b47e0e610d3bb5c"]
+"mac:cmake/data/doc/cmake/cmcppdap/NOTICE" = ["3103ac74433b12f1728cc0e09babe67620c5e3ab15d79d222b49d5d226681a6c"]
+"mac:cmake/data/doc/cmake/cmlibuv/LICENSE" = ["95b8b163c60d17cfce3cef61a2d8a9cf70137502c8fb5f3d93cd2fc529fa98c8"]
+"mac:cmake/data/doc/cmake/cmlibrhash/COPYING" = ["953e55838353335148c90b5a38a4894292680b1d4c37228ffddddbf18ce54bf5"]
+"mac:cmake/data/doc/cmake/cmsys/Copyright.txt" = ["7aa92ae0b86f73f81947d177639556fe7f8ea42a74762ecdf563e3daf7106a40"]
+"mac:cmake/data/doc/cmake/cmlibarchive/COPYING" = ["b2cdf763345de2de34cebf54394df3c61a105c3b71288603c251f2fa638200ba"]
+"mac:cmake/data/doc/cmake/cmzstd/LICENSE" = ["7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8"]
+"linux:cmake/data/doc/cmake-3.31/Copyright.txt" = ["0676e30827684487aa0ea8f72f01e9460a6320fa34a2888df0ad1dd3e8a06eb8"]
+"linux:cmake/data/doc/cmake-3.31/cmsys/Copyright.txt" = ["7aa92ae0b86f73f81947d177639556fe7f8ea42a74762ecdf563e3daf7106a40"]
+"linux:cmake/data/doc/cmake-3.31/cmcppdap/NOTICE" = ["3103ac74433b12f1728cc0e09babe67620c5e3ab15d79d222b49d5d226681a6c"]
+"linux:cmake/data/doc/cmake-3.31/cmnghttp2/COPYING" = ["6b94f3abc1aabd0c72a7c7d92a77f79dda7c8a0cb3df839a97890b4116a2de2a"]
+"linux:cmake/data/doc/cmake-3.31/cmzstd/LICENSE" = ["7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8"]
+"linux:cmake/data/doc/cmake-3.31/cmzlib/Copyright.txt" = ["0fced0a729ffc65a60e9d3a7f6bbc7f8273016322d9c4037e7d34b3f9417e531"]
+"linux:cmake/data/doc/cmake-3.31/cmliblzma/COPYING" = ["bcb02973ef6e87ea73d331b3a80df7748407f17efdb784b61b47e0e610d3bb5c"]
+"linux:cmake/data/doc/cmake-3.31/cmlibrhash/COPYING" = ["953e55838353335148c90b5a38a4894292680b1d4c37228ffddddbf18ce54bf5"]
+"linux:cmake/data/doc/cmake-3.31/cmlibarchive/COPYING" = ["b2cdf763345de2de34cebf54394df3c61a105c3b71288603c251f2fa638200ba"]
+"linux:cmake/data/doc/cmake-3.31/cmcurl/COPYING" = ["adb1fc06547fd136244179809f7b7c2d2ae6c4534f160aa513af9b6a12866a32"]
+"linux:cmake/data/doc/cmake-3.31/cmlibuv/LICENSE" = ["95b8b163c60d17cfce3cef61a2d8a9cf70137502c8fb5f3d93cd2fc529fa98c8"]
+
+[packages.ninja]
+version = "1.11.1.4"
+license = "Apache-2.0"
+metadata_spdx = ""
+artifacts_sha256 = "c7ecb011aa813943d2fa6ea8e2aa8ffeee62f65a27ff5ad67905b9fc7bd14f2e"
+notice_license = "Apache-2.0"
+[packages.ninja.notices]
+"licenses/LICENSE_Apache_20" = ["73ba74dfaa520b49a401b5d21459a8523a146f3b7518a833eea5efa85130bf68"]
+
+[packages.pyyaml]
+version = "6.0.3"
+license = "MIT"
+metadata_spdx = ""
+notice_license = "MIT"
+artifacts_sha256 = "ec3233980f45077ee7a2e518814f860be3e2b1e1e9fee7675e1b6ef3be036b5f"
+[packages.pyyaml.notices]
+"licenses/LICENSE" = ["8d3928f9dc4490fd635707cb88eb26bd764102a7282954307d3e5167a577e8a4"]
+
+[actions."actions/checkout"]
+revision = "11bd71901bbe5b1630ceea73d27597364c9af683"
+license = "MIT"
+notice = "LICENSE"
+
+[actions."actions/setup-python"]
+revision = "a26af69be951a213d495a4c3e4e4022e16d87065"
+license = "MIT"
+notice = "LICENSE"
+
+[actions."actions/upload-artifact"]
+revision = "ea165f8d65b6e75b540449e92b4886f43607fa02"
+license = "MIT"
+notice = "LICENSE"

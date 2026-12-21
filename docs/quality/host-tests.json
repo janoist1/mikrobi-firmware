@@ -1,0 +1,17 @@
+{
+  "all": [
+    "positive values are admitted",
+    "zero is rejected",
+    "portable calls can overlap on host threads"
+  ],
+  "host-debug": [],
+  "host-tsan": [],
+  "host-release": [],
+  "python": {
+    "minimum": 15,
+    "suites": [
+      "test_gate_policy.GatePolicyTest",
+      "test_map_budget.MapBudgetTest"
+    ]
+  }
+}

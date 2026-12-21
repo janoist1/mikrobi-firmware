@@ -1,0 +1,72 @@
+# FW-049 host gate proof
+
+## Reservation and environment
+
+FW-049 was pulled forward from FW-058, FW-050 and PR-005 by owner request. The final fix pass reserves `tools/ci.sh`, `tools/gates/`, `host/CMakeLists.txt`, the locked Python tools, gate tests and quality documentation. Base `961e840`, paired server base `a4aaca0`, proposed wire revision `v1.0-draft3`. The smoke namespace declares no wire or HAL contract.
+
+The macOS reference is arm64 with Apple Clang 15.0.0, macOS SDK 14.5, CPython 3.12.12, uv 0.9.13, CMake 3.31.6, the Ninja 1.11.1.4 wheel, LLVM lint wheels 21.1.0 and local cppcheck 2.23.0. The host policy also records the hosted compiler families and SDK. The vendored doctest 2.4.12 files include their MIT license. This replaces the Boost, cmeel and NumPy wheels. The CMake wheel adds BSD, Apache and bundled component notices, and Ninja adds an Apache notice. The manifest preserves the LLVM wheel notices and cppcheck archive and source-notice requirements. Keep applicable notices and terms with redistribution. [Host policy](host.toml) · [Wheel approvals](dependencies.toml) · [Quality limits](../QUALITY.md#running-and-maintaining-the-host-gate)
+
+## Deliberate-break replay
+
+The first review mutations ran in an isolated repository-local copy with synthetic inputs. Each failed on the recorded check. Where the assertion or sanitizer was the intended detector, the mutated program built successfully first. Commands below use `py` for `.venv/bin/python`, `source` for `py tools/gates/source.py` and `DB` for the relevant preset's `compile_commands.json`.
+
+| Gate | Command | Mutation and observed result |
+|---|---|---|
+| Wheel approvals and lock | `py tools/gates/dependencies.py`, `uv lock --check` | Change the clang-format pin, remove its direct requirement or declare an incorrect SPDX value. Each exited 1. |
+| Notices and dependency acquisition | `py tools/gates/dependencies.py --installed`, gate regression suite | An absent distribution-level notice exited 1. The regressions also reject an empty installation, wrong artifact digest, an unrelated suffix-matching notice, a blank notice, undeclared CMake FetchContent and an invalid Clang identity. |
+| Inventory and size | `source format` | An unknown `src/` translation unit failed classification. A 601-line tooling TU, root CMake file, `.inl`, `.inc` and uppercase `.C` each exited 1 on size. CR-only source also exited 1. The ignore regression checks that synthetic NVS, nested data and local test sources are visible to Git. |
+| Portable manifest and compile coverage | `source format`, `source compile DB host-debug` | A nonexistent portable manifest entry, deleted test TU and extra platform TU each exited 1. Missing and duplicate compile records have permanent regressions. |
+| Portable headers | `source format`, gate regression suite | FreeRTOS, comment delimiters inside strings, the `%:include` digraph, `include_next` and an inactive forbidden include each exited 1. A separate Clang dependency probe resolved an apparent standard include to an unapproved shadow header. The dependency verifier rejected it. A regression also checks that a transitive component cannot be included directly without a declared edge. |
+| Compiler and suppression controls | `source format`, `source compile DB host-debug`, CMake debug build | The nested tidy config, `clang-format off`, injected `-w`, missing UBSan flag, an unused local and portable `throw` all failed. Regressions also cover `-Wno-error`, RTTI overrides and a missing final sanitizer link flag. |
+| Format and static analysis | `source format`, `source compile DB host-release`, the cppcheck gate | Bad formatting, an unbraced release-only conditional, redundant initialization and a fake cppcheck version all exited 1 with their respective diagnostics. |
+| Test inventory and assertion | `py tools/gates/host_tests.py host-release`, release CTest | Removing doctest registration exited 1 with missing tests. Inverting the assertion produced a CTest exit 8 in release. Disabled and skipped inventories are covered by permanent regressions. |
+| Sanitizer behavior | CTest with `-R '^positive values are admitted$'` | The ASan heap overflow, UBSan signed overflow and TSan race produced their respective sanitizer diagnostics and exited 8. |
+| Map accounting and ceilings | `py -m unittest discover -s tests/quality`, `py tools/gates/map_budget.py` | Double-counting physical aliases failed the unit test. Reducing the internal, DRAM and IRAM limits by one byte failed each budget. A nondotted 128-byte DRAM section raised usage to 160 B and failed. A truncated map failed on the missing completion marker. Unknown regions and records, invented larger ceilings, incorrect baseline digest and map/ELF mismatch have permanent failures. |
+| Staged snapshot | `python3.12 -I tools/gates/check_index.py` in a scratch Git repository | Stage a file and leave a newer version unstaged. The check exited 1 before the working-tree fast gate. |
+
+## Second fix pass replay
+
+The 15 permanent regressions run through `.venv/bin/python tools/gates/regressions.py`. The W0 replay used a scratch copy of the working tree and temporary synthetic inputs. It exercised five translation units and four cases in two binaries in each preset.
+
+| Finding | Negative check and control |
+|---|---|
+| H1 | An undeclared direct component edge, a shadow standard header and a malformed vendor task ID failed. The W0 replay passed with host C++ and headers, a `host/cmake/` helper, a header-only HAL, a mixed C and C++ component, `-I components`, C and C++ standard headers, a second executable and a vendor approval referring to FW-003. The acquisition regression rejects active FetchContent and accepts its mention in a CMake line comment. |
+| H2 | A file containing `16'000` and a comment apostrophe still rejected an inactive `<unistd.h>` and a split diagnostic pragma. The same constant and a fake FreeRTOS include in a block comment passed. A continued legitimate include passed. |
+| M1 | A `macos:LICENSE` notice key failed validation before filtering by platform. |
+| M2 | Appending `NOLINT(*) clang-format off` to an approved `NOLINTNEXTLINE` line failed. The one reviewed token passed. |
+| M3 | `LC_ALL=C SDKROOT=/nonexistent TSAN_OPTIONS=halt_on_error=bad tools/ci.sh` passed using SDK 14.5 and working TSan. The invalid SDK failed direct `xcrun --show-sdk-version` resolution outside the gate. |
+| M4 | Missing C11, a GNU C++17 override and `--system-header-prefix` each failed. The synthetic C header compiled under the gate and failed when forced through C++. A non-system vendor header with a tidy finding passed under the configured filter and failed when the wildcard override was reintroduced. |
+| Apple Clang and cppcheck | An unapproved SDK and a compiler exception missing its reviewer failed. A same-family patch build and a reviewed exact compiler/SDK exception passed. An unreviewed cppcheck entry failed and its exact matching task-linked approval passed. |
+| CTest and map | The second binary's comma-containing case passed with doctest's escaped selector. A changed selector failed. Removing sanitizer link options failed the debug link with unresolved ASan symbols. A GNU ld `/DISCARD/` pseudo-section preserved the byte totals and a nonzero allocation on that record failed. |
+| Workflow and evidence | The workflow's Python verifier accepted the matching digest and rejected changed archive bytes. The workflow parsed with actionlint 1.7.7 and the upload lists the six firmware evidence files explicitly. The uv wheel bootstrap installed the newly listed Linux aarch64 artifact with pip hash checking. |
+
+## Final fix pass replay
+
+| Finding | Negative check and control |
+|---|---|
+| H1 | Rejected portable angled spellings `netdb.h`, `syslog.h`, `zlib.h`, `dispatch/dispatch.h`, `os/log.h`, `SDL2/SDL.h` and `./stdint.h`. Rejected an authored shadow of `<cstdint>` and an undeclared quoted include found in a compiler root. Accepted `<cstdint>`, `<atomic>`, `<variant>`, `<stdint.h>` and a quoted header on a direct component edge. |
+| M1 | Rejected `??=pragma` and inactive `??=include <unistd.h>` in C11 source and an owning C target's `.h`. Clang failed an active trigraph under `-Werror=trigraphs`. The compile audit rejected a command missing that flag. |
+| M2 | Rejected single-OS notices for a cross-platform wheel and an empty Linux digest list. Accepted the single-OS notice for a macOS-only wheel. |
+| M3 | Rejected `- { uses: unapproved/action@main }`, a duplicate key containing an unapproved action and a branch name present in the approval data. Accepted the full approved SHA in block and flow YAML. |
+| M4 | In a scratch CMake build with two targets under `host/desktop/`, removing the header's owning target declaration or setting an unapproved `SYSTEM` path failed. The complete three-preset run passed with a second manifest-approved vendor root, a target-specific `.h` and an independent `components/demo_hal/include/demo_hal/` header pair. |
+| L1 suppressions | Accepted the exact task-linked dotted clang-analyzer name and rejected a different dotted diagnostic on the same line. |
+| L1 CTest | Accepted the discovered `hal::` test names with unprefixed doctest selectors and rejected a mismatched prefix or selector. Rejected an extra sanitizer runtime symbol. The release preset passed with a symlinked build directory and rejected an executable symlink that resolved outside it. |
+
+`LC_ALL=C tools/ci.sh` passed on macOS arm64 with Apple Clang 15.0.0 and SDK 14.5 and in a clean Ubuntu 24.04 aarch64 Docker container with Ubuntu Clang 18.1.3. Both passed 20 gate regressions. Each ASan/UBSan, optimized release and TSan preset analyzed 2/2 authored TUs and passed 3/3 doctest cases. There were zero authored static findings and zero sanitizer reports. The first Linux run identified UBSan handler symbols in Ubuntu's static TSan runtime. A standalone Clang probe reproduced this and the final symbol check requires the exact platform-specific set. The W0 scratch replay of the same command analyzed 4/4 TUs per preset. The final synthetic map reported 48 B internal, 32 B DRAM, 32 B IRAM, 24 B flash and 8 B PSRAM. Local macOS evidence is in `build/gate-evidence/`. The gate scripts total 1,363 lines, up from 1,293.
+
+The pass adds PyYAML 6.0.3 under MIT with its wheel notice and locked artifact inventory. The dependency preflight ran before wheel sync. The workflow check ran after installed-wheel verification. [Wheel approvals](dependencies.toml)
+
+## Open items
+
+| Deferred finding | Owner | Suggested task |
+|---|---|---|
+| A raw Clang token can contain text resembling its location terminator | Firmware CI owner | Qualify a token format with unambiguous records and a synthetic location-like token regression. |
+| uv and CPython license and notice records are missing | FW-003 dependency owner | Record bootstrap tool terms and redistribution notices. |
+| Hosted cppcheck rebuilds on every job | Firmware CI owner | Cache the reviewed cppcheck build keyed by archive digest and runner toolchain. |
+| Staged-snapshot coverage is a manual replay | Firmware CI owner | Add a permanent `check_index` partial-staging regression. |
+| Gate self-linting is absent | Firmware CI owner | Pin and qualify Ruff, ShellCheck and actionlint. |
+| The TODO task-ID and 40-line report checks are absent | Firmware CI owner | Implement the two reporting checks from the quality policy. |
+
+Hosted runner results and different-model approval remain open. The sim dialogue, golden media, wire vectors, N-client isolation, stack, actual target maps, packaged size and partition fit remain under their owning tasks. FW-066 owns `.github/workflows/t25s.yml` and qualifies the map parser on both real ESP-IDF profiles. Bench and release measurements are outside FW-049's smoke scope.
+
+To undo this pass, restore the gate code, configuration, tests and docs from the owner's pre-pass snapshot. The ignored tool environment and build evidence can be recreated. The replay used no board, app deployment or live service.
