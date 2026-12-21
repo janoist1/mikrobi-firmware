@@ -21,6 +21,7 @@ class SdlVideo final : public Video {
 
     bool open() noexcept;
     bool step(Desktop &desktop) noexcept;
+    bool poll_window(SDL_Event &input) noexcept override;
     bool poll_event(SDL_Event &input, std::uint64_t &ticks_ns) noexcept override;
     bool draw(const Frame &frame) noexcept override;
     void release() noexcept override;

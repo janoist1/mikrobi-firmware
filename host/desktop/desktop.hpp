@@ -40,6 +40,9 @@ struct PixelPool {
 class Video {
   public:
     virtual ~Video() = default;
+    // Every pump checks close, quit and exposure independently of keyboard backpressure.
+    // Close takes priority. Leave keyboard events queued in their original order.
+    virtual bool poll_window(SDL_Event &) noexcept { return false; }
     // On success sample SDL's nanosecond clock after dequeue. Only the producer
     // polls events. Leave queued events with SDL until the owner re-arms a read.
     virtual bool poll_event(SDL_Event &, std::uint64_t &) noexcept { return false; }
@@ -86,7 +89,9 @@ template <class Event> class Pending {
     ~Pending() { MIKROBI_INVARIANT(!active()); }
 
     hal::Status admit(const hal::Request &request, hal::Receiver<Event> receiver) noexcept;
-    void cancel(hal::Generation through) noexcept;
+    // True when the retirement fence advances through the latest generation.
+    bool cancel(hal::Generation through) noexcept;
+    std::uint64_t last_generation() const noexcept { return last_.operation.generation.value; }
     bool active() const noexcept { return receiver_.notify != nullptr; }
     hal::Status status() const noexcept;
     void finish(hal::Status result, Event event) noexcept;
@@ -142,14 +147,17 @@ class Keyboard final : public hal::Buttons {
 
     // One producer (script OR window). Repeats and duplicate transitions have no effect.
     // Scripts re-arm immediately after poll. Two injected edges on one read report
-    // overrun. SDL leaves subsequent events queued through the gap before next().
+    // overrun. SDL retains queued keys across a same-generation re-arm. Cancellation
+    // and a new generation fence older input by its original local observation time.
     void key(Key code, bool down, bool repeat = false, std::uint64_t age_us = 0) noexcept;
     void release_all(std::uint64_t age_us = 0) noexcept;
 
   private:
     friend class Desktop;
-    // Only successful next() advances consumed_, including after terminal delivery.
+    // Only the owner advances consumed_. Keep a delivered edge unread until re-arm.
     bool unread() const noexcept { return written_.load() != consumed_.load(); }
+    void fence_input() noexcept;
+    std::atomic<std::uint64_t> earliest_us_{0};
     detail::Pending<hal::ButtonEvent> pending_;
     const hal::MonotonicClock &clock_;
     bool primary_held() const noexcept;

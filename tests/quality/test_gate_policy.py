@@ -245,6 +245,9 @@ class GatePolicyTest(unittest.TestCase):
                 (host, 'set(SDL3_DIR "fixture")\n' + block, vendor),
                 (other, 'SET ( "SDL3_ROOT" fixture)', vendor),
                 (other, "set(ENV{SDL3_DIR} fixture)", vendor),
+                (host, "set(CMAKE_PREFIX_PATH fixture)\n" + block, vendor),
+                (host, "list(APPEND CMAKE_PREFIX_PATH fixture)\n" + block, vendor),
+                (other, 'list(PREPEND "CMAKE_PREFIX_PATH" fixture)', vendor),
             ):
                 with self.subTest(path=path, text=text, files=files):
                     (root / path).write_text(text)

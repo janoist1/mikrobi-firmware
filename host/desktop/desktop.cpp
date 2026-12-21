@@ -72,10 +72,10 @@ Status Pending<Event>::admit(const hal::Request &request, hal::Receiver<Event> r
     if (generation == 0 || op.sequence == 0 || !receiver.notify) {
         return Status::invalid;
     }
-    if (generation <= retired_ || generation < last_.operation.generation.value) {
+    if (generation <= retired_ || generation < last_generation()) {
         return Status::stale;
     }
-    if (generation == last_.operation.generation.value && op.sequence <= last_.operation.sequence) {
+    if (generation == last_generation() && op.sequence <= last_.operation.sequence) {
         return Status::invalid;
     }
     if (request.deadline.expired(clock_.now())) {
@@ -102,12 +102,14 @@ template <class Event> Status Pending<Event>::status() const noexcept {
     return closing_.load() ? Status::cancelled : Status::ok;
 }
 
-template <class Event> void Pending<Event>::cancel(hal::Generation through) noexcept {
+template <class Event> bool Pending<Event>::cancel(hal::Generation through) noexcept {
+    const bool retiring = through.value > retired_ && through.value >= last_generation();
     retired_ = std::max(retired_, through.value);
-    if (active() && last_.operation.generation.value <= retired_ && terminal_ == Status::ok) {
+    if (active() && last_generation() <= retired_ && terminal_ == Status::ok) {
         terminal_ = last_.deadline.expired(clock_.now()) ? Status::timed_out : Status::cancelled;
     }
     MIKROBI_ENSURE(retired_ >= through.value);
+    return retiring;
 }
 
 template <class Event> void Pending<Event>::finish(Status result, Event event) noexcept {
@@ -171,10 +173,22 @@ void Screen::poll() noexcept {
     pending_.finish(result, {{}, pixels.handle, result == Status::ok ? pixels.bytes : 0U});
 }
 
+void Keyboard::fence_input() noexcept {
+    // The owner cannot flush SDL on its thread. Publish the observation cutoff
+    // before freeing the producer to dequeue more input.
+    earliest_us_.store(clock_.now().us);
+    consumed_.store(written_.load());
+}
+
 Status Keyboard::next(hal::Request request, hal::Receiver<ButtonEvent> receiver) noexcept {
+    const auto previous = pending_.last_generation();
     const auto result = pending_.admit(request, receiver);
     if (result == Status::ok) {
-        consumed_.store(written_.load());
+        if (pending_.last_generation() != previous) {
+            fence_input();
+        } else {
+            consumed_.store(written_.load());
+        }
     }
     return result;
 }
@@ -190,6 +204,14 @@ void Keyboard::key(Key code, bool down, bool repeat, std::uint64_t age_us) noexc
     if (repeat || index >= held_.size() || held_[index] == down) {
         return;
     }
+    const auto now = clock_.now().us;
+    if (age_us > now || now - age_us < earliest_us_.load()) {
+        // A discarded release must still unlatch a previously delivered press.
+        if (!down) {
+            held_[index] = false;
+        }
+        return;
+    }
     const bool primary_before = primary_held();
     held_[index] = down;
     Button button = Button::primary;
@@ -201,12 +223,10 @@ void Keyboard::key(Key code, bool down, bool repeat, std::uint64_t age_us) noexc
         return;
     }
 
-    // Only next advances consumed_. The producer cannot recycle either slot
-    // while poll reads it. Unsigned subtraction also covers counter wrap.
+    // The producer cannot recycle a slot until the owner advances consumed_.
     const auto end = written_.load();
     if (end - consumed_.load() < edges_.size()) {
-        const auto now = clock_.now().us;
-        const hal::MonotonicTime observed{now - std::min(now, age_us)};
+        const hal::MonotonicTime observed{now - age_us};
         edges_[end % edges_.size()] = {
             {}, observed, button, down ? ButtonEdge::pressed : ButtonEdge::released};
         written_.store(end + 1U);
@@ -219,15 +239,25 @@ void Keyboard::release_all(std::uint64_t age_us) noexcept {
     }
 }
 
-void Keyboard::cancel(hal::Generation through) noexcept { pending_.cancel(through); }
+void Keyboard::cancel(hal::Generation through) noexcept {
+    if (pending_.cancel(through)) {
+        fence_input();
+    }
+}
 
 void Keyboard::poll() noexcept {
     if (!pending_.active()) {
         return;
     }
-    const auto start = consumed_.load();
-    const auto count = written_.load() - start;
-    MIKROBI_INVARIANT(count <= edges_.size());
+    auto start = consumed_.load();
+    const auto end = written_.load();
+    MIKROBI_INVARIANT(end - start <= edges_.size());
+    // A producer can pass the timestamp check just before a generation change
+    // and finish publishing after it. Only inspect the bounded snapshot above.
+    while (start != end && edges_[start % edges_.size()].observed_at.us < earliest_us_.load()) {
+        consumed_.store(++start);
+    }
+    const auto count = end - start;
     const auto status = pending_.status();
     if (status != Status::ok) {
         pending_.finish(status, {});
@@ -263,6 +293,9 @@ void Desktop::event(const SDL_Event &input, std::uint64_t ticks_ns) noexcept {
 bool Desktop::pump() noexcept {
     MIKROBI_REQUIRE(window_ != nullptr);
     SDL_Event input{};
+    if (!closing_.load() && window_->video_.poll_window(input)) {
+        event(input);
+    }
     std::uint64_t ticks_ns = 0;
     for (unsigned i = 0; i < 64 && !closing_.load() && !buttons.unread(); ++i) {
         if (!window_->video_.poll_event(input, ticks_ns)) {

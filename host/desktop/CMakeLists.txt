@@ -15,6 +15,7 @@ endif()
 
 if(BUILD_TESTING)
     add_executable(desktop_test "${repo}/tests/FW-060/main.cpp"
+                                "${repo}/tests/FW-060/queue_test.cpp"
                                 "${repo}/tests/FW-060/desktop_test.cpp")
     target_include_directories(desktop_test SYSTEM PRIVATE "${repo}/third_party/doctest"
                                                           "${repo}/third_party/sdl3/include")

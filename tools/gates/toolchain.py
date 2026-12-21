@@ -75,8 +75,9 @@ def audit_build_inputs(root, paths, vendor):
                     and host_policy()["vendor"].get("sdl3", {}).get("version") == "3.4.22"):
                 content = re.sub(r"(?m)^" + re.escape(SDL_BLOCK) + "$", "", content, count=1)
             if re.search(
-                r'\b(?:set|option)\s*\(\s*(?:"|\[=*\[)?(?:(?:ENV|CACHE)\{)?'
-                r'(?:MIKROBI_HOST_SDL|SDL3_DIR|SDL3_ROOT)\b'
+                r'\b(?:(?:set|option)\s*\(\s*|list\s*\(\s*(?:APPEND|PREPEND|INSERT)\s+)'
+                r'(?:"|\[=*\[)?(?:(?:ENV|CACHE)\{)?'
+                r'(?:MIKROBI_HOST_SDL|SDL3_DIR|SDL3_ROOT|CMAKE_PREFIX_PATH)\b'
                 r"|\b(?:FetchContent\w*|ExternalProject\w*|execute_process|cmake_language)\s*\("
                 r"|\bfile\s*\(\s*(?:DOWNLOAD|UPLOAD)\b"
                 r"|\bfind_(?:package|library|program|path|file)\s*\((?!\s*(?:Python3|Threads)\b)",

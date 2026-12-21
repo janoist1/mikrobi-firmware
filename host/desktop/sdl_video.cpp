@@ -31,6 +31,19 @@ bool SdlVideo::step(Desktop &desktop) noexcept {
     return desktop.pump();
 }
 
+bool SdlVideo::poll_window(SDL_Event &input) noexcept {
+    SDL_PumpEvents();
+    for (auto type : {SDL_EVENT_QUIT, SDL_EVENT_WINDOW_CLOSE_REQUESTED, SDL_EVENT_WINDOW_EXPOSED}) {
+        if (SDL_HasEvent(type)) {
+            // A single close or redraw covers every pending event of the same type.
+            SDL_FlushEvent(type);
+            input.type = type;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool SdlVideo::poll_event(SDL_Event &input, std::uint64_t &ticks_ns) noexcept {
     if (!SDL_PollEvent(&input)) {
         return false;
