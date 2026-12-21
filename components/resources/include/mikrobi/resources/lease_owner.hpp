@@ -121,6 +121,9 @@ class LeaseOwner {
     static constexpr std::uint32_t one_callback = 8U;
     static constexpr unsigned generation_shift = 11;
     static constexpr std::uint32_t last_generation = UINT32_MAX >> generation_shift;
+    // The callback count ends below the generation field, whose maximum survives a round trip.
+    static_assert(max_callbacks * one_callback + (one_callback - 1U) < 1U << generation_shift);
+    static_assert((last_generation << generation_shift) >> generation_shift == last_generation);
 
     static constexpr bool held(std::uint32_t state) noexcept { return (state & held_bit) != 0; }
     static constexpr bool draining(std::uint32_t state) noexcept {

@@ -40,6 +40,7 @@ class BlockPool {
     };
 
     bool initialize(Storage *storage) noexcept;
+    // Scans once. A slot returned during the scan can be missed, so an empty handle means retry.
     BlockHandle try_claim(BlockUse use) noexcept;
     Block *get(BlockHandle handle) noexcept;
     const Block *get(BlockHandle handle) const noexcept;
