@@ -39,7 +39,8 @@ adapters. The HAL has no wire schema changes.
   Adapters queue a terminal callback only after relinquishing access to its
   slot. A storage publication, transport write or visible frame can have
   effects before callback delivery. Check each port for partial progress and
-  recovery rules. Capture returns terminal events in submission order.
+  recovery rules. Capture and playback return terminal
+  events in submission order.
 - A port's accepted generations advance monotonically. Sequence numbers
   advance within each generation. Start both at one and never wrap. Before
   exhausting an ID domain, drain and recreate the port and its dispatch

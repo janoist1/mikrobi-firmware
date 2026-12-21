@@ -20,16 +20,19 @@
     "hal::audio and display contracts check exact bounded extents",
     "hal::capture and playback fake counts match their PCM extents"
   ],
-  "doctest_prefixes": {"hal_test": "hal::"},
+  "doctest_prefixes": {
+    "hal_test": "hal::"
+  },
   "host-debug": [],
   "host-tsan": [],
   "host-release": [],
   "python": {
-    "minimum": 31,
+    "minimum": 32,
     "suites": [
       "test_gate_policy.GatePolicyTest",
       "test_map_budget.MapBudgetTest",
-      "test_provenance.ProvenanceTest"
+      "test_provenance.ProvenanceTest",
+      "test_nested_components.NestedComponentTest"
     ]
   }
 }

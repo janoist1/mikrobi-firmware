@@ -35,8 +35,14 @@ class NestedComponentTest(unittest.TestCase):
                 "components/session/leaf/CMakeLists.txt":
                     "mikrobi_component(NAME nested_state SOURCES DEPENDS)\n",
                 "components/session/leaf/include/state.hpp": "inline constexpr int sample = 42;\n",
+                # Sorts before its dependency, so registration order must not matter.
+                "components/audio/leaf/CMakeLists.txt":
+                    "mikrobi_component(NAME nested_audio SOURCES audio.cpp DEPENDS nested_transport)\n",
+                "components/audio/leaf/audio.cpp":
+                    '#include "state.hpp"\nint capture_sample() { return sample; }\n',
                 "components/portable_sources.txt":
-                    "components/gate_smoke/gate_smoke.cpp\ncomponents/transport/leaf/transport.cpp\n",
+                    "components/audio/leaf/audio.cpp\ncomponents/gate_smoke/gate_smoke.cpp\n"
+                    "components/transport/leaf/transport.cpp\n",
             }
             for name, content in files.items():
                 target = tree / name
@@ -47,7 +53,7 @@ class NestedComponentTest(unittest.TestCase):
             commands = (
                 [CMAKE, "-S", tree / "host", "-B", build, "-G", "Ninja",
                  f"-DCMAKE_MAKE_PROGRAM={NINJA}", "-DBUILD_TESTING=OFF"],
-                [CMAKE, "--build", build, "--target", "nested_transport"],
+                [CMAKE, "--build", build, "--target", "nested_audio"],
             )
             for command in commands:
                 result = subprocess.run(command, capture_output=True, text=True, timeout=30)
