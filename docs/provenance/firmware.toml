@@ -1,0 +1,1686 @@
+# FW-003 provenance ledger. See README.md for scope and rights semantics.
+schema_version = 1
+
+# Legacy code, board ports, wake training and cues
+[[component]]
+id = "xiaozhi-fork"
+source = "firmware/xiaozhi-esp32"
+version = "009edb5841e21519d16d0e7d04f6a3cf87580bf2"
+owner = "Shenzhen Xinzhi Future Technology Co., Ltd. and Project Contributors (2025)"
+license = "MIT"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Retain the copyright and permission text in copies or substantial portions. Scope is tracked code covered by the root grant. Audit file-level and third-party terms before any port."
+disposition = "rewrite"
+replacement = "Implement the application, session, queue, startup and settings behavior from the new contracts."
+tasks = ["FW-004","FW-005","FW-008","FW-011","FW-018","FW-020","FW-046"]
+evidence = ["legacy:firmware/xiaozhi-esp32/LICENSE:1-14"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "t25s-board"
+source = "firmware/boards/ai-chatbot-t25s/ai_chatbot_t25s.cc, config.h, battery_monitor.cc"
+version = "Untracked board snapshot at fork 009edb58"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Write a new T25S adapter from independently verified device facts and driver APIs."
+tasks = ["FW-005","FW-007","FW-024","FW-067"]
+evidence = ["legacy:firmware/boards/ai-chatbot-t25s/ai_chatbot_t25s.cc:1-38","legacy:firmware/xiaozhi-esp32/main/boards/espressif/ai-chatbot-t25s/ai_chatbot_t25s.cc:1-38"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner provides a per-file author and grant record for the local board sources."
+
+[[component]]
+id = "t25s-eyes"
+source = "firmware/boards/ai-chatbot-t25s/eyes_engine.cc, eyes_state.cc, eyes_raster.cc, eyes_display.cc, eyes_host.cc and matching headers"
+version = "Untracked board snapshot at fork 009edb58"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Implement procedural eyes and a rasterizer from documented behavior and frame expectations."
+tasks = ["FW-014","FW-025","FW-060"]
+evidence = ["legacy:firmware/boards/ai-chatbot-t25s/eyes_display.cc:14-23","legacy:firmware/xiaozhi-esp32/main/boards/espressif/ai-chatbot-t25s/eyes_display.cc:14-23"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner confirms rights to the engine, state, host, raster and display code and any design inputs."
+
+[[component]]
+id = "t25s-earcon-code"
+source = "firmware/boards/ai-chatbot-t25s/earcons.cc and earcons.h"
+version = "Untracked board snapshot at fork 009edb58"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Write a cue player using newly generated tones and the playback HAL."
+tasks = ["FW-026","FW-048","FW-056"]
+evidence = ["legacy:firmware/boards/ai-chatbot-t25s/earcons.cc:1-2","legacy:firmware/xiaozhi-esp32/main/boards/espressif/ai-chatbot-t25s/earcons.cc:1-2"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner separates player code authorship from the tone payloads and grants reuse for the code."
+
+[[component]]
+id = "t25s-es8388-setup"
+source = "firmware/boards/ai-chatbot-t25s/ai_chatbot_t25s.cc and firmware/xiaozhi-esp32/main/audio/codecs/es8388_audio_codec.cc"
+version = "Untracked board code and locally modified fork wrapper at 009edb58"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Use the Apache-licensed esp_codec_dev ES8388 driver with independently documented configuration."
+tasks = ["FW-005","FW-011","FW-067"]
+evidence = ["legacy:firmware/boards/ai-chatbot-t25s/ai_chatbot_t25s.cc:73-118","legacy:firmware/xiaozhi-esp32/main/boards/espressif/ai-chatbot-t25s/ai_chatbot_t25s.cc:73-118","legacy:firmware/xiaozhi-esp32/main/audio/codecs/es8388_audio_codec.cc:43-52"]
+approval = "pending-owner"
+verified = false
+verification_step = "Identify and clear local wrapper changes and board-specific setup separately from the tracked MIT fork."
+
+[[component]]
+id = "t25s-bag-manager"
+source = "firmware/boards/ai-chatbot-t25s/bag_manager.cc and bag_magic.cc and matching headers"
+version = "Untracked board snapshot at fork 009edb58"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Define a new BLE adapter and job state machine from reviewed protocol facts and synthetic peers."
+tasks = ["FW-027","FW-033","FW-034","FW-035","FW-054"]
+evidence = ["legacy:firmware/boards/ai-chatbot-t25s/bag_manager.cc:1-28","legacy:firmware/xiaozhi-esp32/main/boards/espressif/ai-chatbot-t25s/bag_manager.cc:1-28"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner confirms contributors and reuse terms for the manager, job code and copied material."
+
+[[component]]
+id = "t25s-qr-adapter"
+source = "firmware/boards/ai-chatbot-t25s/wifi_qr.cc, wifi_qr_parse.cc, qr_gray_decoder.cc, quirc_port.h and matching headers"
+version = "Untracked board snapshot at fork 009edb58"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Write a bounded QR provisioning parser and camera adapter against cleared quirc."
+tasks = ["FW-031"]
+evidence = ["legacy:firmware/boards/ai-chatbot-t25s/wifi_qr_parse.cc:1-5","legacy:firmware/xiaozhi-esp32/main/boards/espressif/ai-chatbot-t25s/wifi_qr_parse.cc:1-5","legacy:firmware/boards/ai-chatbot-t25s/README.md:91-114"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner verifies the local provisioning, parser and quirc adapter authorship, including wrapper changes."
+
+[[component]]
+id = "t25s-scheduler"
+source = "firmware/boards/ai-chatbot-t25s/schedule.cc and schedule.h"
+version = "Untracked board snapshot at fork 009edb58"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Implement scheduling from the typed rules with an injected clock."
+tasks = ["FW-036"]
+evidence = ["legacy:firmware/boards/ai-chatbot-t25s/schedule.cc:1-28","legacy:firmware/xiaozhi-esp32/main/boards/espressif/ai-chatbot-t25s/schedule.cc:1-28"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner confirms author and grant for local scheduling code and any incorporated work."
+
+[[component]]
+id = "t25s-mic-controls"
+source = "firmware/boards/ai-chatbot-t25s/mic_level.cc"
+version = "Untracked board snapshot at fork 009edb58"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Implement bounded tuning with the new audio and settings contracts."
+tasks = ["FW-008","FW-012","FW-028"]
+evidence = ["legacy:firmware/boards/ai-chatbot-t25s/mic_level.cc:1-6","legacy:firmware/xiaozhi-esp32/main/boards/espressif/ai-chatbot-t25s/mic_level.cc:1-6"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner identifies the local code authors and supplies the grant for any candidate source reuse."
+
+[[component]]
+id = "t25s-dev-console"
+source = "firmware/boards/ai-chatbot-t25s/dev_console.cc"
+version = "Untracked board snapshot at fork 009edb58"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "rewrite"
+replacement = "Implement allowlisted numeric diagnostics from the measurement contract."
+tasks = ["FW-002","FW-007","FW-050"]
+evidence = ["legacy:firmware/boards/ai-chatbot-t25s/dev_console.cc:3-10","legacy:firmware/xiaozhi-esp32/main/boards/espressif/ai-chatbot-t25s/dev_console.cc:3-10"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner establishes authorship and source reuse rights for any console routines carried forward."
+
+[[component]]
+id = "t25s-net-probe"
+source = "firmware/boards/ai-chatbot-t25s/net_probe.cc"
+version = "Untracked board snapshot at fork 009edb58"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "rewrite"
+replacement = "Implement typed connection health checks using the network HAL."
+tasks = ["FW-017","FW-055","FW-061"]
+evidence = ["legacy:firmware/boards/ai-chatbot-t25s/net_probe.cc:1-6","legacy:firmware/xiaozhi-esp32/main/boards/espressif/ai-chatbot-t25s/net_probe.cc:1-6"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner clears any local probe code selected for reuse and identifies third-party inputs."
+
+[[component]]
+id = "t25s-soft-aec-reference"
+source = "firmware/boards/ai-chatbot-t25s/soft_aec_ref.h"
+version = "Untracked board snapshot at fork 009edb58"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "drop"
+replacement = "Use the half-duplex capture policy and qualify post-playback tail timing."
+tasks = ["FW-012","FW-021","FW-029"]
+evidence = ["legacy:firmware/boards/ai-chatbot-t25s/soft_aec_ref.h:12-16","legacy:firmware/xiaozhi-esp32/main/boards/espressif/ai-chatbot-t25s/soft_aec_ref.h:12-16"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner provides authorship and rights records if local reference code is later requested."
+
+[[component]]
+id = "quirc"
+source = "firmware/boards/ai-chatbot-t25s/quirc*.c, quirc.h, quirc_internal.h (upstream portions)"
+version = "Vendored snapshot matching both board copies at fork 009edb58 (upstream tag unconfirmed)"
+owner = "Daniel Beer (2010-2012)"
+license = "ISC"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Include the original copyright and ISC permission text in every distributed copy. Review local modifications independently."
+disposition = "port"
+replacement = "Pin an unmodified ISC-licensed upstream quirc snapshot."
+tasks = ["FW-031"]
+evidence = ["legacy:firmware/boards/ai-chatbot-t25s/quirc_LICENSE.txt:2-10","legacy:firmware/boards/ai-chatbot-t25s/quirc.h:1-16","legacy:firmware/xiaozhi-esp32/main/boards/espressif/ai-chatbot-t25s/quirc.h:1-16"]
+approval = "pending-owner"
+verified = true
+verification_step = "Map the vendor snapshot to upstream and clear local changes before importing files."
+
+[[component]]
+id = "recovered-initialization"
+source = "firmware/boards/ai-chatbot-t25s/README.md and ai_chatbot_t25s.cc (vendor pin mapping and JD9853 initialization)"
+version = "Stock 1.0.6 recovery described in the board README"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Independently verify pin and timing facts, then write initialization from the panel vendor documentation and a licensed driver."
+tasks = ["FW-004","FW-005","FW-067"]
+evidence = ["legacy:firmware/boards/ai-chatbot-t25s/README.md:3-6","legacy:firmware/boards/ai-chatbot-t25s/README.md:35-38","legacy:firmware/xiaozhi-esp32/main/boards/espressif/ai-chatbot-t25s/ai_chatbot_t25s.cc:42"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner provides original vendor terms and confirms which board facts and command tables can be used or independently derived."
+
+[[component]]
+id = "jd9853-driver"
+source = "firmware/xiaozhi-esp32/main/boards/waveshare/esp32-s3-audio-board/esp_lcd_jd9853.{c,h}"
+version = "009edb5841e21519d16d0e7d04f6a3cf87580bf2"
+owner = "Espressif Systems (Shanghai) CO LTD (2022-2023)"
+license = "Apache-2.0"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files."
+disposition = "port"
+replacement = "Write a driver from published panel specifications."
+tasks = ["FW-005","FW-067"]
+evidence = ["legacy:firmware/xiaozhi-esp32/main/boards/waveshare/esp32-s3-audio-board/esp_lcd_jd9853.c:4-6","legacy:firmware/boards/ai-chatbot-t25s/README.md:68"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "mikrobi-weights"
+source = "firmware/xiaozhi-esp32/main/audio/wake_words/micro_models/mikrobi.tflite"
+version = "91fbf56e2554d4b5d97c0b55d0a38e5bda57af25 (streaming int8, step 12000)"
+owner = "ai-robot (manifest author, ownership unconfirmed)"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Inject host wake events, then retrain this phrase on cleared inputs for the T25S."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:firmware/xiaozhi-esp32/main/audio/wake_words/micro_models/mikrobi.json:2-10","legacy:docs/MICRO_WAKE_WORD.md:156-172"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner matches the export to training input versions and grants, including downstream model rights, then signs off the weight digest."
+
+[[component]]
+id = "mikrobi-manifest"
+source = "firmware/xiaozhi-esp32/main/audio/wake_words/micro_models/mikrobi.json"
+version = "91fbf56e2554d4b5d97c0b55d0a38e5bda57af25 (ESPHome micro manifest v2)"
+owner = "ai-robot (manifest author, ownership unconfirmed)"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Write fresh v2 metadata for the cleared model and measure its arena and thresholds."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:firmware/xiaozhi-esp32/main/audio/wake_words/micro_models/mikrobi.json:2-10","legacy:docs/MICRO_WAKE_WORD.md:156-172"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner confirms authorship and a reuse grant for this manifest, then pins it to the cleared weights."
+
+[[component]]
+id = "figyelj-robi-weights"
+source = "firmware/xiaozhi-esp32/main/audio/wake_words/micro_models/figyelj_robi.tflite"
+version = "91fbf56e2554d4b5d97c0b55d0a38e5bda57af25 (streaming int8, step 12000)"
+owner = "ai-robot (manifest author, ownership unconfirmed)"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Inject host wake events, then retrain this phrase on cleared inputs for the T25S."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:firmware/xiaozhi-esp32/main/audio/wake_words/micro_models/figyelj_robi.json:2-10","legacy:docs/MICRO_WAKE_WORD.md:156-172"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner matches the export to training input versions and grants, including downstream model rights, then signs off the weight digest."
+
+[[component]]
+id = "figyelj-robi-manifest"
+source = "firmware/xiaozhi-esp32/main/audio/wake_words/micro_models/figyelj_robi.json"
+version = "91fbf56e2554d4b5d97c0b55d0a38e5bda57af25 (ESPHome micro manifest v2)"
+owner = "ai-robot (manifest author, ownership unconfirmed)"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Write fresh v2 metadata for the cleared model and measure its arena and thresholds."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:firmware/xiaozhi-esp32/main/audio/wake_words/micro_models/figyelj_robi.json:2-10","legacy:docs/MICRO_WAKE_WORD.md:156-172"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner confirms authorship and a reuse grant for this manifest, then pins it to the cleared weights."
+
+[[component]]
+id = "micro-wake-word-training"
+source = "kahrendt/microWakeWord and the referenced training notebook"
+version = "microWakeWord 4665173 (notebook revision unconfirmed)"
+owner = "kahrendt / OHF-Voice and notebook contributors"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Use pinned training code with locally documented terms."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:docs/MICRO_WAKE_WORD.md:37-41"]
+approval = "pending-owner"
+verified = false
+verification_step = "Obtain the code and notebook licenses at the exact revisions and identify all training dependencies."
+
+[[component]]
+id = "piper-hu-anna"
+source = "rhasspy/piper-voices hu_HU anna medium"
+version = "Voice model revision unconfirmed"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Use a voice with a grant that expressly covers training and commercial model distribution."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:docs/MICRO_WAKE_WORD.md:45-46"]
+approval = "pending-owner"
+verified = false
+verification_step = "Obtain this exact voice model card, weights license, dataset terms and rights for generated outputs and derived weights."
+
+[[component]]
+id = "piper-hu-berta"
+source = "rhasspy/piper-voices hu_HU berta medium"
+version = "Voice model revision unconfirmed"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Use a voice with a grant that expressly covers training and commercial model distribution."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:docs/MICRO_WAKE_WORD.md:45-46"]
+approval = "pending-owner"
+verified = false
+verification_step = "Obtain this exact voice model card, weights license, dataset terms and rights for generated outputs and derived weights."
+
+[[component]]
+id = "piper-hu-imre"
+source = "rhasspy/piper-voices hu_HU imre medium"
+version = "Voice model revision unconfirmed"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Use a voice with a grant that expressly covers training and commercial model distribution."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:docs/MICRO_WAKE_WORD.md:45-46"]
+approval = "pending-owner"
+verified = false
+verification_step = "Obtain this exact voice model card, weights license, dataset terms and rights for generated outputs and derived weights."
+
+[[component]]
+id = "edge-tts-training-voices"
+source = "Microsoft Edge TTS, two Hungarian and five multilingual voices"
+version = "First training run (voice and service terms revision unconfirmed)"
+owner = "Microsoft (service provider)"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Retrain with independently cleared voices."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:docs/MICRO_WAKE_WORD.md:162-168"]
+approval = "pending-owner"
+verified = false
+verification_step = "Obtain Microsoft terms for the exact service and voices used, including offline use, training and distribution of derived weights."
+
+[[component]]
+id = "azure-tts-training-candidate"
+source = "Microsoft Azure Neural speech, Hungarian training candidate"
+version = "Provider terms and voice versions unconfirmed"
+owner = "Microsoft (service provider)"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Omit or use cleared local synthesis."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:docs/MICRO_WAKE_WORD.md:45-50"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner confirms whether Azure was used and obtains service terms for training and downstream weights if applicable."
+
+[[component]]
+id = "xtts-training-candidate"
+source = "Coqui XTTS-v2 voice-cloning candidate"
+version = "v2 (exact model and terms unconfirmed)"
+owner = "Coqui (model provider)"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Omit cloning and use cleared non-cloned synthesis."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:docs/MICRO_WAKE_WORD.md:50"]
+approval = "pending-owner"
+verified = false
+verification_step = "Obtain the exact model terms and document permission from any voice rights holders before considering use."
+
+[[component]]
+id = "piper-sample-generator"
+source = "piper-sample-generator referenced by the legacy training notes (upstream repository unconfirmed)"
+version = "Revision unconfirmed"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Generate synthetic inputs with a cleared local tool."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:docs/MICRO_WAKE_WORD.md:26"]
+approval = "pending-owner"
+verified = false
+verification_step = "Obtain the exact generator license and distinguish it from voice models and output rights."
+
+[[component]]
+id = "wake-synthetic-corpus"
+source = "First microWakeWord training run, synthetic positives, near-misses and augmented copies"
+version = "2026-12-19 run (input manifest unavailable)"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Regenerate and freeze a corpus from cleared voices and procedural augmentation."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:docs/MICRO_WAKE_WORD.md:162-178"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner provides a sanitized corpus inventory for both runs, including synthesis, transformations, filtering and licenses."
+
+[[component]]
+id = "wake-precomputed-negatives"
+source = "Hugging Face kahrendt/microwakeword precomputed negative features"
+version = "Dataset revision and actual inclusion unconfirmed"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Use generated, cleared negative features."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:docs/MICRO_WAKE_WORD.md:62-63"]
+approval = "pending-owner"
+verified = false
+verification_step = "Pin dataset revision, verify underlying sources and derivative rights, and document whether these features fed the exported weights."
+
+[[component]]
+id = "common-voice-hu"
+source = "Mozilla Common Voice Hungarian candidate"
+version = "Dataset release and actual inclusion unconfirmed"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Use approved synthetic Hungarian evaluation fixtures."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:docs/MICRO_WAKE_WORD.md:63"]
+approval = "pending-owner"
+verified = false
+verification_step = "Pin the dataset release and read its license, access terms and any applicable voice consent before use."
+
+[[component]]
+id = "broadcast-audio-negatives"
+source = "Hungarian radio, podcasts and TV proposed for evaluation"
+version = "No approved corpus revision"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Generate synthetic background and Hungarian negatives."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:docs/MICRO_WAKE_WORD.md:63"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner identifies the intended editions and obtains recording and evaluation permissions before any use."
+
+[[component]]
+id = "mit-rir"
+source = "MIT room impulse response candidate"
+version = "Exact corpus and actual inclusion unconfirmed"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Generate procedural room responses."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:docs/MICRO_WAKE_WORD.md:65"]
+approval = "pending-owner"
+verified = false
+verification_step = "Confirm inclusion against the training inventory and verify the exact dataset and each incorporated item or feature grant."
+
+[[component]]
+id = "audioset"
+source = "AudioSet background-noise candidate"
+version = "Exact corpus and actual inclusion unconfirmed"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Generate procedural background noise."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:docs/MICRO_WAKE_WORD.md:65"]
+approval = "pending-owner"
+verified = false
+verification_step = "Confirm inclusion against the training inventory and verify the exact dataset and each incorporated item or feature grant."
+
+[[component]]
+id = "fma"
+source = "Free Music Archive augmentation candidate"
+version = "Exact corpus and actual inclusion unconfirmed"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Generate original synthetic music or omit music."
+tasks = ["FW-013","FW-048","FW-063"]
+evidence = ["legacy:docs/MICRO_WAKE_WORD.md:65"]
+approval = "pending-owner"
+verified = false
+verification_step = "Confirm inclusion against the training inventory and verify the exact dataset and each incorporated item or feature grant."
+
+[[component]]
+id = "private-voice-data"
+source = "Owner-held voice sources discussed in the training plan"
+version = "No authorized revision"
+owner = "Unconfirmed"
+license = "No recorded permission for project use"
+host_use = "forbidden"
+target_use = "forbidden"
+commercial_distribution = "forbidden"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "drop"
+replacement = "Use approved synthetic signals and Hungarian fixtures."
+tasks = ["FW-013","FW-063"]
+evidence = ["legacy:docs/MICRO_WAKE_WORD.md:142-143","docs/ARCHITECTURE.md:26"]
+approval = "pending-owner"
+verified = false
+verification_step = "Any requested owner-run comparison requires separate consent, custody and aggregate-export approval."
+
+[[component]]
+id = "legacy-tone-assets"
+source = "firmware/boards/ai-chatbot-t25s/earcons.cc generated tone data and docs/display-eyes/earcons/ sources"
+version = "Untracked board snapshot at fork 009edb58"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Generate original tones with synthesizer parameters, fixed seeds and an owner-approved grant."
+tasks = ["FW-026","FW-048","FW-056"]
+evidence = ["legacy:firmware/boards/ai-chatbot-t25s/earcons.cc:2"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner identifies the tone authors and the rights for both source recordings and generated payloads."
+
+[[component]]
+id = "qr-offline-voice-clips"
+source = "firmware/boards/ai-chatbot-t25s/wifi_qr_sounds.cc generated audio"
+version = "Untracked board snapshot at fork 009edb58"
+owner = "Microsoft (reported Azure voice provider, output rights unconfirmed)"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Ship original visual prompts and generated tones, or use voices with explicit offline commercial rights."
+tasks = ["FW-026","FW-031","FW-048"]
+evidence = ["legacy:firmware/boards/ai-chatbot-t25s/README.md:103","legacy:tools/wifi_qr_test/make_sounds.py:1-4"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner confirms source and obtains provider terms permitting embedded offline playback and product redistribution."
+
+[[component]]
+id = "legacy-offline-media"
+source = "Existing fork audio and asset packs, including offline prompt candidates"
+version = "009edb5841e21519d16d0e7d04f6a3cf87580bf2"
+owner = "Unconfirmed"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "hold"
+replacement = "Package original audio and procedural art with per-file provenance."
+tasks = ["FW-026","FW-039","FW-048"]
+evidence = ["legacy:firmware/xiaozhi-esp32/main/CMakeLists.txt:2-5","legacy:firmware/xiaozhi-esp32/main/CMakeLists.txt:45","docs/ARCHITECTURE.md:121-124"]
+approval = "pending-owner"
+verified = false
+verification_step = "Owner inventories each proposed asset by digest and confirms author, generation input and grant. Exclude unlisted pack contents."
+
+[[component]]
+id = "synthetic-wav-fixtures"
+source = "New Mikrobi procedural WAV test vectors"
+version = "New fixture revision pending FW-063"
+owner = "Future Mikrobi fixture authors"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Withhold the material until rights and notice duties are documented."
+disposition = "rewrite"
+replacement = "Use in-memory seeded impulses, tones, silence and noise."
+tasks = ["FW-059","FW-063"]
+evidence = ["docs/TASKS.md:111-115","docs/ARCHITECTURE.md:24-26"]
+approval = "pending-owner"
+verified = false
+verification_step = "FW-063 records fixture generator revision, rights and evidence that inputs are wholly synthetic."
+
+# Managed ESP-IDF components and bundled fonts
+[[component]]
+id = "esp-wifi-connect"
+source = "firmware/xiaozhi-esp32/managed_components/78__esp-wifi-connect"
+version = "4.0.0"
+owner = "Terrence (2024)"
+license = "MIT"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Retain copyright and permission text in copies or substantial portions."
+disposition = "replace"
+replacement = "Use the ESP-IDF Wi-Fi adapter and the new bounded reconnect policy."
+tasks = ["FW-046","FW-055"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/78__esp-wifi-connect/idf_component.yml:19","legacy:firmware/xiaozhi-esp32/managed_components/78__esp-wifi-connect/LICENSE:1-13"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "esp-led-strip"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__led_strip"
+version = "3.0.3"
+owner = "Espressif Systems (Shanghai) CO LTD"
+license = "Apache-2.0"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files."
+disposition = "use"
+replacement = "Use the SDK peripheral driver directly if required by the board."
+tasks = ["FW-005","FW-024"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__led_strip/idf_component.yml:11","legacy:firmware/xiaozhi-esp32/managed_components/espressif__led_strip/LICENSE:2-3"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "esp-sr"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp-sr"
+version = "2.4.7"
+owner = "Espressif Systems (Shanghai) PTE LTD (2018)"
+license = "ESPRESSIF MIT License"
+host_use = "forbidden"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "Preserve the complete license and copyright notice in copies or substantial portions. Distribution is restricted to the Espressif product scope."
+disposition = "use"
+replacement = "Use portable filters and voice activity detection."
+tasks = ["FW-012","FW-029","FW-044"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-sr/idf_component.yml:17","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-sr/LICENSE:1-13"]
+approval = "pending-owner"
+verified = true
+verification_step = "Owner confirms the selected ESP32-S3 binary and notice inventory under the exact vendor product terms before distribution."
+
+[[component]]
+id = "esp-audio-codec"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp_audio_codec"
+version = "2.5.0"
+owner = "Espressif Systems (Shanghai) CO., LTD (2025)"
+license = "LicenseRef-Espressif-Modified-MIT"
+host_use = "forbidden"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "Preserve the complete license and copyright notice in copies or substantial portions. Distribution is restricted to the Espressif product scope."
+disposition = "replace"
+replacement = "Use the same portable libopus pin on host and target."
+tasks = ["FW-019","FW-026"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_audio_codec/idf_component.yml:30","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_audio_codec/LICENSE:1-13"]
+approval = "pending-owner"
+verified = true
+verification_step = "Owner confirms the selected ESP32-S3 binary and notice inventory under the exact vendor product terms before distribution."
+
+[[component]]
+id = "esp-audio-effects"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp_audio_effects"
+version = "1.3.0~1"
+owner = "Espressif Systems (Shanghai) CO., LTD (2025)"
+license = "LicenseRef-Espressif-Modified-MIT"
+host_use = "forbidden"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "Preserve the complete license and copyright notice in copies or substantial portions. Distribution is restricted to the Espressif product scope."
+disposition = "replace"
+replacement = "Use portable DSP and qualify esp-dsp kernels."
+tasks = ["FW-012","FW-029"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_audio_effects/idf_component.yml:28","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_audio_effects/LICENSE:1-13"]
+approval = "pending-owner"
+verified = true
+verification_step = "Owner confirms the selected ESP32-S3 binary and notice inventory under the exact vendor product terms before distribution."
+
+[[component]]
+id = "gmf-fft"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__gmf_fft"
+version = "1.0.0"
+owner = "Espressif Systems (Shanghai) CO., LTD (2026)"
+license = "LicenseRef-Espressif-Modified-MIT"
+host_use = "forbidden"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "Preserve the complete license and copyright notice in copies or substantial portions. Distribution is restricted to the Espressif product scope."
+disposition = "drop"
+replacement = "Drop alongside Espressif audio effects and use cleared portable DSP."
+tasks = ["FW-012","FW-029"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__gmf_fft/idf_component.yml:14","legacy:firmware/xiaozhi-esp32/managed_components/espressif__gmf_fft/LICENSE:1-13"]
+approval = "pending-owner"
+verified = true
+verification_step = "Owner confirms the selected ESP32-S3 binary and notice inventory under the exact vendor product terms before distribution."
+
+[[component]]
+id = "dl-fft"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__dl_fft"
+version = "0.8.0"
+owner = "Espressif Systems (Shanghai) CO LTD"
+license = "Apache-2.0 on inspected source headers (complete package terms unverified)"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Hold use and distribution until the applicable terms and notices are documented."
+disposition = "hold"
+replacement = "Use cleared esp-dsp or omit the ESP-SR variant."
+tasks = ["FW-012","FW-029"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__dl_fft/idf_component.yml:10","legacy:firmware/xiaozhi-esp32/managed_components/espressif__dl_fft/base/dl_fft2r_fc32_ansi.c:1-3","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-sr/idf_component.yml:1-5"]
+approval = "pending-owner"
+verified = false
+verification_step = "Inventory every linked dl_fft source and collect the full license text and notices for the chosen ESP32-S3 build."
+
+[[component]]
+id = "esp-dsp"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp-dsp"
+version = "1.8.0"
+owner = "Espressif Systems (Shanghai) CO LTD"
+license = "Apache-2.0"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files."
+disposition = "use"
+replacement = "Use the portable C reference for DSP."
+tasks = ["FW-012","FW-029","FW-057"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-dsp/idf_component.yml:18","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-dsp/LICENSE:2-3","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-dsp/modules/fir/include/dsps_resampler.h:2-4"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "esp-nn"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp-nn"
+version = "1.6.0"
+owner = "Espressif Systems (Shanghai) CO LTD"
+license = "Apache-2.0"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files."
+disposition = "use"
+replacement = "Use TFLM reference kernels for functional parity."
+tasks = ["FW-013","FW-044","FW-057"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-nn/idf_component.yml:18","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-nn/LICENSE:2-3","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-nn/include/esp_nn_esp32.h:2-4"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "esp-tflite-micro"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro"
+version = "1.4.4"
+owner = "The TensorFlow Authors, Espressif and bundled FlatBuffers and KissFFT contributors"
+license = "Apache-2.0 AND BSD-3-Clause"
+host_use = "hold"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files. Preserve the separately attributed FlatBuffers Apache and KissFFT BSD terms for linked code. Exclude examples and their assets."
+disposition = "use"
+replacement = "Inject wake events on the host until standalone TFLM is pinned and cleared."
+tasks = ["FW-013","FW-044","FW-057","FW-063"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/idf_component.yml:21","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/LICENSE:2-3","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/tensorflow/lite/micro/micro_interpreter.h:1","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/third_party/flatbuffers/LICENSE:2-3","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/third_party/kissfft/COPYING:1-10"]
+approval = "pending-owner"
+verified = true
+verification_step = "FW-013 inventories the exact selected TFLM sources and third-party files and FW-048 reviews the linked release notices."
+
+[[component]]
+id = "esp-micro-speech-features"
+source = "firmware/xiaozhi-esp32/managed_components/esp-micro-speech-features"
+version = "1.2.0"
+owner = "The TensorFlow Authors, Mark Borgerding (KissFFT) and package maintainer kahrendt"
+license = "Apache-2.0 AND BSD-3-Clause"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files. Retain copyright, conditions and disclaimer in source and binary accompanying materials. Follow the non-endorsement clause."
+disposition = "use"
+replacement = "Use a cleared portable reference frontend after feature parity."
+tasks = ["FW-013","FW-057","FW-063"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/esp-micro-speech-features/idf_component.yml:9","legacy:firmware/xiaozhi-esp32/managed_components/esp-micro-speech-features/LICENSE:1-3","legacy:firmware/xiaozhi-esp32/managed_components/esp-micro-speech-features/include/frontend.h:1-4","legacy:firmware/xiaozhi-esp32/managed_components/esp-micro-speech-features/src/_kiss_fft_guts.h:5-23"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "tflm-portable"
+source = "tensorflow/tflite-micro independent source pin for native host inference"
+version = "Standalone revision unavailable locally"
+owner = "The TensorFlow Authors and applicable third-party contributors"
+license = "Unverified for the standalone pin"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Identify upstream and bundled third-party grants and preserve the applicable source and binary notices."
+disposition = "hold"
+replacement = "Use injected detector events in the host harness."
+tasks = ["FW-013","FW-044","FW-057","FW-063"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/README.md:6","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/README.md:145-147"]
+approval = "pending-owner"
+verified = false
+verification_step = "FW-013 selects a native TFLM commit and verifies the license and third-party inventory at that commit."
+
+[[component]]
+id = "flatbuffers-tflm"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/third_party/flatbuffers"
+version = "25.9.23 headers within esp-tflite-micro 1.4.4"
+owner = "FlatBuffers contributors"
+license = "Apache-2.0"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files."
+disposition = "use"
+replacement = "Use the FlatBuffers revision supplied by a reviewed TFLM pin."
+tasks = ["FW-013","FW-044","FW-057","FW-063"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/third_party/flatbuffers/LICENSE:2-3","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/third_party/flatbuffers/include/flatbuffers/base.h:142-144"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "kissfft-tflm"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/third_party/kissfft"
+version = "Bundled in esp-tflite-micro 1.4.4 (upstream release unconfirmed)"
+owner = "Mark Borgerding"
+license = "BSD-3-Clause"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Retain copyright, conditions and disclaimer in source and binary accompanying materials. Follow non-endorsement terms."
+disposition = "use"
+replacement = "Use the FFT files shipped by the selected cleared TFLM pin."
+tasks = ["FW-013","FW-057","FW-063"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/third_party/kissfft/COPYING:1-10"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "kissfft-micro-speech"
+source = "firmware/xiaozhi-esp32/managed_components/esp-micro-speech-features/src (bundled KissFFT)"
+version = "Bundled in ESPMicroSpeechFeatures 1.2.0 (upstream release unconfirmed)"
+owner = "Mark Borgerding"
+license = "BSD-3-Clause"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Retain copyright, conditions and disclaimer in source and binary accompanying materials. Follow non-endorsement terms."
+disposition = "use"
+replacement = "Use a cleared feature frontend with its reviewed FFT dependency."
+tasks = ["FW-013","FW-057","FW-063"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/esp-micro-speech-features/src/_kiss_fft_guts.h:5-25"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "esp-codec-dev"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp_codec_dev"
+version = "1.6.2"
+owner = "Espressif Systems (Shanghai) CO LTD"
+license = "Apache-2.0"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files. Scope is the ES8388 path. Keep unrelated codec drivers outside the package unless separately reviewed."
+disposition = "use"
+replacement = "Implement a small codec adapter from the published ES8388 specification."
+tasks = ["FW-005","FW-011","FW-067"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_codec_dev/idf_component.yml:10","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_codec_dev/LICENSE:2-3","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_codec_dev/device/es8388/es8388.c:2-4"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "esp-video"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp_video"
+version = "2.6.0"
+owner = "Espressif Systems (Shanghai) PTE LTD (2024)"
+license = "ESPRESSIF MIT License"
+host_use = "forbidden"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "Preserve the complete license and copyright notice in copies or substantial portions. Distribution is restricted to the Espressif product scope."
+disposition = "use"
+replacement = "Use a reviewed GC0308 and capture path without the full video stack."
+tasks = ["FW-030","FW-067"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_video/idf_component.yml:40","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_video/LICENSE:2-14"]
+approval = "pending-owner"
+verified = true
+verification_step = "Owner confirms the selected ESP32-S3 binary and notice inventory under the exact vendor product terms before distribution."
+
+[[component]]
+id = "esp-cam-sensor"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp_cam_sensor"
+version = "2.7.0"
+owner = "Espressif Systems (Shanghai) CO LTD"
+license = "Apache-2.0"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files. Scope is the GC0308 driver and reviewed support code. Inventory any extra sensor tables."
+disposition = "use"
+replacement = "Write a GC0308 driver from cleared sensor documentation."
+tasks = ["FW-030","FW-067"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_cam_sensor/idf_component.yml:21","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_cam_sensor/LICENSE:2-3","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_cam_sensor/sensors/gc0308/gc0308.c:2-4"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "esp-sccb-intf"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp_sccb_intf"
+version = "1.1.0"
+owner = "Espressif Systems (Shanghai) CO LTD"
+license = "Apache-2.0"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files."
+disposition = "use"
+replacement = "Use a bounded SCCB adapter over the SDK I2C driver."
+tasks = ["FW-030"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_sccb_intf/idf_component.yml:10","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_sccb_intf/LICENSE:2-3","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_sccb_intf/include/esp_sccb_intf.h:2-4"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "esp32-camera"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp32-camera"
+version = "2.2.0"
+owner = "Espressif Systems (Shanghai) CO LTD"
+license = "Apache-2.0"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files."
+disposition = "drop"
+replacement = "Select the GC0308 esp_cam_sensor path instead of generic cameras."
+tasks = ["FW-030"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp32-camera/idf_component.yml:15","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp32-camera/LICENSE:2-3"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "esp-jpeg"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp_jpeg"
+version = "1.3.2"
+owner = "Espressif Systems (Shanghai) CO LTD"
+license = "Apache-2.0"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files."
+disposition = "drop"
+replacement = "Use the reviewed capture path without incidental JPEG decode."
+tasks = ["FW-030","FW-032"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_jpeg/idf_component.yml:14","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_jpeg/LICENSE:2-3"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "usb-host-uvc"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__usb_host_uvc"
+version = "2.6.1"
+owner = "Espressif Systems (Shanghai) CO LTD"
+license = "Apache-2.0"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files."
+disposition = "use"
+replacement = "Disable USB cameras if the release profile does not require the transitive dependency."
+tasks = ["FW-030"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__usb_host_uvc/idf_component.yml:28","legacy:firmware/xiaozhi-esp32/managed_components/espressif__usb_host_uvc/LICENSE:2-3"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "esp-usb"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__usb"
+version = "1.7.0"
+owner = "Espressif Systems (Shanghai) CO LTD"
+license = "Apache-2.0"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files."
+disposition = "use"
+replacement = "Use the reviewed SDK USB configuration only if selected by the final target lock."
+tasks = ["FW-004","FW-030"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__usb/idf_component.yml:26","legacy:firmware/xiaozhi-esp32/managed_components/espressif__usb/LICENSE:2-3"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "cmake-utilities"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__cmake_utilities"
+version = "0.5.0"
+owner = "Espressif Systems (Shanghai) CO LTD"
+license = "Apache-2.0"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files."
+disposition = "use"
+replacement = "Use existing ESP-IDF component registration."
+tasks = ["FW-004","FW-030","FW-048"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__cmake_utilities/idf_component.yml:7","legacy:firmware/xiaozhi-esp32/managed_components/espressif__cmake_utilities/license.txt:2-3"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "esp-button"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__button"
+version = "4.2.3"
+owner = "Espressif Systems (Shanghai) CO LTD"
+license = "Apache-2.0"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files."
+disposition = "use"
+replacement = "Implement button events on the GPIO and timer HAL."
+tasks = ["FW-005","FW-024"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__button/idf_component.yml:12","legacy:firmware/xiaozhi-esp32/managed_components/espressif__button/license.txt:2-3"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "adc-battery-estimation"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__adc_battery_estimation"
+version = "0.2.2"
+owner = "Espressif Systems (Shanghai) CO LTD"
+license = "Apache-2.0"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files."
+disposition = "use"
+replacement = "Use a measured battery mapping over the target ADC API."
+tasks = ["FW-005","FW-024","FW-042"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__adc_battery_estimation/idf_component.yml:11","legacy:firmware/xiaozhi-esp32/managed_components/espressif__adc_battery_estimation/license.txt:2-3"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "esp-mmap-assets"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp_mmap_assets"
+version = "1.4.0"
+owner = "Espressif Systems (Shanghai) CO LTD"
+license = "Apache-2.0"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files."
+disposition = "use"
+replacement = "Use the planned verified pack reader."
+tasks = ["FW-039","FW-048"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_mmap_assets/idf_component.yml:15","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_mmap_assets/license.txt:2-3"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "esp-lvgl-port"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp_lvgl_port"
+version = "2.9.3"
+owner = "Espressif Systems (Shanghai) CO LTD"
+license = "Apache-2.0"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files."
+disposition = "drop"
+replacement = "Use direct LCD dirty strips."
+tasks = ["FW-005","FW-025"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_lvgl_port/idf_component.yml:12","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_lvgl_port/license.txt:2-3"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "esp-image-effects"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp_image_effects"
+version = "1.2.2"
+owner = "Espressif Systems (Shanghai) CO LTD (2025)"
+license = "ESPRESSIF MIT License"
+host_use = "forbidden"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "Preserve the complete license and copyright notice in copies or substantial portions. Distribution is restricted to the Espressif product scope."
+disposition = "drop"
+replacement = "Use a bounded portable conversion for the required formats."
+tasks = ["FW-030","FW-032"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_image_effects/idf_component.yml:17","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_image_effects/LICENSE:1-13"]
+approval = "pending-owner"
+verified = true
+verification_step = "Owner confirms the selected ESP32-S3 binary and notice inventory under the exact vendor product terms before distribution."
+
+[[component]]
+id = "esp-new-jpeg"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp_new_jpeg"
+version = "1.0.2"
+owner = "Espressif Systems (Shanghai) CO LTD (2024)"
+license = "ESPRESSIF MIT License"
+host_use = "forbidden"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "Preserve the complete license and copyright notice in copies or substantial portions. Distribution is restricted to the Espressif product scope."
+disposition = "drop"
+replacement = "Qualify a cleared JPEG option only when required."
+tasks = ["FW-030","FW-032"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_new_jpeg/idf_component.yml:23","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_new_jpeg/LICENSE:1-13"]
+approval = "pending-owner"
+verified = true
+verification_step = "Owner confirms the selected ESP32-S3 binary and notice inventory under the exact vendor product terms before distribution."
+
+[[component]]
+id = "lvgl"
+source = "firmware/xiaozhi-esp32/managed_components/lvgl__lvgl"
+version = "9.5.0"
+owner = "LVGL Kft and bundled component authors"
+license = "MIT for LVGL core. Bundled files have separate terms."
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "Retain LVGL copyright and permission text. Inventory linked third-party libraries, fonts and other assets separately."
+disposition = "drop"
+replacement = "Use direct LCD dirty strips and the shared rasterizer."
+tasks = ["FW-005","FW-025"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/lvgl__lvgl/idf_component.yml:9","legacy:firmware/xiaozhi-esp32/managed_components/lvgl__lvgl/LICENCE.txt:1-6"]
+approval = "pending-owner"
+verified = true
+verification_step = "If selected, identify enabled sources and fonts from the build and verify their specific notices before distribution."
+
+[[component]]
+id = "freetype"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__freetype"
+version = "2.15.0"
+owner = "The FreeType Project, its contributors and the Espressif wrapper authors"
+license = "FTL OR GPL-2.0-or-later for FreeType core. Optional drivers have separate terms."
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "If using the FreeType License, include its notices and product documentation acknowledgment. Review the wrapper and selected drivers independently."
+disposition = "drop"
+replacement = "Render a small original bitmap alphabet."
+tasks = ["FW-025","FW-048"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__freetype/idf_component.yml:11","legacy:firmware/xiaozhi-esp32/managed_components/espressif__freetype/LICENSE:4-40"]
+approval = "pending-owner"
+verified = true
+verification_step = "If selected, inventory wrapper and enabled modules and verify the corresponding FreeType notices and font grants."
+
+[[component]]
+id = "xiaozhi-fonts"
+source = "firmware/xiaozhi-esp32/managed_components/78__xiaozhi-fonts"
+version = "2.0.0"
+owner = "78 (package maintainer, individual rights holders unconfirmed)"
+license = "Unverified for the generated bundle and original inputs"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Hold use and distribution until the applicable terms and notices are documented."
+disposition = "hold"
+replacement = "Use a small original bitmap alphabet or an individually cleared font."
+tasks = ["FW-014","FW-025","FW-048"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/78__xiaozhi-fonts/idf_component.yml:16","legacy:firmware/xiaozhi-esp32/managed_components/78__xiaozhi-fonts/README.md:3-8","legacy:firmware/xiaozhi-esp32/managed_components/78__xiaozhi-fonts/manifest.json:2-4"]
+approval = "pending-owner"
+verified = false
+verification_step = "Obtain the release license and exact sources for each generated font and icon, plus conversion and redistribution terms."
+
+[[component]]
+id = "noto-text-fonts"
+source = "firmware/xiaozhi-esp32/managed_components/78__xiaozhi-fonts (Noto Sans and Noto Sans CJK text glyphs)"
+version = "xiaozhi-fonts 2.0.0 / noto-v1 (upstream input revisions unconfirmed)"
+owner = "Individual font or asset rights holders unconfirmed"
+license = "Unverified for the exact inputs and converted files"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Hold use and distribution until the applicable terms and notices are documented."
+disposition = "hold"
+replacement = "Create a small original Hungarian-capable caption font."
+tasks = ["FW-025","FW-048"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/78__xiaozhi-fonts/manifest.json:29-35","legacy:firmware/xiaozhi-esp32/managed_components/78__xiaozhi-fonts/README.md:3-8"]
+approval = "pending-owner"
+verified = false
+verification_step = "Pin exact original files and verify their licenses, reserved names, conversion obligations and the generated asset notices."
+
+[[component]]
+id = "material-symbols-icons"
+source = "firmware/xiaozhi-esp32/managed_components/78__xiaozhi-fonts (Material Symbols status glyphs)"
+version = "xiaozhi-fonts 2.0.0 / noto-v1 (upstream input revisions unconfirmed)"
+owner = "Individual font or asset rights holders unconfirmed"
+license = "Unverified for the exact inputs and converted files"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Hold use and distribution until the applicable terms and notices are documented."
+disposition = "hold"
+replacement = "Draw original status icons."
+tasks = ["FW-025","FW-048"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/78__xiaozhi-fonts/manifest.json:36-40","legacy:firmware/xiaozhi-esp32/managed_components/78__xiaozhi-fonts/README.md:3-8"]
+approval = "pending-owner"
+verified = false
+verification_step = "Pin exact original files and verify their licenses, reserved names, conversion obligations and the generated asset notices."
+
+[[component]]
+id = "noto-emoji-font"
+source = "firmware/xiaozhi-esp32/managed_components/78__xiaozhi-fonts (Noto Emoji monochrome glyphs)"
+version = "xiaozhi-fonts 2.0.0 / noto-v1 (upstream input revisions unconfirmed)"
+owner = "Individual font or asset rights holders unconfirmed"
+license = "Unverified for the exact inputs and converted files"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Hold use and distribution until the applicable terms and notices are documented."
+disposition = "hold"
+replacement = "Use procedural expressions."
+tasks = ["FW-025","FW-048"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/78__xiaozhi-fonts/manifest.json:41","legacy:firmware/xiaozhi-esp32/managed_components/78__xiaozhi-fonts/README.md:3-8"]
+approval = "pending-owner"
+verified = false
+verification_step = "Pin exact original files and verify their licenses, reserved names, conversion obligations and the generated asset notices."
+
+[[component]]
+id = "noto-color-emoji"
+source = "firmware/xiaozhi-esp32/managed_components/78__xiaozhi-fonts (Noto Color Emoji generated PNGs and source font)"
+version = "xiaozhi-fonts 2.0.0 / noto-v1 (upstream input revisions unconfirmed)"
+owner = "Individual font or asset rights holders unconfirmed"
+license = "Unverified for the exact inputs and converted files"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Hold use and distribution until the applicable terms and notices are documented."
+disposition = "hold"
+replacement = "Use procedural expressions and omit PNG assets."
+tasks = ["FW-025","FW-048"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/78__xiaozhi-fonts/manifest.json:42","legacy:firmware/xiaozhi-esp32/managed_components/78__xiaozhi-fonts/README.md:3-8"]
+approval = "pending-owner"
+verified = false
+verification_step = "Pin exact original files and verify their licenses, reserved names, conversion obligations and the generated asset notices."
+
+# Media, host libraries, SDK components and bootstrap tools
+[[component]]
+id = "webrtc-ns-esp-sr"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__esp-sr (AFE archive and exposed WebRTC NS mode)"
+version = "ESP-SR 2.4.7 (WebRTC source pin unverified)"
+owner = "Espressif Systems (ESP-SR distributor, embedded WebRTC attribution pending)"
+license = "ESPRESSIF MIT License"
+host_use = "forbidden"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "Keep the full ESP-SR permission and copyright. Confirm the embedded WebRTC attribution and any separate grants for the linked archive."
+disposition = "use"
+replacement = "Use portable noise suppression or a separately cleared stand-alone WebRTC NS build."
+tasks = ["FW-012","FW-029"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-sr/LICENSE:1-13","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-sr/include/esp32s3/esp_afe_config.h:64","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-sr/CMakeLists.txt:58"]
+approval = "pending-owner"
+verified = true
+verification_step = "Identify the embedded NS implementation and obtain all corresponding notices before product distribution."
+
+[[component]]
+id = "webrtc-ns-portable"
+source = "Standalone WebRTC Audio Processing noise suppression candidate"
+version = "Exact source revision unavailable locally"
+owner = "WebRTC project contributors (exact files and owners unconfirmed)"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Defer use and distribution until license and notice duties are verified."
+disposition = "hold"
+replacement = "Start with portable gain and VAD, and compare the target AFE only if justified."
+tasks = ["FW-012","FW-029","FW-063"]
+evidence = ["docs/ARCHITECTURE.md:79-81"]
+approval = "pending-owner"
+verified = false
+verification_step = "Obtain the exact standalone source release and its LICENSE, PATENTS and third-party texts. Verify the selected files for host and target."
+
+[[component]]
+id = "libopus"
+source = "/opt/homebrew/Cellar/opus/1.6.1"
+version = "1.6.1"
+owner = "Xiph.Org, Skype Limited, Octasic and contributors listed in COPYING"
+license = "BSD-3-Clause"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "Keep copyright, license conditions and disclaimer in source and binary accompanying materials. Follow non-endorsement terms. Review the referenced patent grants for shipment."
+disposition = "use"
+replacement = "Qualify another cleared libopus pin on both targets with the existing Opus wire codec."
+tasks = ["FW-019","FW-022","FW-048","FW-063"]
+evidence = ["/opt/homebrew/Cellar/opus/1.6.1/.brew/opus.rb:4-7","/opt/homebrew/Cellar/opus/1.6.1/COPYING:1-42"]
+approval = "pending-owner"
+verified = true
+verification_step = "FW-019 verifies the source archive, selected build options and host/target parity. The owner checks the patent grants referenced in COPYING for product distribution."
+
+[[component]]
+id = "sdl3"
+source = "/opt/homebrew/Cellar/sdl3/3.4.14"
+version = "3.4.14"
+owner = "Sam Lantinga and SDL contributors (1997-2026)"
+license = "Zlib"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Preserve the source notice, identify altered source and attribute the origin accurately."
+disposition = "use"
+replacement = "Keep headless WAV and pixel sinks if interactive SDL is unavailable."
+tasks = ["FW-059","FW-060","FW-062"]
+evidence = ["/opt/homebrew/Cellar/sdl3/3.4.14/.brew/sdl3.rb:4-6","/opt/homebrew/Cellar/sdl3/3.4.14/LICENSE.txt:1-17","/opt/homebrew/Cellar/sdl3/3.4.14/include/SDL3/SDL_video.h:46","/opt/homebrew/Cellar/sdl3/3.4.14/include/SDL3/SDL_audio.h:2025-2058"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "host-sdl3-audio"
+source = "/opt/homebrew/Cellar/sdl3/3.4.14 (SDL audio API within the same SDL3 dependency)"
+version = "3.4.14"
+owner = "Sam Lantinga and SDL contributors"
+license = "Zlib"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Preserve the source notice, identify altered source and attribute the origin accurately. Direct SDL window and audio use shares the same notice."
+disposition = "use"
+replacement = "Use synthetic or WAV capture and a null playback sink in headless mode."
+tasks = ["FW-059","FW-062"]
+evidence = ["/opt/homebrew/Cellar/sdl3/3.4.14/LICENSE.txt:1-17","/opt/homebrew/Cellar/sdl3/3.4.14/include/SDL3/SDL_audio.h:2025-2058"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "sdl2-compat"
+source = "/opt/homebrew/Cellar/sdl2-compat/2.32.70"
+version = "2.32.70"
+owner = "Sam Lantinga and contributors (2026)"
+license = "Zlib"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Preserve the source notice, identify altered source and attribute the origin accurately. This compatibility layer also depends on SDL3."
+disposition = "drop"
+replacement = "Use the native SDL3 API directly."
+tasks = ["FW-059","FW-060"]
+evidence = ["/opt/homebrew/Cellar/sdl2-compat/2.32.70/LICENSE.txt:1-17"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "sdl2-native"
+source = "SDL2 upstream native library candidate"
+version = "Native release unpinned"
+owner = "SDL contributors (exact release unverified)"
+license = "Unverified for a native SDL2 release"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Defer use and distribution until license and notice duties are verified."
+disposition = "drop"
+replacement = "Use the locally documented SDL3 pin."
+tasks = ["FW-059","FW-060"]
+evidence = ["/opt/homebrew/Cellar/sdl2-compat/2.32.70/.brew/sdl2-compat.rb:1-8","docs/ARCHITECTURE.md:14"]
+approval = "pending-owner"
+verified = false
+verification_step = "Inspect LICENSE and optional backend dependencies of a native SDL2 release only if it is reconsidered."
+
+[[component]]
+id = "miniaudio"
+source = "miniaudio host audio candidate"
+version = "Unpinned (no local source notice for an exact release)"
+owner = "Candidate authors unverified locally"
+license = "Unverified"
+host_use = "hold"
+target_use = "hold"
+commercial_distribution = "hold"
+notice = "Defer use and distribution until license and notice duties are verified."
+disposition = "drop"
+replacement = "Use SDL3 audio through the existing desktop dependency."
+tasks = ["FW-059"]
+evidence = ["docs/TASKS.md:111-115"]
+approval = "pending-owner"
+verified = false
+verification_step = "If reconsidered, obtain miniaudio's exact release, licensing options and any backend notices."
+
+[[component]]
+id = "mbedtls-host"
+source = "/opt/homebrew/Cellar/mbedtls/3.6.2"
+version = "3.6.2"
+owner = "The Mbed TLS Contributors"
+license = "Apache-2.0 OR GPL-2.0-or-later"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Select Apache-2.0. Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files. Inventory the built modules and separate dependencies for redistribution."
+disposition = "use"
+replacement = "Use another reviewed Mbed TLS release compatible with the host transport adapter."
+tasks = ["FW-017","FW-061"]
+evidence = ["/opt/homebrew/Cellar/mbedtls/3.6.2/LICENSE:1-6","/opt/homebrew/Cellar/mbedtls/3.6.2/include/mbedtls/ssl.h:7-8","/opt/homebrew/Cellar/mbedtls/3.6.2/.brew/mbedtls.rb:4-6"]
+approval = "pending-owner"
+verified = true
+verification_step = "FW-061 chooses and verifies the supported patch for the build and qualifies certificate validation and the WSS integration."
+
+[[component]]
+id = "mbedtls-esp-idf"
+source = "~/esp/esp-idf-v6.0.2/components/mbedtls/mbedtls"
+version = "4.1.0 at 6cc42afad309e861f4c07e6f106e2ab14a9cb8e5"
+owner = "The Mbed TLS Contributors and Espressif port contributors"
+license = "Apache-2.0 OR GPL-2.0-or-later"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "Select Apache-2.0. Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files. Identify the notices for TF-PSA-Crypto, selected drivers and the SDK integration."
+disposition = "use"
+replacement = "Use a reviewed SDK TLS profile and keep the transport behind the HAL."
+tasks = ["FW-004","FW-055","FW-067"]
+evidence = ["~/esp/esp-idf-v6.0.2/components/mbedtls/mbedtls/LICENSE:1-6","~/esp/esp-idf-v6.0.2/components/mbedtls/mbedtls/include/mbedtls/build_info.h:39"]
+approval = "pending-owner"
+verified = true
+verification_step = "FW-004 and FW-055 qualify the exact SDK sources and selected TLS modules. FW-048 verifies the packaged notices."
+
+[[component]]
+id = "libwebsockets-host"
+source = "/opt/homebrew/Cellar/libwebsockets/4.3.5"
+version = "4.3.5"
+owner = "Andy Green and the libwebsockets contributors listed in LICENSE"
+license = "MIT core with BSD-3-Clause, BSD-2-Clause and Apache-2.0 for listed files, Zlib for Windows and CC0-1.0 for examples"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "Retain MIT copyright and permission notice and the terms of enabled files. Include Mbed TLS and selected backend notices."
+disposition = "use"
+replacement = "Qualify another pinned WSS adapter against the same host transport contract."
+tasks = ["FW-017","FW-061"]
+evidence = ["/opt/homebrew/Cellar/libwebsockets/4.3.5/LICENSE:1-27","/opt/homebrew/Cellar/libwebsockets/4.3.5/README.md:11-12","/opt/homebrew/Cellar/libwebsockets/4.3.5/include/libwebsockets.h:4-19","/opt/homebrew/Cellar/libwebsockets/4.3.5/include/lws_config.h:184"]
+approval = "pending-owner"
+verified = true
+verification_step = "Build the pinned client against reviewed Mbed TLS 3.x on macOS and Linux, enumerate linked extras, then review redistribution. The inspected Homebrew binary uses OpenSSL."
+
+[[component]]
+id = "host-posix-sockets"
+source = "System socket API on macOS and Linux, provided by the system C library"
+version = "Host SDK and runner C libraries selected by FW-061"
+owner = "Platform SDK and system library owners including Apple, Berkeley and NeXT in the inspected SDK header"
+license = "System-provided API use, with separate SDK and system library terms for any redistributed platform files"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Call the system interfaces and use platform linkage. Inventory any platform code separately if packaged."
+disposition = "use"
+replacement = "Use the socket abstraction supplied by the reviewed host WSS adapter."
+tasks = ["FW-017","FW-061"]
+evidence = ["docs/ARCHITECTURE.md:15","docs/quality/host.toml:6-14","/Library/Developer/CommandLineTools/SDKs/MacOSX14.5.sdk/usr/include/sys/socket.h:86-114"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "esp-idf"
+source = "ESP-IDF local SDK source at ~/esp/esp-idf-v6.0.2"
+version = "v6.0.2 at 7101770d"
+owner = "Espressif and ESP-IDF component contributors"
+license = "Apache-2.0 SDK root. Subcomponents and binary libraries have their own terms."
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files. Include the selected subcomponent and SDK binary notices."
+disposition = "use"
+replacement = "Use only the qualified, reviewed SDK build profile with unneeded components removed."
+tasks = ["FW-004","FW-055","FW-066","FW-067"]
+evidence = ["~/esp/esp-idf-v6.0.2/LICENSE:2-3","~/esp/esp-idf-v6.0.2/components/esp_wifi/lib/LICENSE:2-3"]
+approval = "pending-owner"
+verified = true
+verification_step = "FW-004 and FW-066 pin and inventory the SDK and its linked components. FW-048 verifies release notices."
+
+[[component]]
+id = "lwip-esp-idf"
+source = "~/esp/esp-idf-v6.0.2/components/lwip/lwip"
+version = "fd432e4ee2cfb7f7f1c7eb7227e0173412e7b84e (ESP-IDF v6.0.2)"
+owner = "Swedish Institute of Computer Science and contributors"
+license = "BSD-3-Clause"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Keep copyright, license conditions and disclaimer in source and binary accompanying materials. Follow non-endorsement terms."
+disposition = "use"
+replacement = "Use normal OS sockets on the host."
+tasks = ["FW-004","FW-055"]
+evidence = ["~/esp/esp-idf-v6.0.2/components/lwip/lwip/COPYING:1-25"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "nimble-esp-idf"
+source = "~/esp/esp-idf-v6.0.2/components/bt/host/nimble/nimble"
+version = "5d8b70207a6324f45d9f548ff57ec3b154afccdd (ESP-IDF v6.0.2)"
+owner = "Apache Mynewt NimBLE and Espressif contributors"
+license = "Apache-2.0 for NimBLE core"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files. Verify the linked extension licenses and the matching radio library notices."
+disposition = "use"
+replacement = "Use a synthetic bag peer on the host, and keep BLE optional on the T25S."
+tasks = ["FW-033","FW-067"]
+evidence = ["~/esp/esp-idf-v6.0.2/components/bt/host/nimble/nimble/LICENSE:1-4"]
+approval = "pending-owner"
+verified = true
+verification_step = "FW-033 inventories the shipped BLE build, extensions and corresponding radio binaries."
+
+[[component]]
+id = "cjson"
+source = "firmware/xiaozhi-esp32/managed_components/espressif__cjson"
+version = "1.7.19~2"
+owner = "Dave Gamble and cJSON contributors (2009-2017)"
+license = "MIT"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Retain the copyright and permission text in copies or substantial portions."
+disposition = "use"
+replacement = "Use a small bounded schema-specific parser if cJSON cannot meet allocation and nesting limits."
+tasks = ["FW-018","FW-027","FW-033","FW-055"]
+evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__cjson/idf_component.yml:9","legacy:firmware/xiaozhi-esp32/managed_components/espressif__cjson/LICENSE:1-11","legacy:firmware/xiaozhi-esp32/managed_components/espressif__cjson/cJSON/cJSON.h:82-84"]
+approval = "pending-owner"
+verified = true
+
+[[component]]
+id = "doctest"
+source = "third_party/doctest and docs/quality/host.toml"
+version = "2.4.12"
+owner = "Viktor Kirilov (2016-2023)"
+license = "MIT"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "allowed"
+notice = "Retain the copyright and permission text in copies or substantial portions. Keep the vendored LICENSE with the host test sources."
+disposition = "use"
+replacement = "Use CTest with a small project-owned assertion runner."
+tasks = ["FW-049","FW-058"]
+evidence = ["third_party/doctest/LICENSE.txt:1-13","docs/quality/host.toml:17-24"]
+approval = "existing-host-policy"
+verified = true
+
+[[component]]
+id = "uv"
+source = "/opt/homebrew/Cellar/uv/0.9.13"
+version = "0.9.13"
+owner = "Astral Software Inc. (2025) and contributors"
+license = "Apache-2.0 OR MIT"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "Keep both upstream license texts when mirroring the upstream distribution. Audit all bundled Rust dependency notices for the exact redistributed artifact."
+disposition = "use"
+replacement = "Keep CI installing the hash-pinned upstream wheels from the bootstrap manifest."
+tasks = ["FW-049"]
+evidence = ["/opt/homebrew/Cellar/uv/0.9.13/.brew/uv.rb:4-6","/opt/homebrew/Cellar/uv/0.9.13/LICENSE-MIT:1-13","/opt/homebrew/Cellar/uv/0.9.13/LICENSE-APACHE:89-129","docs/quality/uv-bootstrap.txt:1"]
+approval = "existing-host-policy"
+verified = true
+verification_step = "Compare each pinned CI wheel's own license files and bundled dependency notice set before redistributing tool binaries."
+
+[[component]]
+id = "cpython"
+source = "Local uv-managed CPython installation plus the Homebrew CPython source formula"
+version = "3.12.12"
+owner = "Python Software Foundation and historical rights holders named in LICENSE.txt"
+license = "Python-2.0"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "Retain the full Python license and historical notices. Include the required summary of changes for redistributed derivatives and the bundled dependency notices for the actual distribution."
+disposition = "use"
+replacement = "Keep CPython an external pinned bootstrap prerequisite."
+tasks = ["FW-049"]
+evidence = [".python-version:1","~/.local/share/uv/python/cpython-3.12.12-macos-aarch64-none/lib/python3.12/LICENSE.txt:72-118","/opt/homebrew/Cellar/python@3.12/3.12.12/.brew/python@3.12.rb:4-6"]
+approval = "existing-host-policy"
+verified = true
+verification_step = "Verify the exact hosted and developer runtime artifacts and their bundled notices before mirroring or packaging CPython."

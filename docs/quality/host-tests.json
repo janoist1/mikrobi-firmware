@@ -8,10 +8,11 @@
   "host-tsan": [],
   "host-release": [],
   "python": {
-    "minimum": 15,
+    "minimum": 22,
     "suites": [
       "test_gate_policy.GatePolicyTest",
-      "test_map_budget.MapBudgetTest"
+      "test_map_budget.MapBudgetTest",
+      "test_provenance.ProvenanceTest"
     ]
   }
 }

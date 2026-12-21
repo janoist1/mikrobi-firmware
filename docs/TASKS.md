@@ -52,6 +52,7 @@ Define bounded C++ interfaces for audio input/output, display, buttons, network,
 
 **Own** `docs/provenance/`
 
+**Status** Implemented in W0, see [evidence](evidence/FW-003.md).
 Record file origin, revision, owner, license, permitted use, notices and replacement option for each candidate component and asset.
 
 - **Accept** Every port has a decision including out-of-tree board code, quirc, models, training voices, audio, fonts, SDL, host audio, socket libraries and vendor libraries. Record host and T25S rights separately. Hold unresolved material.
