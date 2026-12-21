@@ -4,10 +4,10 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-SERVER_REVISION = "68bb773eabef9f95c0dad39442b84636823667fc"
+SERVER_REVISION = "3f9b0a436766f61dccf19be147ffc219c84ccdf6"
 REVISION = "metrics-v1.0"
 DIGESTS = {
-    "metrics.v1.json": "de8ca66b998e9990436541f97c9ccfb53507e6eb5808da253f781159307cf712",
+    "metrics.v1.json": "51a8c4401175bdfbef73a3bac65a578ede9128e45ca9dd46d871e70adb3ed1b7",
     "intervals.v1.json": "ae0d0ccfa0dc8c5c4128a0aed27eacb3550f85ada943c3ef15a2614ea615072c",
 }
 

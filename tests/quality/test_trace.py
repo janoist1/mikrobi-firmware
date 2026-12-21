@@ -15,7 +15,7 @@ from tools.trace import capture, contract
 
 
 ENVIRONMENT = {
-    "block": 1, "fixture_id": 4, "corpus_revision": "corpus-v1.0-proposed",
+    "block": 1, "fixture_id": 4, "corpus_revision": "corpus-v1.0",
     "firmware_revision": 1, "server_revision": 1, "model_manifest_revision": 1,
     "build_profile": "sim", "board": "host_sim", "server_host": "host",
     "slot_role": "sim", "provider_class": "double", "power_mode": "host",

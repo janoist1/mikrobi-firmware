@@ -13,6 +13,8 @@
 
 ## Owner decisions
 
+The owner approved ports of MIT-licensed fork code on 2026-12-21, with the notice retained and each file reviewed first. Wake-model weights, extracted art and other items with unclear rights stay on hold. Espressif-only libraries stay forbidden on the host, as the ledger records. These decisions remain due:
+
 1. Provide a per-file author and grant record for the eyes, earcon code, local ES8388 setup, bag, QR and scheduler sources. Identify any imported code. For recovered initialization, obtain the vendor terms or approve an independent implementation from verified hardware facts and published documentation.
 2. Provide both model exports' sanitized training inventories. Verify the three Piper voice cards, the exact Edge or other provider terms, and each actual negative and augmentation source. Document permission for the training inputs, generated audio, model weights and manifests for household use and for commercial distribution. Approve retraining with cleared inputs for any unresolved model.
 3. Inventory the selected earcons, offline voice clips and generated fonts by digest and establish who can authorize each output. Confirm embedded playback and product redistribution rights for any provider-generated prompt. Approve original replacements where terms remain unresolved.
