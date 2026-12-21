@@ -13,6 +13,8 @@ enum class IdentityPresence : std::uint8_t { absent, present, unavailable };
 template <typename Scope> class IdentityPort {
   public:
     virtual ~IdentityPort() = default;
+    IdentityPort(const IdentityPort &) = delete;
+    IdentityPort &operator=(const IdentityPort &) = delete;
 
     IdentityPresence presence() const noexcept {
         const auto code = probe_presence_code();
@@ -22,6 +24,9 @@ template <typename Scope> class IdentityPort {
         }
         return IdentityPresence::unavailable;
     }
+
+  protected:
+    IdentityPort() = default;
 
   private:
     // Adapters report a numeric presence code. The public query validates it before exposure.

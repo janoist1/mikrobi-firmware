@@ -6,7 +6,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <random>
 #include <string_view>
@@ -483,15 +482,16 @@ TEST_CASE("diagnostics are numeric and settings never access other storage") {
     REQUIRE(save(writer, settings) == Status::ok);
     CHECK(load(writer) == Status::ok);
     const auto diagnostics = writer.store.diagnostics();
-    std::array<char, sizeof(Diagnostics)> bytes{};
-    std::memcpy(bytes.data(), &diagnostics, bytes.size());
-    const bool name_in_diagnostics =
-        std::search(bytes.begin(), bytes.end(), marker.begin(), marker.end()) != bytes.end();
-    CHECK_FALSE(name_in_diagnostics);
-    CHECK(diagnostics.loads == 2);
-    CHECK(diagnostics.commits == 1);
-    CHECK(diagnostics.rejected_records == 0);
-    CHECK(diagnostics.last_result == Status::ok);
+    // Four numeric members cannot carry text, so a new member has to be reviewed here.
+    const auto &[loads, commits, rejected_records, last_result] = diagnostics;
+    static_assert(std::is_same_v<decltype(loads), const std::uint32_t> &&
+                  std::is_same_v<decltype(commits), const std::uint32_t> &&
+                  std::is_same_v<decltype(rejected_records), const std::uint32_t> &&
+                  std::is_same_v<decltype(last_result), const Status>);
+    CHECK(loads == 2);
+    CHECK(commits == 1);
+    CHECK(rejected_records == 0);
+    CHECK(last_result == Status::ok);
     CHECK(media.forbidden_calls == 0);
 }
 
@@ -508,7 +508,7 @@ void model_write(Media &media, Settings &expected, std::mt19937 &rng) {
     next.wake_threshold = static_cast<std::uint16_t>(rng() % 1001);
     next.quiet_start_minute = static_cast<std::uint16_t>(rng() % 1440);
     REQUIRE(writer.store.save(next, deadline) == Status::ok);
-    constexpr std::uint32_t published_after = 39; // 38 record bytes plus publication.
+    const auto published_after = writer.port.write_steps() - 1U; // Delivery is the last step.
     const auto cut = rng() % (published_after + 2U);
     for (std::uint32_t step = 0; step < cut; ++step) {
         writer.store.poll();
