@@ -106,7 +106,7 @@
   "host-tsan": [],
   "host-release": [],
   "python": {
-    "minimum": 63,
+    "minimum": 64,
     "suites": [
       "test_gate_policy.GatePolicyTest",
       "test_map_budget.MapBudgetTest",

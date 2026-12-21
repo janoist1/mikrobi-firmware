@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -374,6 +375,27 @@ def header_profile(header, owner, compiled, targets, compilers, override, preset
                                    *sdk, *profile, *cxx_flags])], language
 
 
+def run_each(commands):
+    """Run independent checks a few at a time. Finish all of them, then fail if any failed."""
+    def run(job):
+        command, directory = job
+        return subprocess.run(command, cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+        jobs = [pool.submit(run, job) for job in commands]
+    failures = []
+    for job in jobs:
+        if error := job.exception():
+            failures.append(error)
+            continue
+        result = job.result()
+        print(result.stdout, end="", flush=True)
+        if result.returncode:
+            failures.append(subprocess.CalledProcessError(result.returncode, result.args))
+    if failures:
+        raise failures[0]
+
+
 def analysis(database, preset):
     policy = host_policy()
     vendor = vendor_files(policy=policy)
@@ -388,6 +410,7 @@ def analysis(database, preset):
     edges = portable_edges()
     compilers = {var: selected_compiler(os.environ[var]) for var in ("CC", "CXX")}
     tidy = [TOOL_BIN / "clang-tidy", f"--config-file={ROOT / '.clang-tidy'}", "--warnings-as-errors=*"]
+    lint = []
     for path, item in compiled.items():
         language = "c" if path.suffix == ".c" else "c++"
         if Path(item.command[0]).resolve() != compilers["CC" if language == "c" else "CXX"]:
@@ -395,7 +418,7 @@ def analysis(database, preset):
         check_flags(item, expected[path], preset, system_dirs)
         if expected[path] == "portable":
             check_portable(item, language, headers, edges)
-        subprocess.run([*tidy, "-p", database.parent, path], check=True, cwd=ROOT)
+        lint.append(([*tidy, "-p", database.parent, path], ROOT))
     overrides = policy.get("header_languages", {})
     for source in sources:
         if source.path.suffix.lower() in TUS or source.category not in {"portable", "host-platform"}:
@@ -411,10 +434,10 @@ def analysis(database, preset):
                 for directive in directives(header, item.command[0], lang):
                     check_pragma(header, directive)
             if header.suffix.lower() in HEADERS:
-                subprocess.run([*tidy, header, "--", "-x", f"{lang}-header", *item.command[1:]],
-                               cwd=item.directory, check=True)
+                lint.append(([*tidy, header, "--", "-x", f"{lang}-header", *item.command[1:]], item.directory))
     if overrides:
         raise ValueError("unused header language overrides")
+    run_each(lint)
     print(f"{preset}: {len(compiled)} compiled and analyzed authored TUs")
 
 

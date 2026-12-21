@@ -1,10 +1,12 @@
 """Regression cases for authored inputs, build coverage, and review bypasses."""
 
+import io
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,12 +16,40 @@ from host_tests import check_runtime, verify_inventory, verify_results
 from inventory import ROOT, Source, classify, size_check, source_kind
 from source import (
     WARNING_FLAGS, Compile, allowed_headers, check_flags, check_pragma, check_suppressions, directives,
-    header_profile, include_search, portable_include, reconcile, validate_deps,
+    header_profile, include_search, portable_include, reconcile, run_each,
+    validate_deps,
 )
 from toolchain import audit_build_inputs, vendor_files, verify_platform
 
 
 class GatePolicyTest(unittest.TestCase):
+    def test_parallel_lint_finishes_every_check_and_keeps_failures(self):
+        with tempfile.TemporaryDirectory() as temp:
+            def job(name, code):
+                script = f"import pathlib,sys; pathlib.Path({name!r}).touch(); print({name!r}); sys.exit({code})"
+                return [sys.executable, "-c", script], temp
+
+            names = [f"file{i}" for i in range(9)]
+            for broken in (0, 4, 8):
+                for name in names:
+                    (Path(temp) / name).unlink(missing_ok=True)
+                output = io.StringIO()
+                with self.subTest(broken=broken), redirect_stdout(output), self.assertRaises(
+                    subprocess.CalledProcessError
+                ):
+                    run_each([job(name, 3 if i == broken else 0) for i, name in enumerate(names)])
+                self.assertEqual(sorted(p.name for p in Path(temp).iterdir()), names)
+                self.assertEqual(output.getvalue().split(), names)
+            for name in names:
+                (Path(temp) / name).unlink()
+            output = io.StringIO()
+            with redirect_stdout(output), self.assertRaises(OSError):
+                run_each([(["./absent-tool"], temp), *(job(name, 0) for name in names)])
+            self.assertEqual(sorted(p.name for p in Path(temp).iterdir()), names)
+            self.assertEqual(output.getvalue().split(), names)
+            with redirect_stdout(io.StringIO()):
+                run_each([job(name, 0) for name in names])
+
     def test_repository_classification_and_line_budget(self):
         for name in ("src/session.cpp", "components/session/session.cpp"):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "unclassified source"):

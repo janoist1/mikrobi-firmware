@@ -76,7 +76,7 @@ if [[ "$mode" != "--fast" ]]; then
             "$py" tools/gates/source.py compile "$db" "$preset"
         gate "cppcheck ($preset)" cppcheck --enable=warning,style,performance,portability \
             --error-exitcode=1 --suppressions-list=tools/gates/cppcheck.suppressions --project="$db"
-        gate "Build $preset" host_cmake --build --preset "$preset" --parallel 2
+        gate "Build $preset" host_cmake --build --preset "$preset" --parallel 4
         gate "CTest $preset" "$py" tools/gates/host_tests.py "$preset"
     done
     gate 'Synthetic linker-map budget' "$py" tools/gates/map_budget.py \
