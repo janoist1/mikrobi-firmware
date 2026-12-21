@@ -1,6 +1,6 @@
 # Portable core and HAL
 
-**Revision** `hal-v1.0-draft1` · Freeze at the W0 boundary.
+**Revision** `hal-v1.0-draft2` · Freeze at the W0 boundary.
 
 FW-058 defines the boundary between the portable C++17 core and host or ESP-IDF
 adapters. The composition supplies the port instances, clocks and pool storage
@@ -11,16 +11,16 @@ adapters. The HAL has no wire schema changes.
 |---|---|---|
 | Audio capture | Slot filled with mono PCM16, generation-local sample position and requested rate | Actual first sample and frame count, or no usable PCM |
 | Audio playback | Read-only mono PCM16 block at a caller-supplied sample position and rate | Rendered prefix at the device stream boundary, including partial progress |
-| Display | Read-only, strided RGB565 rectangle, monotonic deadline | Strip transfer result and slot return |
+| Display | Read-only, strided RGB565 rectangle, monotonic deadline | Strip transfer result and slot return. FW-024 owns dimming policy. |
 | Buttons | Debounced edges, local monotonic timestamps | Next press or release, or input failure |
-| Network | One validated TLS stream per connection generation, monotonic deadlines | Connect, send/receive progress, or asynchronous abort fence |
+| Network | One validated TLS stream per connection generation, monotonic deadlines | Confirmed full/resumed handshake or unknown, send/receive progress, or asynchronous abort fence |
 | Storage | Keyed atomic records and a composition-authorized inactive flash range, monotonic deadlines | Record publication or read, flash progress or erase result |
 | Monotonic clock | Instance-local microseconds, including sleep | Infallible, nondecreasing snapshot |
 | Wall clock | Trustworthy UTC microseconds since the Unix epoch, may jump | UTC snapshot or `clock_unknown` |
-| BLE central | Legacy advertisement scan, generation-bound GATT link, monotonic deadlines | Scan result, link, attribute transfer or notification control |
+| BLE central | Legacy advertisement scan, generation-bound GATT link, monotonic deadlines | Scan, link, GATT events, or disconnect fence after teardown and buffer return |
 | Camera | One RGB565 frame in a caller slot, monotonic capture time | Geometry and frame bytes or capture failure |
 | Power | Supply measurement or authorized power transition, monotonic deadlines | Timestamped supply state or transition result |
-| Wake inference | Read-only consecutive mono PCM16, generation-local sample clock | Decision through the end of the consumed block |
+| Wake inference | Read-only consecutive mono PCM16, generation-local sample clock | Decision through the end of the block, with detector `none`, `model_a` or `model_b` |
 
 ## Scheduling and ownership
 
@@ -39,7 +39,7 @@ adapters. The HAL has no wire schema changes.
   Adapters queue a terminal callback only after relinquishing access to its
   slot. A storage publication, transport write or visible frame can have
   effects before callback delivery. Check each port for partial progress and
-  recovery rules.
+  recovery rules. Capture returns terminal events in submission order.
 - A port's accepted generations advance monotonically. Sequence numbers
   advance within each generation. Start both at one and never wrap. Before
   exhausting an ID domain, drain and recreate the port and its dispatch
@@ -72,12 +72,13 @@ operations when that handler returns.
 
 ## Register a portable component
 
-1. Place public headers under `components/<name>/include/` and portable
-   translation units inside the component.
+1. Place public headers under `include/` and portable translation units inside
+   the component's leaf directory. A leaf may be nested under `components/`.
 2. Add a leaf `CMakeLists.txt` containing
    `mikrobi_component(NAME <name> SOURCES <relative paths> DEPENDS <names>)`.
+   Use a unique valid CMake target name and paths relative to the leaf.
    Leave `SOURCES` empty for a header-only component. The host discovers the
-   leaves and rejects any mismatch against `components/portable_sources.txt`.
+   leaves recursively and rejects any mismatch against `components/portable_sources.txt`.
    FW-004 will supply the target helper behind the same leaf call.
 3. Register the source paths in `components/portable_sources.txt` and direct
    portable dependency edges in `docs/quality/host.toml`. Use the host

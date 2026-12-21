@@ -5,18 +5,21 @@
 
 namespace mikrobi::hal {
 
+enum class WakeDetector : std::uint8_t { none, model_a, model_b };
+
 struct WakeResult {
     BufferCompletion transfer{};
-    bool detected{};
+    WakeDetector detector = WakeDetector::none;
     SamplePosition through{};
 };
 
 // Feed consecutive signed mono PCM16 blocks (native endian) at the model rate in a
 // generation-local sample clock. Process in order and return the read-only slot before
-// reporting a decision. A successful decision refers to the exclusive end of the block.
-// A failed block reports zero bytes and invalidates the inference history. Cancel resets
-// history through the generation. Deadlines are monotonic. Follows AsyncPort context,
-// ownership and cancellation. Additional failures: unsupported rate/model, io_error.
+// reporting a decision. On success, through is the exclusive end of the block. The detector
+// is none on a miss. A hit identifies model_a or model_b, matching the corresponding
+// wake_event source. A failed block reports none and zero bytes and invalidates the history.
+// Cancel resets history through the generation. Deadlines are monotonic. Follows AsyncPort
+// context, ownership and cancellation. Additional failures: unsupported rate/model, io_error.
 class WakeInference : public AsyncPort {
   public:
     virtual Status infer(Request request, Buffer pcm, SamplePosition first, SampleRate rate,

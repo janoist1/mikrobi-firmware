@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include <deque>
 #include <optional>
 #include <random>
 
@@ -18,6 +19,7 @@ struct Loan {
 struct Model {
     std::array<std::optional<Loan>, 2> loans{};
     std::array<std::optional<Operation>, 2> retired{};
+    std::deque<std::uint16_t> submitted{};
     std::uint64_t generation = 1;
     std::uint64_t sequence = 0;
     std::uint64_t time = 0;
@@ -50,6 +52,7 @@ void tick(Action action, std::uint16_t slot, Model &model, AudioFixture &fixture
             auto next = make_request(model.generation, ++model.sequence, model.time + 3);
             REQUIRE(fixture.submit(next, slot) == Status::ok);
             loan = Loan{next, {}};
+            model.submitted.push_back(slot);
         }
         break;
     case Action::complete:
@@ -81,21 +84,23 @@ void tick(Action action, std::uint16_t slot, Model &model, AudioFixture &fixture
 void poll_and_compare(Model &model, AudioFixture &fixture) {
     fixture.capture.poll();
     std::size_t expected_count = 0;
-    for (std::uint16_t slot = 0; slot < model.loans.size(); ++slot) {
-        auto &loan = model.loans.at(slot);
-        if (!loan || (!loan->terminal && model.time < loan->request.deadline.at.us)) {
-            continue;
+    while (!model.submitted.empty()) {
+        const auto slot = model.submitted.front();
+        auto &loan = model.loans.at(slot).value();
+        if (!loan.terminal && model.time < loan.request.deadline.at.us) {
+            break;
         }
+        REQUIRE(expected_count < fixture.events.count);
+        const auto &event = fixture.events.values.at(expected_count);
+        const auto result = loan.terminal.value_or(Status::timed_out);
+        CHECK(event.transfer.result.operation == loan.request.operation);
+        CHECK(event.transfer.buffer == fixture.pool.buffer(slot).handle);
+        CHECK(event.transfer.result.status == result);
+        CHECK(event.transfer.bytes == (result == Status::ok ? fixture.pool.buffer(slot).bytes : 0));
+        model.retired.at(slot) = loan.request.operation;
+        model.loans.at(slot).reset();
+        model.submitted.pop_front();
         ++expected_count;
-        const auto result = loan->terminal.value_or(Status::timed_out);
-        const auto *event = fixture.events.find(loan->request.operation);
-        REQUIRE(event != nullptr);
-        CHECK(event->transfer.buffer == fixture.pool.buffer(slot).handle);
-        CHECK(event->transfer.result.status == result);
-        CHECK(event->transfer.bytes ==
-              (result == Status::ok ? fixture.pool.buffer(slot).bytes : 0));
-        model.retired.at(slot) = loan->request.operation;
-        loan.reset();
     }
     CHECK(fixture.events.count == expected_count);
     fixture.events.count = 0;

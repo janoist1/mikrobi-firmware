@@ -13,8 +13,17 @@ struct TlsEndpoint {
     std::uint16_t port{};
 };
 
+enum class TlsResumption : std::uint8_t { unknown, full, resumed };
+
+struct ConnectResult {
+    Completion result{};
+    TlsResumption resumption = TlsResumption::unknown;
+};
+
 // One TLS byte stream bound to the generation of a successful connect. Connect succeeds
-// only after certificate chain and hostname validation with trustworthy time. Each send
+// only after certificate chain and hostname validation with trustworthy time. Report full or
+// resumed only when the TLS adapter can confirm the handshake type. A ticket offer alone
+// leaves the result unknown. Failed connections report unknown. Each send
 // or receive can complete with a nonempty prefix on ok. A failed transfer can report a
 // prefix; retry policy belongs to the caller. Sends/receives are ordered within direction.
 // Buffers are read-only for send and mutable for receive. Deadlines are monotonic.
@@ -29,7 +38,7 @@ struct TlsEndpoint {
 class Network : public AsyncPort {
   public:
     virtual Status connect(Request request, const TlsEndpoint &endpoint,
-                           Receiver<Completion> receiver) noexcept = 0;
+                           Receiver<ConnectResult> receiver) noexcept = 0;
     virtual Status send(Request request, Buffer input,
                         Receiver<BufferCompletion> receiver) noexcept = 0;
     virtual Status receive(Request request, Buffer output,

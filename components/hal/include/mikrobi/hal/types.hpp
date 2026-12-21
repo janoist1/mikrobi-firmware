@@ -33,6 +33,12 @@ struct SampleRate {
     std::uint32_t hz{};
 };
 
+// One signed mono PCM16 frame occupies two bytes. An empty extent matches zero frames.
+constexpr std::uint32_t pcm16_frame_bytes = 2;
+constexpr bool pcm16_extent_matches(std::uint32_t bytes, SampleDuration frames) noexcept {
+    return bytes % pcm16_frame_bytes == 0 && bytes / pcm16_frame_bytes == frames.value;
+}
+
 // All arithmetic leaves the output unchanged on failure. Positions are stream-local.
 // Advance fails on overflow. Distance fails if end precedes start.
 bool advance(SamplePosition start, SampleDuration count, SamplePosition &end) noexcept;

@@ -10,6 +10,10 @@ struct AudioBlock {
     SamplePosition first{};
     SampleDuration frames{};
     SampleRate rate{};
+
+    constexpr bool valid_extent() const noexcept {
+        return frames.value != 0 && pcm16_extent_matches(pcm.bytes, frames);
+    }
 };
 
 struct PlayedAudio {
@@ -18,10 +22,13 @@ struct PlayedAudio {
 };
 
 // Play signed mono PCM16 (native endian) in submitted order. The caller supplies sample
-// positions on a generation-local render clock. Completion measures the actual prefix
+// positions on a generation-local render clock. Empty or mismatched extents are invalid
+// (pcm.bytes must equal frames * 2). Completion measures the actual prefix
 // rendered by the device stream (not acoustic output). Success renders the whole block.
-// A failed, cancelled or expired block can have rendered a prefix. Cancel drops queued audio
-// and stops the active stream at the earliest safe device boundary. Follows AsyncPort
+// A failed, cancelled or expired block can have rendered a prefix. On all outcomes,
+// rendered is at most the submitted frames and transfer.bytes equals rendered * 2.
+// Deliver terminal callbacks in submission order. Cancel drops queued audio and stops
+// the active stream at the earliest safe device boundary. Follows AsyncPort
 // context and ownership. Additional failures: unsupported rate, io_error (device failure).
 class AudioPlayback : public AsyncPort {
   public:

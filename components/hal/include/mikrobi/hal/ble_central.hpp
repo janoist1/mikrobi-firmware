@@ -27,12 +27,18 @@ struct BleCharacteristic {
 
 // Scan returns one legacy advertisement (value only); connect binds one GATT link to the
 // request generation. Enable notifications before reading them. Each read, write-with-response
-// or notification read uses that link
-// and its caller-provided slot. Writes are read-only to the port. Successful reads fill
-// bytes reported on completion. Error progress is zero and a failed write may have reached
+// or notification read uses that link and its caller-provided slot. Writes are read-only to
+// the port. Successful reads fill the bytes reported on completion. Error progress is zero
+// and a failed write may have reached
 // the peer. Cancel stops scans and retires links through the generation. Deadlines use the
 // monotonic clock. Follows AsyncPort context, ownership and cancellation. Additional
 // failures: disconnected, not_found, unsupported, no_space, io_error.
+//
+// Disconnect uses a request generation strictly greater than through. On acceptance it
+// applies cancel(through). It succeeds after teardown has released the radio resources
+// held by retired work and all affected callbacks, including buffer returns, have been delivered.
+// An already disconnected and drained link succeeds. An accepted fence still completes when there
+// is no in-flight GATT operation.
 class BleCentral : public AsyncPort {
   public:
     virtual Status scan(Request request, Receiver<BleScanResult> receiver) noexcept = 0;
@@ -47,6 +53,8 @@ class BleCentral : public AsyncPort {
     virtual Status next_notification(Request request, const BleCharacteristic &attribute,
                                      Buffer output,
                                      Receiver<BufferCompletion> receiver) noexcept = 0;
+    virtual Status disconnect(Request request, Generation through,
+                              Receiver<Completion> receiver) noexcept = 0;
 };
 
 } // namespace mikrobi::hal

@@ -28,15 +28,16 @@ endif()
 
 get_filename_component(repo "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 include(cmake/portable.cmake)
-file(GLOB leaves CONFIGURE_DEPENDS "${repo}/components/*/CMakeLists.txt")
+file(GLOB_RECURSE leaves RELATIVE "${repo}" CONFIGURE_DEPENDS
+    "${repo}/components/CMakeLists.txt")
+list(SORT leaves)
 foreach(leaf IN LISTS leaves)
     get_filename_component(directory "${leaf}" DIRECTORY)
-    get_filename_component(name "${directory}" NAME)
-    add_subdirectory("${directory}" "components/${name}")
+    add_subdirectory("${repo}/${directory}" "${directory}")
 endforeach()
 
 # Keep the original portable quality fixture available for the FW-049 regressions.
-mikrobi_component(NAME gate_smoke SOURCES gate_smoke.cpp DEPENDS)
+mikrobi_component(NAME gate_smoke SOURCES ../components/gate_smoke/gate_smoke.cpp DEPENDS)
 target_include_directories(gate_smoke PUBLIC "${repo}/components/gate_smoke")
 mikrobi_check_portable_sources("${repo}/components/portable_sources.txt")
 
@@ -50,6 +51,7 @@ if(BUILD_TESTING)
 
     add_executable(hal_test "${repo}/tests/FW-058/hal_test.cpp"
                             "${repo}/tests/FW-058/ownership_test.cpp"
+                            "${repo}/tests/FW-058/port_contracts_test.cpp"
                             "${repo}/tests/FW-058/main.cpp")
     target_include_directories(hal_test SYSTEM PRIVATE "${repo}/third_party/doctest")
     target_link_libraries(hal_test PRIVATE mikrobi::hal mikrobi::contract)

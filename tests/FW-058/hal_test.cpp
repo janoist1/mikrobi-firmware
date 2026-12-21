@@ -15,6 +15,13 @@
 #include "mikrobi/hal/wake_inference.hpp"
 #include "mikrobi/hal/wall_clock.hpp"
 
+namespace mikrobi::test {
+struct PoolTestAccess {
+    static bool acquire(Pool &pool) noexcept { return pool.acquire(0); }
+    static void release(Pool &pool) noexcept { pool.release(0); }
+};
+} // namespace mikrobi::test
+
 namespace {
 using namespace mikrobi;
 using namespace mikrobi::hal;
@@ -112,6 +119,18 @@ TEST_CASE("sample clocks preserve units and reject wrap or overflow") {
     CHECK(us == max);
 }
 
+TEST_CASE("zero-capacity audio queue rejects loans") {
+    SteppedClock clock;
+    Pool pool;
+    AudioQueue<CapturedAudio, 0> queue{pool, clock};
+    Events<CapturedAudio> events;
+    CHECK(queue.submit(make_request(1, 1, 10), pool.buffer(0), events.receiver(), {}) ==
+          Status::busy);
+    queue.poll();
+    CHECK(events.count == 0);
+    CHECK(pool.owned_by_core(0));
+}
+
 TEST_CASE("timed out buffers return exactly once") {
     AudioFixture fixture;
     const auto first = make_request(1, 1, 10);
@@ -156,7 +175,7 @@ TEST_CASE("late callbacks after cancel leave a reused slot alone") {
     fixture.capture.late_completion(old.operation);
     fixture.capture.cancel({1});
     fixture.capture.poll();
-    CHECK(fixture.events.count == 1);
+    REQUIRE(fixture.events.count == 1);
     CHECK_FALSE(fixture.pool.owned_by_core(0));
     fixture.capture.complete(next.operation, {80});
     fixture.capture.poll();
@@ -167,7 +186,7 @@ TEST_CASE("late callbacks after cancel leave a reused slot alone") {
     CHECK(fixture.pool.owned_by_core(0));
 }
 
-TEST_CASE("strict fakes flag duplicate completion use after return and retired submit") {
+TEST_CASE("strict fakes flag duplicate completion and use after return") {
     RecordContracts recorded;
     AudioFixture fixture;
     const auto pending = make_request(1, 1, 10);
@@ -179,16 +198,86 @@ TEST_CASE("strict fakes flag duplicate completion use after return and retired s
     REQUIRE(fixture.events.count == 1);
     CHECK(fixture.events.values[0].transfer.result.status == Status::ok);
     CHECK_FALSE(fixture.capture.write_sample(pending.operation, 0, 7));
-    CHECK(fixture.submit(make_request(1, 2, 10), 0) == Status::stale);
 #if defined(NDEBUG) && !defined(MIKROBI_SANITIZED)
     CHECK(recorded.report.count == 0);
 #else
-    REQUIRE(recorded.report.count == 3);
+    REQUIRE(recorded.report.count == 2);
     for (std::size_t i = 0; i < recorded.report.count; ++i) {
         CHECK(recorded.report.violations[i].kind == contract::Kind::precondition);
     }
 #endif
     CHECK(fixture.pool.owned_by_core(0));
+}
+
+TEST_CASE("hardware callback ingress delivers a matching capture operation") {
+    AudioFixture fixture;
+    const auto request = make_request(1, 1, 10);
+    REQUIRE(fixture.submit(request, 0) == Status::ok);
+    fixture.capture.late_completion(request.operation);
+    fixture.capture.poll();
+    const auto count = fixture.events.count;
+    // Drain on a regression so the doctest assertion reports the missing delivery.
+    fixture.capture.cancel({1});
+    fixture.capture.poll();
+    REQUIRE(count == 1);
+    CHECK(fixture.events.values[0].transfer.result.operation == request.operation);
+    CHECK(fixture.events.values[0].transfer.result.status == Status::ok);
+    CHECK(fixture.pool.owned_by_core(0));
+}
+
+TEST_CASE("retired and superseded submissions return stale without a contract") {
+    RecordContracts recorded;
+    AudioFixture fixture;
+    fixture.capture.cancel({1});
+    CHECK(fixture.submit(make_request(1, 1, 10), 0) == Status::stale);
+    REQUIRE(fixture.submit(make_request(3, 1, 10), 1) == Status::ok);
+    CHECK(fixture.submit(make_request(2, 1, 10), 0) == Status::stale);
+    CHECK(fixture.pool.owned_by_core(0));
+    CHECK(recorded.report.count == 0);
+    fixture.capture.cancel({3});
+    fixture.capture.poll();
+    REQUIRE(fixture.events.count == 1);
+    CHECK(fixture.events.values[0].transfer.result.status == Status::cancelled);
+}
+
+TEST_CASE("capture callbacks keep submission order after queue slot reuse") {
+    AudioFixture fixture;
+    const auto first = make_request(1, 1, 100);
+    const auto second = make_request(1, 2, 100);
+    const auto third = make_request(1, 3, 100);
+    REQUIRE(fixture.submit(first, 0) == Status::ok);
+    REQUIRE(fixture.submit(second, 1) == Status::ok);
+    fixture.capture.complete(first.operation, {0});
+    fixture.capture.poll();
+    REQUIRE(fixture.events.count == 1);
+    REQUIRE(fixture.submit(third, 0) == Status::ok);
+    fixture.capture.complete(third.operation, {2 * Pool::frames});
+    fixture.capture.poll();
+    CHECK(fixture.events.count == 1);
+    CHECK_FALSE(fixture.pool.owned_by_core(0));
+    fixture.capture.cancel({1});
+    fixture.capture.poll();
+    REQUIRE(fixture.events.count == 3);
+    CHECK(fixture.events.values[1].transfer.result.operation == second.operation);
+    CHECK(fixture.events.values[1].transfer.result.status == Status::cancelled);
+    CHECK(fixture.events.values[2].transfer.result.operation == third.operation);
+    CHECK(fixture.events.values[2].transfer.result.status == Status::ok);
+}
+
+TEST_CASE("double releasing a fake loan violates the release precondition") {
+    RecordContracts recorded;
+    Pool pool;
+    REQUIRE(PoolTestAccess::acquire(pool));
+    PoolTestAccess::release(pool);
+    CHECK(recorded.report.count == 0);
+    PoolTestAccess::release(pool);
+#if defined(NDEBUG) && !defined(MIKROBI_SANITIZED)
+    CHECK(recorded.report.count == 0);
+#else
+    REQUIRE(recorded.report.count == 1);
+    CHECK(recorded.report.violations[0].kind == contract::Kind::precondition);
+#endif
+    CHECK(pool.owned_by_core(0));
 }
 
 namespace {

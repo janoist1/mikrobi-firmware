@@ -58,7 +58,7 @@ class Pool {
 
     bool valid(Buffer span) const noexcept {
         return span.handle.pool == id && span.handle.slot < slots_.size() && span.bytes > 0 &&
-               span.bytes <= buffer(0).bytes && span.bytes % sizeof(std::int16_t) == 0;
+               span.bytes <= buffer(0).bytes && span.bytes % hal::pcm16_frame_bytes == 0;
     }
 
     bool owned_by_core(std::uint16_t slot) const noexcept {
@@ -81,6 +81,7 @@ class Pool {
 
   private:
     template <typename Event, std::size_t Capacity> friend class AudioQueue;
+    friend struct PoolTestAccess;
 
     bool acquire(std::uint16_t slot) noexcept {
         MIKROBI_REQUIRE(owned_by_core(slot));
@@ -92,7 +93,7 @@ class Pool {
     }
 
     void release(std::uint16_t slot) noexcept {
-        MIKROBI_ENSURE(is_loaned(slot));
+        MIKROBI_REQUIRE(is_loaned(slot));
         if (is_loaned(slot)) {
             slots_[slot].loaned = false;
         }
@@ -137,7 +138,6 @@ template <typename Event, std::size_t Capacity> class AudioQueue {
             !pool_.valid(buffer)) {
             return Status::invalid;
         }
-        MIKROBI_REQUIRE(gen > retired_);
         if (gen <= retired_ || gen < newest_.generation.value) {
             return Status::stale;
         }
@@ -147,35 +147,37 @@ template <typename Event, std::size_t Capacity> class AudioQueue {
         if (request.deadline.expired(clock_.now())) {
             return Status::timed_out;
         }
-        for (auto &slot : slots_) {
-            if (!slot) {
-                if (!pool_.acquire(buffer.handle.slot)) {
-                    return Status::invalid;
-                }
-                event.transfer = {{operation, Status::ok}, buffer.handle, buffer.bytes};
-                slot = Entry{request.deadline, receiver, event, false};
-                newest_ = operation;
-                return Status::ok;
-            }
+        if (count_ == Capacity) {
+            return Status::busy;
         }
-        return Status::busy;
+        if (!pool_.acquire(buffer.handle.slot)) {
+            return Status::invalid;
+        }
+        event.transfer = {{operation, Status::ok}, buffer.handle, buffer.bytes};
+        slots_[wrap_index(head_ + count_)] = Entry{request.deadline, receiver, event, false};
+        ++count_;
+        newest_ = operation;
+        return Status::ok;
     }
 
+    // Only the ready prefix may return to the core. A younger operation can commit
+    // earlier, but retains its loan until every preceding callback has run.
     void poll() noexcept {
-        for (auto &slot : slots_) {
-            if (!slot) {
-                continue;
-            }
+        while (count_ != 0) {
+            auto &slot = slots_[head_];
             if (!slot->terminal && slot->deadline.expired(clock_.now())) {
                 finish(*slot, Status::timed_out);
             }
-            if (slot->terminal) {
-                const auto event = slot->event;
-                const auto receiver = slot->receiver;
-                pool_.release(event.transfer.buffer.slot);
-                slot.reset();
-                receiver.notify(receiver.context, event);
+            if (!slot->terminal) {
+                return;
             }
+            const auto event = slot->event;
+            const auto receiver = slot->receiver;
+            pool_.release(event.transfer.buffer.slot);
+            slot.reset();
+            head_ = wrap_index(head_ + 1);
+            --count_;
+            receiver.notify(receiver.context, event);
         }
     }
 
@@ -192,12 +194,12 @@ template <typename Event, std::size_t Capacity> class AudioQueue {
         }
     }
 
-    // Only the ingress path for obsolete hardware completions uses this entry point.
-    // It may observe a retired ID after a different loan acquired the same pool slot.
+    // Hardware ingress can receive a callback after its slot has been reused.
+    // The full operation identity decides whether it reaches terminal dispatch.
     void late_completion(Operation operation) noexcept {
-        const auto *entry = pending(operation);
-        MIKROBI_REQUIRE(entry == nullptr);
-        static_cast<void>(entry);
+        if (auto *entry = pending(operation)) {
+            finish(*entry, Status::ok);
+        }
     }
 
     bool write_sample(Operation operation, std::size_t index, std::int16_t value) noexcept {
@@ -229,6 +231,10 @@ template <typename Event, std::size_t Capacity> class AudioQueue {
     }
 
   private:
+    static constexpr std::size_t wrap_index(std::size_t index) noexcept {
+        return index < Capacity ? index : index - Capacity;
+    }
+
     struct Entry {
         hal::Deadline deadline{};
         Receiver<Event> receiver{};
@@ -248,7 +254,7 @@ template <typename Event, std::size_t Capacity> class AudioQueue {
     Pool::Pcm *driver_samples(Operation operation, std::size_t index) noexcept {
         const auto *entry = pending(operation);
         const auto valid_index =
-            entry != nullptr && index < entry->event.transfer.bytes / sizeof(std::int16_t);
+            entry != nullptr && index < entry->event.transfer.bytes / hal::pcm16_frame_bytes;
         MIKROBI_REQUIRE(valid_index);
         return valid_index ? pool_.driver_samples(entry->event.transfer.buffer.slot) : nullptr;
     }
@@ -272,6 +278,8 @@ template <typename Event, std::size_t Capacity> class AudioQueue {
     Pool &pool_;
     const SteppedClock &clock_;
     std::array<std::optional<Entry>, Capacity> slots_{};
+    std::size_t head_ = 0;
+    std::size_t count_ = 0;
     Operation newest_{};
     std::uint64_t retired_ = 0;
 };
@@ -286,7 +294,7 @@ class CaptureFake final : public hal::AudioCapture {
             return Status::unsupported;
         }
         return queue_.submit(request, buffer, receiver,
-                             {{}, {}, {buffer.bytes / sizeof(std::int16_t)}});
+                             {{}, {}, {buffer.bytes / hal::pcm16_frame_bytes}});
     }
     void poll() noexcept override { queue_.poll(); }
     void cancel(Generation through) noexcept override { queue_.cancel(through); }
@@ -311,7 +319,7 @@ class PlaybackFake final : public hal::AudioPlayback {
         if (block.rate.hz != 16'000) {
             return Status::unsupported;
         }
-        if (block.frames.value != block.pcm.bytes / sizeof(std::int16_t)) {
+        if (!block.valid_extent()) {
             return Status::invalid;
         }
         return queue_.submit(request, block.pcm, receiver, {{}, block.frames});
