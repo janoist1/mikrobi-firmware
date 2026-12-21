@@ -501,10 +501,14 @@ TEST_CASE("slow microphone stays bounded over thirty minutes") { exercise_drift(
 TEST_CASE("live output counts short device pulls only while running") {
     Rig r;
     Device device(48000, Pacing::device);
-    REQUIRE(device.set_device_period(512, 48000));
     Playback out(r.pool, r.clock, device);
+    const auto play = [&] {
+        return out.play(make_request(1, 1, forever), block(0, 0), r.events.receiver());
+    };
+    CHECK(play() == Status::unavailable); // The device period is still unknown.
+    REQUIRE(device.set_device_period(512, 48000));
     device.pull(512);
-    REQUIRE(out.play(make_request(1, 1, forever), block(0, 0), r.events.receiver()) == Status::ok);
+    REQUIRE(play() == Status::ok);
     r.clock.set(10000);
     out.poll();
     CHECK(device.pull(512) == 32);
@@ -578,18 +582,6 @@ void exercise_period(unsigned rate, unsigned period, unsigned ppm_factor) {
 
 TEST_CASE("live output keeps a bounded reserve for fast device pulls") {
     exercise_period(48000, 512, 1000100);
-}
-
-TEST_CASE("live playback needs a known device period") {
-    Rig r;
-    Device device(48000, Pacing::device);
-    Playback out(r.pool, r.clock, device);
-    const auto play = [&] {
-        return out.play(make_request(1, 1, forever), block(0, 0), r.events.receiver());
-    };
-    CHECK(play() == Status::unavailable);
-    REQUIRE(device.set_device_period(512, 48000));
-    CHECK(play() == Status::ok);
 }
 
 TEST_CASE("speaker reserve follows the granted device period") {
