@@ -50,7 +50,7 @@ int Microphone::read(Block &block) noexcept {
     }
     const int bytes = static_cast<int>(rate_ / 100 * 2);
     const int available = available_bytes();
-    if (available < 0) {
+    if (backlog_exceeded(available)) {
         return -1;
     }
     if (available < bytes) {
@@ -83,7 +83,7 @@ void Capture::consume() noexcept {
     Block samples{};
     const auto n = input_.read(samples);
     if (n == Input::wait) {
-        last_tick_ -= tick_us; // Retry this tick when the device has a complete block.
+        MIKROBI_INVARIANT(input_.pacing == Pacing::device);
         return;
     }
     const auto full = rate_ / 100;
@@ -124,7 +124,7 @@ void Capture::poll() noexcept {
     }
     const auto before = state_;
     dispatch();
-    if (state_ != State::idle && tick()) {
+    if (state_ != State::idle && (input_.pacing == Pacing::device || tick())) {
         consume();
         dispatch();
     }
@@ -183,7 +183,7 @@ void Playback::observe(Status reason) noexcept {
             drain();
         }
     }
-    waiting_ = reason == Status::ok && pending > 0;
+    pending_ = reason == Status::ok ? static_cast<unsigned>(pending) : 0;
     for (auto i = size_; i > 0; --i) {
         auto &job = jobs_[i - 1];
         if (job.terminal) {
@@ -205,21 +205,13 @@ void Playback::observe(Status reason) noexcept {
     }
 }
 
-void Playback::send() noexcept {
+void Playback::send(Job *next) noexcept {
+    MIKROBI_REQUIRE(next ? !next->terminal && !next->sent : !pending_);
     Block samples{};
     auto frames = rate_ / 100;
-    Job *next = nullptr;
-    for (std::size_t i = 0; i < size_; ++i) {
-        auto &job = jobs_[i];
-        if (!job.terminal && !job.sent) {
-            next = &job;
-            frames = convert(pcm(job).data(), job.buffer.bytes / 2, playback_frames, samples.data(),
-                             frames);
-            break;
-        }
-    }
-    if (!next && (state_ == State::draining || waiting_)) {
-        return;
+    if (next) {
+        frames = convert(pcm(*next).data(), next->buffer.bytes / 2, playback_frames, samples.data(),
+                         frames);
     }
     if (!output_.write(samples, frames)) {
         observe(Status::io_error);
@@ -232,44 +224,84 @@ void Playback::send() noexcept {
         ++counts_.underruns;
         counts_.silence_frames += frames;
     }
+    pending_ += frames;
     counts_.host_frames += frames;
     flushed_ = false;
 }
 
-void Playback::poll() noexcept {
-    if (state_ == State::idle || state_ == State::cancelled) {
-        dispatch();
+// File sinks accept one block per tick. The device consumes independently.
+// Refill to two ticks with whole blocks, never padding behind pending sound.
+void Playback::fill() noexcept {
+    const bool live = output_.pacing == Pacing::device;
+    if (!live && !tick()) {
         return;
     }
-    bool purge = false;
+    const unsigned target = 2 * (rate_ / 100);
+    for (std::size_t i = 0; i < size_; ++i) {
+        auto &job = jobs_[i];
+        if (!job.terminal && !job.sent) {
+            if (live && pending_ >= target) {
+                return;
+            }
+            send(&job);
+            if (!live || job.terminal) {
+                return;
+            }
+            MIKROBI_INVARIANT(pending_ < target + rate_ / 100);
+        }
+    }
+    if (state_ == State::running && !pending_) {
+        send(nullptr);
+    }
+}
+
+// Observe consumption first. A late observation still times out in finish(),
+// but a fully consumed loan cannot require purging its neighbours.
+bool Playback::expire() noexcept {
     for (std::size_t i = 0; i < size_; ++i) {
         auto &job = jobs_[i];
         if (!job.terminal && job.request.deadline.expired(clock_.now())) {
             if (job.sent) {
-                purge = true;
-            } else {
-                finish(job, Status::timed_out);
+                observe(Status::io_error);
+                return true;
             }
+            finish(job, Status::timed_out);
         }
     }
-    observe(purge ? Status::io_error : Status::ok);
-    if (tick() && !purge) {
-        send();
+    return false;
+}
+
+void Playback::poll() noexcept {
+    const auto gaps = output_.short_pulls_.exchange(0);
+    counts_.device_underruns += gaps;
+    counts_.underruns += gaps;
+    if (state_ == State::idle || state_ == State::cancelled) {
+        dispatch();
+        return;
+    }
+    observe(Status::ok);
+    if (!expire()) {
+        fill();
     }
     const bool unsent = std::any_of(jobs_.begin(), jobs_.begin() + size_,
                                     [](const Job &job) { return !job.terminal && !job.sent; });
-    if (state_ == State::draining && !unsent && !flushed_) {
+    // SDL can retain a resampling tail indefinitely without another write.
+    const bool tail = pending_ && pending_ < rate_ / 100;
+    const bool final = state_ == State::draining && !unsent;
+    output_.monitoring_ = output_.pacing == Pacing::device && !final;
+    if (!unsent && (final || tail) && !flushed_) {
         flushed_ = true;
         if (!output_.flush()) {
             observe(Status::io_error);
         }
     }
     observe(Status::ok);
-    dispatch(waiting_);
+    dispatch(pending_ != 0);
 }
 
 void Playback::cancel(hal::Generation through) noexcept {
     if (retire(through)) {
+        output_.monitoring_ = false;
         observe(Status::cancelled);
         check();
     }

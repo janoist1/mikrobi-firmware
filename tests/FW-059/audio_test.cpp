@@ -1,5 +1,7 @@
 #include <doctest.h>
 
+#include <algorithm>
+
 #include "../FW-058/fakes/audio.hpp"
 #include "audio/audio.hpp"
 
@@ -14,10 +16,17 @@ constexpr hal::AudioBlock block(std::uint16_t slot, unsigned first, unsigned fra
 }
 
 struct Device final : Output {
-    Device() : Output(48000) {}
+    explicit Device(unsigned rate = 48000, Pacing mode = Pacing::stepped) : Output(rate, mode) {}
+    int pull(int frames) noexcept {
+        const auto missing = std::max(0, frames - pending);
+        on_pull(missing * 2);
+        pending = std::max(0, pending - frames);
+        return missing;
+    }
     int pending{};
     unsigned clears{}, flushes{};
     bool good = true;
+    bool retain_tail = false;
     bool write(const Block &, unsigned frames) noexcept override {
         if (good) {
             pending += static_cast<int>(frames);
@@ -33,6 +42,9 @@ struct Device final : Output {
         return result;
     }
     bool flush() noexcept override {
+        if (retain_tail) {
+            pending = 0;
+        }
         ++flushes;
         return good;
     }
@@ -198,7 +210,12 @@ TEST_CASE("device failure relinquishes output") {
 namespace {
 struct Mic final : Microphone {
     Mic() : Microphone(48000) {}
-    using Microphone::backlog_exceeded;
+    void put(int amount) noexcept {
+        bytes += amount;
+        if (on_put(amount, amount)) {
+            bytes = 0;
+        }
+    }
     int opens{}, stops{}, bytes{};
     bool open_device() noexcept override {
         ++opens;
@@ -207,6 +224,7 @@ struct Mic final : Microphone {
     bool resume() noexcept override { return opens > 0; }
     int available_bytes() noexcept override { return bytes; }
     int receive(Block &samples, int count) noexcept override {
+        bytes -= count;
         samples.fill(1);
         return count;
     }
@@ -245,7 +263,7 @@ TEST_CASE("lost capture advances the sample clock") {
     Rig r;
     Mic mic;
     REQUIRE(mic.open(MicToken::enable) == Status::ok);
-    mic.bytes = 960;
+    mic.bytes = 3 * 960;
     Capture in(r.pool, r.clock, mic);
     test::Events<hal::CapturedAudio> events;
     REQUIRE(in.capture(make_request(1, 1, forever), buffer(0), {16000}, events.receiver()) ==
@@ -305,12 +323,234 @@ TEST_CASE("live input waits for a full block and fails closed on overrun") {
     in.poll();
     REQUIRE(events.count == 1);
     CHECK(events.values[0].frames.value == 160);
-    CHECK_FALSE(mic.backlog_exceeded(9600));
-    REQUIRE(mic.backlog_exceeded(9602));
+    for (int i = 0; i < 10; ++i) {
+        mic.put(960);
+    }
+    CHECK(mic.bytes == 9600);
+    mic.put(2);
+    CHECK(mic.bytes == 0);
+    for (int i = 0; i < 990; ++i) {
+        mic.put(960);
+    }
+    CHECK(mic.bytes == 0);
     r.clock.set(20000);
     in.poll();
     REQUIRE(events.count == 2);
     CHECK(events.values[1].transfer.result.status == Status::io_error);
     CHECK(events.values[1].transfer.bytes == 0);
     CHECK(mic.stops == 1);
+    REQUIRE(in.capture(make_request(2, 1, forever), buffer(0), {16000}, events.receiver()) ==
+            Status::ok);
+    mic.put(960);
+    in.drain();
+    r.clock.set(30000);
+    in.poll();
+    REQUIRE(events.count == 3);
+    CHECK(events.values[2].transfer.result.status == Status::ok);
+    CHECK(events.values[2].frames.value == 160);
+}
+
+TEST_CASE("capture rejects excess backlog even before notification") {
+    Rig r;
+    Mic mic;
+    REQUIRE(mic.open(MicToken::enable) == Status::ok);
+    Capture in(r.pool, r.clock, mic);
+    test::Events<hal::CapturedAudio> events;
+    REQUIRE(in.capture(make_request(1, 1, forever), buffer(0), {16000}, events.receiver()) ==
+            Status::ok);
+    mic.bytes = 9602;
+    in.drain();
+    r.clock.set(10000);
+    in.poll();
+    REQUIRE(events.count == 1);
+    CHECK(events.values[0].transfer.result.status == Status::io_error);
+    CHECK(events.values[0].transfer.bytes == 0);
+}
+
+TEST_CASE("every generation flushes once and pending sound suppresses silence") {
+    Rig r;
+    for (unsigned gen = 1; gen <= 2; ++gen) {
+        REQUIRE(r.speaker.play(make_request(gen, 1, forever), block(0, 0), r.events.receiver()) ==
+                Status::ok);
+        r.clock.set((gen * 2 - 1) * 10000);
+        r.speaker.poll();
+        r.clock.set(gen * 20000);
+        r.speaker.poll();
+        CHECK(r.device.pending == 480);
+        CHECK(r.speaker.counts().silence_frames == 0);
+        r.speaker.drain();
+        r.speaker.poll();
+        r.speaker.poll();
+        CHECK(r.device.flushes == gen);
+        r.device.pending = 0;
+        r.speaker.poll();
+        CHECK(r.speaker.state() == State::idle);
+    }
+}
+
+TEST_CASE("retained resampler tail completes with or without a deadline") {
+    for (auto due : {std::uint64_t{50000}, forever}) {
+        Rig r;
+        Device sink(44100, Pacing::device);
+        sink.retain_tail = true;
+        Playback out(r.pool, r.clock, sink);
+        REQUIRE(out.play(make_request(1, 1, due), block(0, 0), r.events.receiver()) == Status::ok);
+        r.clock.set(10000);
+        out.poll();
+        CHECK(sink.pending == 441);
+        // A 48 kHz device pulls all but the filter history of this 44.1 kHz stream.
+        sink.pending = 7;
+        r.clock.set(20000);
+        out.poll();
+        CHECK(r.events.count == 1);
+        CHECK(sink.flushes == 1);
+        r.clock.set(50000);
+        out.poll();
+        out.cancel({1});
+        out.poll();
+        REQUIRE(r.events.count == 1);
+        CHECK(r.events.values[0].transfer.result.status == Status::ok);
+        CHECK(r.events.values[0].rendered.value == 240);
+    }
+}
+
+TEST_CASE("expired consumed head preserves queued and unsent neighbours") {
+    Rig r;
+    REQUIRE(r.submit(0, 25000) == Status::ok);
+    REQUIRE(r.submit(1) == Status::ok);
+    REQUIRE(r.submit(2) == Status::ok);
+    r.speaker.drain();
+    r.clock.set(10000);
+    r.speaker.poll();
+    r.clock.set(20000);
+    r.speaker.poll();
+    r.device.pending = 480;
+    r.clock.set(25000);
+    r.speaker.poll();
+    CHECK(r.device.clears == 0);
+    CHECK(r.device.pending == 480);
+    CHECK(r.events.count == 1);
+    CHECK(r.events.values[0].transfer.result.status == Status::timed_out);
+    CHECK(r.events.values[0].rendered.value == 240);
+    r.clock.set(30000);
+    r.speaker.poll();
+    CHECK(r.device.pending == 960);
+    r.device.pending = 0;
+    r.speaker.poll();
+    REQUIRE(r.events.count == 3);
+    for (unsigned i = 1; i < 3; ++i) {
+        CHECK(r.events.values[i].transfer.result.status == Status::ok);
+        CHECK(r.events.values[i].rendered.value == 240);
+    }
+}
+
+namespace {
+void exercise_drift(unsigned ppm_factor) {
+    Rig r;
+    Mic mic;
+    REQUIRE(mic.open(MicToken::enable) == Status::ok);
+    Capture in(r.pool, r.clock, mic);
+    test::Events<hal::CapturedAudio> events;
+    unsigned submitted = 0;
+    auto loan = [&](std::uint16_t slot) {
+        return in.capture(make_request(1, ++submitted, forever), buffer(slot), {16000},
+                          events.receiver());
+    };
+    for (std::uint16_t slot = 0; slot < 4; ++slot) {
+        REQUIRE(loan(slot) == Status::ok);
+    }
+    std::uint64_t produced = 0;
+    int peak = 0;
+    unsigned failures = 0;
+    // Two owner polls per nominal block. Absolute frame counts retain fractional drift.
+    for (std::uint64_t ms = 5; ms <= 1800000; ms += 5) {
+        const auto frames = 48 * ms * ppm_factor / 1000000;
+        mic.put(static_cast<int>(frames - produced) * 2);
+        produced = frames;
+        r.clock.set(ms * 1000);
+        in.poll();
+        peak = std::max(peak, mic.bytes);
+        if (events.count) {
+            const auto &event = events.values[0];
+            if (events.count != 1 || event.transfer.result.status != Status::ok ||
+                loan(event.transfer.buffer.slot) != Status::ok) {
+                ++failures;
+                break;
+            }
+            events.count = 0;
+        }
+    }
+    in.cancel({1});
+    in.poll();
+    CHECK(failures == 0);
+    CHECK(peak < 960);
+    CHECK(in.counts().host_frames == produced);
+    CHECK(in.counts().core_frames == produced / 3);
+    CHECK(in.counts().lost_frames == 0);
+}
+} // namespace
+
+TEST_CASE("fast microphone stays bounded over thirty minutes") { exercise_drift(1000100); }
+TEST_CASE("slow microphone stays bounded over thirty minutes") { exercise_drift(999900); }
+
+TEST_CASE("live output counts short device pulls only while running") {
+    Rig r;
+    Device device(48000, Pacing::device);
+    Playback out(r.pool, r.clock, device);
+    device.pull(512);
+    REQUIRE(out.play(make_request(1, 1, forever), block(0, 0), r.events.receiver()) == Status::ok);
+    r.clock.set(10000);
+    out.poll();
+    CHECK(device.pull(512) == 32);
+    CHECK(device.pull(512) == 512);
+    out.poll();
+    out.poll();
+    CHECK(out.counts().device_underruns == 2);
+    CHECK(out.counts().underruns == 3); // Two device pulls and one inserted silence block.
+    out.cancel({1});
+    device.pull(512);
+    out.poll();
+    CHECK(out.counts().device_underruns == 2);
+}
+
+TEST_CASE("live output keeps a bounded reserve for fast device pulls") {
+    Rig r;
+    Device device(48000, Pacing::device);
+    Playback out(r.pool, r.clock, device);
+    unsigned submitted = 0;
+    auto loan = [&](std::uint16_t slot) {
+        const unsigned first = submitted * 240;
+        return out.play(make_request(1, ++submitted, forever), block(slot, first),
+                        r.events.receiver());
+    };
+    for (std::uint16_t slot = 0; slot < 4; ++slot) {
+        REQUIRE(loan(slot) == Status::ok);
+    }
+    out.poll();
+    CHECK(device.pending == 960);
+    int peak = device.pending;
+    unsigned pulls = 0, missing = 0, errors = 0;
+    for (std::uint64_t ms = 1; ms <= 60000; ++ms) {
+        r.clock.set(ms * 1000);
+        if (48 * ms * 1000100 / 1000000 >= 512 * (pulls + 1)) {
+            missing += static_cast<unsigned>(device.pull(512));
+            ++pulls;
+        }
+        out.poll();
+        peak = std::max(peak, device.pending);
+        for (std::size_t i = 0; i < r.events.count; ++i) {
+            const auto &event = r.events.values[i];
+            if (event.transfer.result.status != Status::ok ||
+                loan(event.transfer.buffer.slot) != Status::ok) {
+                ++errors;
+            }
+        }
+        r.events.count = 0;
+    }
+    out.cancel({1});
+    out.poll();
+    CHECK(errors == 0);
+    CHECK(missing == 0);
+    CHECK(peak < 1440);
+    CHECK(out.counts().underruns == 0);
 }

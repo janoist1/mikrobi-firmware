@@ -52,7 +52,7 @@ Wav::Wav(const std::uint8_t *file, std::size_t length) noexcept {
                 return;
             }
             data_ = chunk;
-            remaining_ = size / (channels_ * 2);
+            frames_ = size / (channels_ * 2);
         }
         pos += size;
         if (size % 2) {
@@ -68,14 +68,16 @@ Wav::Wav(const std::uint8_t *file, std::size_t length) noexcept {
 }
 
 int Wav::read(Block &block) noexcept {
-    const auto frames = std::min<std::size_t>(remaining_, rate_ / 100);
+    MIKROBI_INVARIANT(cursor_ <= frames_);
+    const auto frames = std::min<std::size_t>(frames_ - cursor_, rate_ / 100);
     for (std::size_t i = 0; i < frames; ++i) {
-        const int left = sample(data_);
-        const int mono = channels_ == 2 ? (left + sample(data_ + 2)) / 2 : left;
+        const auto *frame = data_ + cursor_ * channels_ * 2;
+        const int left = sample(frame);
+        const int mono = channels_ == 2 ? (left + sample(frame + 2)) / 2 : left;
         block[i] = static_cast<std::int16_t>(mono);
-        data_ += channels_ * 2;
+        ++cursor_;
     }
-    remaining_ -= frames;
+    MIKROBI_ENSURE(cursor_ <= frames_);
     return static_cast<int>(frames);
 }
 } // namespace mikrobi::audio

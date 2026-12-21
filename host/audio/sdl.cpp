@@ -16,9 +16,9 @@ bool SdlMicrophone::open_device() noexcept {
     const SDL_AudioSpec spec{SDL_AUDIO_S16, 1, static_cast<int>(rate())};
     // Bound SDL's recording backlog even if the owner stops polling. This callback
     // runs under SDL's stream lock and never touches a HAL slot or receiver.
-    const auto limit = [](void *context, SDL_AudioStream *stream, int, int available) {
+    const auto limit = [](void *context, SDL_AudioStream *stream, int added, int total) {
         auto &mic = *static_cast<SdlMicrophone *>(context);
-        if (mic.backlog_exceeded(available)) {
+        if (mic.on_put(added, total)) {
             SDL_ClearAudioStream(stream);
         }
     };
@@ -56,7 +56,10 @@ bool SdlSpeaker::open() noexcept {
         return false;
     }
     const SDL_AudioSpec spec{SDL_AUDIO_S16, 1, static_cast<int>(rate_hz)};
-    stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    const auto pull = [](void *context, SDL_AudioStream *, int additional, int) {
+        static_cast<SdlSpeaker *>(context)->on_pull(additional);
+    };
+    stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, pull, this);
     if (stream_ && !SDL_ResumeAudioStreamDevice(stream_)) {
         SDL_DestroyAudioStream(stream_);
         stream_ = nullptr;

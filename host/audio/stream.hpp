@@ -19,7 +19,7 @@ enum class State { idle, running, draining, cancelled };
 struct Counts {
     std::uint64_t accepted{}, returned{}, busy{}, drains{};
     std::uint64_t short_reads{}, lost_frames{}, underruns{}, silence_frames{};
-    std::uint64_t host_frames{}, core_frames{};
+    std::uint64_t host_frames{}, core_frames{}, device_underruns{};
 };
 
 constexpr unsigned tick_us = 10000;

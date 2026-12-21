@@ -10,13 +10,18 @@ class Wav final : public Input {
   public:
     Wav(const std::uint8_t *file, std::size_t length) noexcept;
     unsigned rate() const noexcept override { return rate_; }
-    bool start() noexcept override { return rate_ != 0 && remaining_ != 0; }
+    // Every admitted generation starts at sample zero, even after cancel or EOF.
+    bool start() noexcept override {
+        cursor_ = 0;
+        MIKROBI_ENSURE(cursor_ == 0);
+        return rate_ != 0;
+    }
     int read(Block &block) noexcept override;
     void stop() noexcept override {}
 
   private:
     const std::uint8_t *data_{};
-    std::size_t remaining_{};
+    std::size_t frames_{}, cursor_{};
     unsigned rate_{}, channels_{};
 };
 } // namespace mikrobi::audio

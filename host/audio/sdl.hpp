@@ -26,7 +26,7 @@ class SdlMicrophone final : public Microphone {
 
 class SdlSpeaker final : public Output {
   public:
-    explicit SdlSpeaker(unsigned rate) noexcept : Output(rate) {}
+    explicit SdlSpeaker(unsigned rate) noexcept : Output(rate, Pacing::device) {}
     SdlSpeaker(const SdlSpeaker &) = delete;
     SdlSpeaker &operator=(const SdlSpeaker &) = delete;
     ~SdlSpeaker() override;

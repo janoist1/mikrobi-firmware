@@ -204,3 +204,24 @@ TEST_CASE("ten second tone and impulse loopback keeps both clocks") {
         CHECK(port.state() == State::idle);
     }
 }
+
+TEST_CASE("WAV rewinds on restart after cancel and exhaustion") {
+    SyntheticWav wav(16000, 320);
+    put(wav.bytes, 44, 1234, 2);
+    put(wav.bytes, 44 + 320, 5678, 2);
+    Wav input(wav.bytes.data(), wav.bytes.size());
+    Block samples{};
+    REQUIRE(input.start());
+    CHECK(input.read(samples) == 160);
+    input.stop();
+    REQUIRE(input.start());
+    CHECK(input.read(samples) == 160);
+    CHECK(samples[0] == 1234);
+    CHECK(input.read(samples) == 160);
+    CHECK(samples[0] == 5678);
+    CHECK(input.read(samples) == 0);
+    input.stop();
+    REQUIRE(input.start());
+    CHECK(input.read(samples) == 160);
+    CHECK(samples[0] == 1234);
+}

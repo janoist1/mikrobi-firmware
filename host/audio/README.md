@@ -12,6 +12,7 @@ four loans. The eight slots in a pool contain native mono PCM16.
   A zero rate signals rejection. The accepted format is RIFF/WAVE with a
   16-byte PCM format chunk, one or two channels, 16 bits and 16, 24, 44.1
   or 48 kHz. A stereo frame becomes the arithmetic mean of both channels.
+  Each new generation rewinds the reader, including after cancel or EOF.
 - Bind `Capture(pool, clock, wav)` and `Playback(pool, clock, sink)` with a
   `NumericSink(48000)` or another supported rate. The only WAV writer lives
   in the synthetic tests. Its disposable file stays in memory.
@@ -43,6 +44,20 @@ The device starts paused. Capture resumes on first admission and pauses
 on cancellation or drain. Keep private input volatile and stop capture
 before playback. Destroy the ports and devices before shutting down SDL.
 
+Poll more frequently than 10 ms in live mode. Each poll can consume one
+complete microphone block as soon as the device provides it. Both the put
+callback and reader check total available PCM against the 100 ms limit.
+Overflow clears the backlog and fails the generation with `io_error`.
+
+The speaker aims for two queued blocks, refilling in whole blocks up to
+just under three. When no media is ready, a sub-block remainder triggers
+a flush. Silence is inserted only on an empty queue. `device_underruns`
+counts active SDL pulls requesting additional input. SDL estimates the
+byte deficit, so count events only. `underruns` includes those events and
+software silence insertions.
+
 Playback completion measures consumption at the stream boundary. It gives
-no acoustic timing guarantee. A queued timeout purges the stream and reports
-each rendered prefix. Other interrupted loans receive `io_error`.
+no acoustic timing guarantee. Expiry of a fully consumed block reports
+`timed_out` with its full prefix and preserves neighbouring loans. Expiry
+with frames still queued purges the stream and reports each rendered
+prefix. Other interrupted loans receive `io_error`.

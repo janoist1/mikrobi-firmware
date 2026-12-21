@@ -82,7 +82,16 @@
     "audio::stereo partial EOF preserves the valid prefix",
     "audio::ten second tone and impulse loopback keeps both clocks",
     "audio::device timeout accounts for each queued prefix",
-    "audio::live input waits for a full block and fails closed on overrun"
+    "audio::live input waits for a full block and fails closed on overrun",
+    "audio::capture rejects excess backlog even before notification",
+    "audio::every generation flushes once and pending sound suppresses silence",
+    "audio::retained resampler tail completes with or without a deadline",
+    "audio::expired consumed head preserves queued and unsent neighbours",
+    "audio::fast microphone stays bounded over thirty minutes",
+    "audio::slow microphone stays bounded over thirty minutes",
+    "audio::live output counts short device pulls only while running",
+    "audio::live output keeps a bounded reserve for fast device pulls",
+    "audio::WAV rewinds on restart after cancel and exhaustion"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",

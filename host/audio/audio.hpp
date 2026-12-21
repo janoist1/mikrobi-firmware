@@ -11,9 +11,13 @@ constexpr bool supported(unsigned rate) noexcept {
     return rate == 16000 || rate == 24000 || rate == 44100 || rate == 48000;
 }
 
+enum class Pacing { stepped, device };
+
 // Boundaries are borrowed for the port lifetime. No retained pointers to blocks.
 // read returns up to rate/100 mono frames. Zero means EOF, wait means no complete tick.
 struct Input {
+    explicit Input(Pacing mode = Pacing::stepped) noexcept : pacing(mode) {}
+    const Pacing pacing;
     virtual ~Input() = default;
     static constexpr int wait = -2;
     virtual unsigned rate() const noexcept = 0;
@@ -25,12 +29,28 @@ struct Input {
 // queued(true) measures remaining frames and purges them at the same stream boundary.
 // A negative result indicates a device error. flush releases any resampler tail.
 struct Output {
-    explicit Output(unsigned rate) noexcept : rate_hz(rate) {}
+    explicit Output(unsigned rate, Pacing mode = Pacing::stepped) noexcept
+        : rate_hz(rate), pacing(mode) {}
     const unsigned rate_hz;
+    const Pacing pacing;
     virtual ~Output() = default;
     virtual bool write(const Block &block, unsigned frames) noexcept = 0;
     virtual int queued(bool discard) noexcept = 0;
     virtual bool flush() noexcept = 0;
+
+  protected:
+    // The device callback may only publish counts. A positive SDL request
+    // means the current queue cannot supply a pull without additional data.
+    void on_pull(int additional_bytes) noexcept {
+        if (additional_bytes > 0 && monitoring_) {
+            ++short_pulls_;
+        }
+    }
+
+  private:
+    friend class Playback;
+    std::atomic<bool> monitoring_{false};
+    std::atomic<unsigned> short_pulls_{0};
 };
 
 class NumericSink final : public Output {
@@ -46,7 +66,7 @@ class NumericSink final : public Output {
 enum class MicToken { disabled, enable };
 class Microphone : public Input {
   public:
-    explicit Microphone(unsigned rate) noexcept : rate_(rate) {}
+    explicit Microphone(unsigned rate) noexcept : Input(Pacing::device), rate_(rate) {}
     unsigned rate() const noexcept final { return rate_; }
     bool start() noexcept final {
         overrun_ = false;
@@ -67,14 +87,17 @@ class Microphone : public Input {
   protected:
     // Called by the recording thread. Limit pending PCM16 to 100 ms and fail
     // the generation on overflow so that the core cannot splice across gaps.
+    // Both SDL amounts describe this put. Query the stream under the callback lock.
+    bool on_put(int, int) noexcept { return backlog_exceeded(available_bytes()); }
+
+  private:
     bool backlog_exceeded(int bytes) noexcept {
-        if (bytes > static_cast<int>(rate_ / 5)) {
+        if (bytes < 0 || bytes > static_cast<int>(rate_ / 5)) {
             overrun_ = true;
         }
         return overrun_;
     }
 
-  private:
     const unsigned rate_;
     std::atomic<bool> overrun_{false};
     virtual bool resume() noexcept = 0;
@@ -109,10 +132,13 @@ class Playback final : public hal::AudioPlayback, public Stream<hal::PlayedAudio
 
   private:
     void observe(Status reason) noexcept;
-    void send() noexcept;
+    bool expire() noexcept;
+    void fill() noexcept;
+    void send(Job *next) noexcept;
     Output &output_;
     unsigned rate_;
-    bool waiting_{}, flushed_{};
+    unsigned pending_{};
+    bool flushed_{};
 };
 
 } // namespace mikrobi::audio
