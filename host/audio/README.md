@@ -2,8 +2,9 @@
 
 Link `host_audio` and include `audio/wav.hpp`. Construct one `Pool` and clock
 per simulated robot. Keep each endpoint, receiver context and pool alive
-through drain. Call both ports serially from the owner. Each handles up to
-four loans. The eight slots in a pool contain native mono PCM16.
+through drain. Call both ports serially from the owner. Each pool holds
+eleven native mono PCM16 slots. Capture and stepped playback each accept
+up to four loans. Live playback accepts up to seven.
 
 ## Headless pump
 
@@ -44,13 +45,20 @@ The device starts paused. Capture resumes on first admission and pauses
 on cancellation or drain. Keep private input volatile and stop capture
 before playback. Destroy the ports and devices before shutting down SDL.
 
-Poll more frequently than 10 ms in live mode. Each poll can consume one
-complete microphone block as soon as the device provides it. Both the put
-callback and reader check total available PCM against the 100 ms limit.
+Poll capture at least every 10 ms with two or more loans ready. Each poll
+can consume up to two complete device blocks to absorb clock drift. The
+put callback and reader check total available PCM against the 100 ms limit.
 Overflow clears the backlog and fails the generation with `io_error`.
 
-The speaker aims for two queued blocks, refilling in whole blocks up to
-just under three. When no media is ready, a sub-block remainder triggers
+SDL receives a 512-frame hint before open. The speaker uses the actual
+device period converted to stream frames, rounded up. Open fails for
+unknown periods or periods over 50 ms. With sufficient loans, playback
+targets one period plus 10 ms and refills in whole blocks. Queued PCM
+stays below 70 ms, excluding downstream device and acoustic latency.
+Keep up to seven loans ready for long periods and poll frequently enough
+to return and resubmit slots between pulls. The tests use 1 ms polls.
+
+When no media is ready, a sub-block remainder triggers
 a flush. Silence is inserted only on an empty queue. `device_underruns`
 counts active SDL pulls requesting additional input. SDL estimates the
 byte deficit, so count events only. `underruns` includes those events and

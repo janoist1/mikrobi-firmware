@@ -1,5 +1,6 @@
 #include "sdl.hpp"
 #include <SDL3/SDL_audio.h>
+#include <SDL3/SDL_hints.h>
 
 namespace mikrobi::audio {
 
@@ -22,6 +23,7 @@ bool SdlMicrophone::open_device() noexcept {
             SDL_ClearAudioStream(stream);
         }
     };
+    SDL_SetHintWithPriority(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "512", SDL_HINT_DEFAULT);
     stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_RECORDING, &spec, limit, this);
     return stream_ != nullptr;
 }
@@ -59,8 +61,15 @@ bool SdlSpeaker::open() noexcept {
     const auto pull = [](void *context, SDL_AudioStream *, int additional, int) {
         static_cast<SdlSpeaker *>(context)->on_pull(additional);
     };
+    SDL_SetHintWithPriority(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "512", SDL_HINT_DEFAULT);
     stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, pull, this);
-    if (stream_ && !SDL_ResumeAudioStreamDevice(stream_)) {
+    if (!stream_) {
+        return false;
+    }
+    SDL_AudioSpec actual{};
+    int frames = 0;
+    if (!SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream_), &actual, &frames) ||
+        !set_device_period(frames, actual.freq) || !SDL_ResumeAudioStreamDevice(stream_)) {
         SDL_DestroyAudioStream(stream_);
         stream_ = nullptr;
     }

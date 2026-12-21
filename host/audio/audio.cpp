@@ -32,6 +32,20 @@ unsigned convert(const std::int16_t *src, unsigned frames, unsigned from, std::i
 }
 } // namespace
 
+bool Output::set_device_period(int frames, int device_hz) noexcept {
+    if (frames <= 0 || device_hz <= 0 || !supported(rate_hz)) {
+        return false;
+    }
+    const auto hz = static_cast<unsigned>(device_hz);
+    const auto scaled = (static_cast<std::uint64_t>(frames) * rate_hz + hz - 1) / hz;
+    if (scaled > max_period_ticks * (rate_hz / 100)) {
+        return false;
+    }
+    period_frames_ = static_cast<unsigned>(scaled);
+    MIKROBI_ENSURE(period_frames_ > 0 && period_frames_ <= max_period_ticks * (rate_hz / 100));
+    return true;
+}
+
 bool NumericSink::write(const Block &block, unsigned frames) noexcept {
     if (frames > block.size()) {
         return false;
@@ -79,12 +93,12 @@ Status Capture::capture(hal::Request request, hal::Buffer output, hal::SampleRat
     return Status::ok;
 }
 
-void Capture::consume() noexcept {
+bool Capture::consume() noexcept {
     Block samples{};
     const auto n = input_.read(samples);
     if (n == Input::wait) {
         MIKROBI_INVARIANT(input_.pacing == Pacing::device);
-        return;
+        return false;
     }
     const auto full = rate_ / 100;
     if (n > 0 && static_cast<unsigned>(n) <= full) {
@@ -100,7 +114,7 @@ void Capture::consume() noexcept {
         }
         position_ += frames;
         if (got == full) {
-            return;
+            return true;
         }
         ++counts_.short_reads;
     }
@@ -110,6 +124,7 @@ void Capture::consume() noexcept {
             finish(jobs_[i], Status::io_error);
         }
     }
+    return false;
 }
 
 void Capture::poll() noexcept {
@@ -124,9 +139,16 @@ void Capture::poll() noexcept {
     }
     const auto before = state_;
     dispatch();
-    if (state_ != State::idle && (input_.pacing == Pacing::device || tick())) {
-        consume();
+    const bool live = input_.pacing == Pacing::device;
+    if (state_ != State::idle && (live || tick())) {
+        const bool full = consume();
         dispatch();
+        // One catch-up block absorbs device drift at a 10 ms owner cadence.
+        // Leave it buffered if the owner has no second loan ready.
+        if (live && full && size_) {
+            consume();
+            dispatch();
+        }
     }
     if (state_ == State::idle && before != State::cancelled) {
         input_.stop();
@@ -149,6 +171,9 @@ Status Playback::play(hal::Request request, hal::AudioBlock block,
                       hal::Receiver<hal::PlayedAudio> receiver) noexcept {
     if (block.rate.hz != 24000 || !supported(rate_)) {
         return Status::unsupported;
+    }
+    if (output_.pacing == Pacing::device && !output_.period_frames_) {
+        return Status::unavailable;
     }
     if (!block.valid_extent() || block.frames.value > playback_frames) {
         return Status::invalid;
@@ -230,13 +255,13 @@ void Playback::send(Job *next) noexcept {
 }
 
 // File sinks accept one block per tick. The device consumes independently.
-// Refill to two ticks with whole blocks, never padding behind pending sound.
+// Keep one block beyond the next device pull, rounding up to whole blocks.
 void Playback::fill() noexcept {
     const bool live = output_.pacing == Pacing::device;
     if (!live && !tick()) {
         return;
     }
-    const unsigned target = 2 * (rate_ / 100);
+    const unsigned target = output_.period_frames_ + rate_ / 100;
     for (std::size_t i = 0; i < size_; ++i) {
         auto &job = jobs_[i];
         if (!job.terminal && !job.sent) {

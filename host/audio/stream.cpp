@@ -23,7 +23,7 @@ Status Stream<Event>::validate(const hal::Request &request, hal::Buffer buffer,
     if (request.deadline.expired(clock_.now())) {
         return Status::timed_out;
     }
-    if (size_ == jobs_.size() ||
+    if (size_ == limit_ ||
         (state_ != State::idle && (state_ != State::running || gen != latest_.generation.value))) {
         ++counts_.busy;
         return Status::busy;
@@ -34,7 +34,7 @@ Status Stream<Event>::validate(const hal::Request &request, hal::Buffer buffer,
 template <class Event>
 void Stream<Event>::admit(hal::Request request, hal::Buffer buffer,
                           hal::Receiver<Event> receiver) noexcept {
-    MIKROBI_REQUIRE(pool_.available(buffer.handle) && size_ < jobs_.size());
+    MIKROBI_REQUIRE(pool_.available(buffer.handle) && size_ < limit_);
     MIKROBI_REQUIRE(state_ == State::idle || state_ == State::running);
     if (state_ == State::idle) {
         last_tick_ = clock_.now().us;

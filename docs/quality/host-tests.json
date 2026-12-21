@@ -91,7 +91,9 @@
     "audio::slow microphone stays bounded over thirty minutes",
     "audio::live output counts short device pulls only while running",
     "audio::live output keeps a bounded reserve for fast device pulls",
-    "audio::WAV rewinds on restart after cancel and exhaustion"
+    "audio::WAV rewinds on restart after cancel and exhaustion",
+    "audio::fast microphone catches up at ten millisecond polls",
+    "audio::speaker reserve follows the granted device period"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",

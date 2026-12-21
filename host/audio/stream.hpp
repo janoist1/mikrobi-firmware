@@ -37,6 +37,11 @@ class SteppedClock final : public hal::MonotonicClock {
 
 constexpr unsigned capture_frames = 160;
 constexpr unsigned playback_frames = 240;
+constexpr std::size_t normal_loans = 4;
+// Allow a device period of up to five ticks, one tick of reserve and
+// one partially consumed loan. The four capture slots remain independent.
+constexpr unsigned max_period_ticks = 5;
+constexpr std::size_t live_playback_loans = max_period_ticks + 2;
 
 // Composition and both ports share one pool and one serialized owner.
 // Only the core may access a free slot. Only its borrowing port may access a loan.
@@ -58,8 +63,8 @@ class Pool {
   private:
     template <class Event> friend class Stream;
     std::uint16_t id_;
-    std::array<Pcm, 8> slots_{};
-    std::array<bool, 8> loaned_{};
+    std::array<Pcm, normal_loans + live_playback_loans> slots_{};
+    std::array<bool, normal_loans + live_playback_loans> loaned_{};
 };
 
 // A generation runs alone. Admission starts it. Drain seals the FIFO until idle.
@@ -67,7 +72,10 @@ class Pool {
 // A new generation can start once all preceding loans have returned.
 template <class Event> class Stream {
   public:
-    Stream(Pool &pool, const hal::MonotonicClock &clock) noexcept : pool_(pool), clock_(clock) {}
+    Stream(Pool &pool, const hal::MonotonicClock &clock, std::size_t limit = normal_loans) noexcept
+        : pool_(pool), clock_(clock), limit_(limit) {
+        MIKROBI_REQUIRE(limit_ > 0 && limit_ <= jobs_.size());
+    }
     Stream(const Stream &) = delete;
     Stream &operator=(const Stream &) = delete;
     ~Stream() { MIKROBI_INVARIANT(size_ == 0 && state_ == State::idle); }
@@ -101,7 +109,7 @@ template <class Event> class Stream {
     }
 
     void check() const noexcept {
-        MIKROBI_INVARIANT(size_ <= jobs_.size() && counts_.accepted == counts_.returned + size_);
+        MIKROBI_INVARIANT(size_ <= limit_ && counts_.accepted == counts_.returned + size_);
         MIKROBI_INVARIANT(state_ != State::idle || size_ == 0);
         for (std::size_t i = 0; i < size_; ++i) {
             MIKROBI_INVARIANT(!pool_.available(jobs_[i].buffer.handle));
@@ -113,7 +121,8 @@ template <class Event> class Stream {
 
     Pool &pool_;
     const hal::MonotonicClock &clock_;
-    std::array<Job, 4> jobs_{};
+    const std::size_t limit_;
+    std::array<Job, live_playback_loans> jobs_{};
     std::size_t size_{};
     Counts counts_{};
     State state_ = State::idle;

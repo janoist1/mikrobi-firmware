@@ -39,6 +39,9 @@ struct Output {
     virtual bool flush() noexcept = 0;
 
   protected:
+    // Set on open, before admitting playback. Reject periods over 50 ms.
+    // Success records the period rounded up in stream frames.
+    bool set_device_period(int frames, int device_hz) noexcept;
     // The device callback may only publish counts. A positive SDL request
     // means the current queue cannot supply a pull without additional data.
     void on_pull(int additional_bytes) noexcept {
@@ -49,6 +52,7 @@ struct Output {
 
   private:
     friend class Playback;
+    unsigned period_frames_{};
     std::atomic<bool> monitoring_{false};
     std::atomic<unsigned> short_pulls_{0};
 };
@@ -116,7 +120,7 @@ class Capture final : public hal::AudioCapture, public Stream<hal::CapturedAudio
     void cancel(hal::Generation through) noexcept override;
 
   private:
-    void consume() noexcept;
+    bool consume() noexcept;
     Input &input_;
     unsigned rate_;
 };
@@ -124,7 +128,8 @@ class Capture final : public hal::AudioCapture, public Stream<hal::CapturedAudio
 class Playback final : public hal::AudioPlayback, public Stream<hal::PlayedAudio> {
   public:
     Playback(Pool &pool, const hal::MonotonicClock &clock, Output &output) noexcept
-        : Stream(pool, clock), output_(output), rate_(output.rate_hz) {}
+        : Stream(pool, clock, output.pacing == Pacing::device ? live_playback_loans : normal_loans),
+          output_(output), rate_(output.rate_hz) {}
     Status play(hal::Request request, hal::AudioBlock block,
                 hal::Receiver<hal::PlayedAudio> receiver) noexcept override;
     void poll() noexcept override;
