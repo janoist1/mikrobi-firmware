@@ -4,11 +4,13 @@ Pre: a single owner supplies a blocking binary reader at a line boundary. EOF
 ends this attempt. Leave the stream open. Reject incomplete or oversized lines
 through the next LF. No rejected bytes survive capture, including in diagnostics.
 Post: each accepted LATENCY report is independent. A record requires a unique
-matching report for a voice attempt. Missing or ambiguous reports contribute
-one unpaired attempt and no inherited markers. Abort never implies drain.
-Resource observations belong only to this attempt. A CPU window requires
-two complete snapshots on the same monotonic clock exactly 1 or 5 seconds
-apart. Task numbers identify lifetimes and are never reused in the window.
+matching report for a voice attempt. Only the abort cohort can own an abort.
+An inclusive device log lower bound excludes earlier and undated reports.
+Missing or ambiguous matches contribute one unpaired attempt and null marks.
+Harness outcomes take precedence. TTS stop without PCM needs an outcome.
+Only command-local minima and sampled free bytes can establish attempt lows.
+CPU snapshots must be within 10% of 1 or 5 seconds on one monotonic clock.
+Divide by measured elapsed time. Task numbers are unique per lifetime.
 The caller assigns aliases and cohort before measurement. Only record() output
 is for export. The reader and the environment remain the caller's property.
 """
@@ -37,7 +39,8 @@ _BOOT = (
 _ABORT = tuple(name for name in contract.REGISTRY["events"] if name.startswith("device_abort_"))
 _FIELDS = (*_ORIGINS, "open", "opened", "listen", "up1", "tts_start", "down1", "pcm1", "tts_stop")
 _LATENCY = re.compile(
-    rb"(?:(?:\x1b\[0;32m)?I \([0-9]{1,10}\) LatencyTrace: )?LATENCY reason=(turn|abort)"
+    rb"(?:robot> ?)?(?:(?:\x1b\[0;32m)?I \(([0-9]{1,10})\) LatencyTrace: )?"
+    rb"LATENCY reason=(turn|abort)"
     + b"".join(b" " + key.encode() + rb"=(-|[0-9]{1,9})" for key in _FIELDS)
     + rb"(?:\x1b\[0m)?"
 )
@@ -48,6 +51,7 @@ class Turn:
     origin: str
     legacy_ms: dict[str, int | None]
     aborted: bool
+    log_ms: int | None
 
     @property
     def marks(self):
@@ -67,7 +71,7 @@ def _turn(line):
     if not match:
         return None
     stamps = {}
-    for key, token in zip(_FIELDS, match.groups()[1:], strict=True):
+    for key, token in zip(_FIELDS, match.groups()[2:], strict=True):
         if token == b"-":
             stamps[key] = None
         elif int(token) <= contract.MAX_MS:
@@ -77,9 +81,10 @@ def _turn(line):
     origins = [key for key in _ORIGINS if stamps[key] is not None]
     if len(origins) != 1 or stamps[origins[0]] != 0:
         return None
-    if stamps["listen"] is not None and stamps["up1"] is not None and stamps["up1"] < stamps["listen"]:
+    listen, upload = stamps["listen"], stamps["up1"]
+    if origins[0] == "resume" and listen is not None and upload is not None and upload < listen:
         return None
-    return Turn(origins[0], stamps, match[1] == b"abort")
+    return Turn(origins[0], stamps, match[2] == b"abort", int(match[1]) if match[1] else None)
 
 
 _HEAP = re.compile(
@@ -96,7 +101,10 @@ _HEAP_KEYS = tuple(
 
 def _heap(line):
     if match := _HEAP.fullmatch(line):
-        keys = [key for key in _HEAP_KEYS if key not in ("internal_dma_minimum_bytes", "psram_minimum_bytes")]
+        keys = (
+            "internal_free_bytes", "internal_lifetime_minimum_bytes", "internal_largest_bytes",
+            "internal_dma_free_bytes", "internal_dma_largest_bytes", "psram_free_bytes", "psram_largest_bytes",
+        )
     elif match := _LOCAL.fullmatch(line):
         keys = ["internal_minimum_bytes", "internal_free_bytes"]
     else:
@@ -116,35 +124,46 @@ class Trace:
         return cpu.measure(self.snapshots, seconds)
 
     def _low_water(self):
-        # Reduce each capability independently. Command minima have a local
-        # scope, so a lower lifetime minimum must never mask them.
+        # A command covers only part of the attempt. A lower free reading
+        # elsewhere in the attempt also bounds its minimum.
         lows = {key: min((h[key] for h in self.heaps if key in h), default=None) for key in _HEAP_KEYS}
-        local = [h["internal_minimum_bytes"] for h in self.heaps if "internal_largest_bytes" not in h]
-        if local:
-            lows["internal_minimum_bytes"] = min(local)
+        local = lows["internal_minimum_bytes"]
+        if local is not None:
+            lows["internal_minimum_bytes"] = min(local, lows["internal_free_bytes"])
         return lows
 
-    def _attempt(self, origin, outcome, counters):
+    def _attempt(self, origin, cohort, outcome, counters, min_device_ms):
         if origin in ("health_probe", "boot"):
             return dict.fromkeys(_BOOT) if origin == "boot" else {}, "health", outcome
         if type(origin) is not str or origin not in _ORIGINS:
             raise ValueError("unsupported trace origin")
-        if len(self.turns) != 1 or self.turns[0].origin != origin:
+        turns = self.turns
+        if min_device_ms is not None:
+            if type(min_device_ms) is not int or min_device_ms < 0:
+                raise ValueError("invalid device time bound")
+            turns = [t for t in turns if t.log_ms is not None and t.log_ms >= min_device_ms]
+        # The next wake or button can flush the previous turn's abort.
+        turn = turns[0] if len(turns) == 1 else None
+        if turn is None or turn.origin != origin or (turn.aborted and cohort != "abort"):
             counters["unpaired_attempts"] = 1
             marks = dict.fromkeys([_ORIGINS[origin], *_MARKS.values(), "device_playback_drained"])
             return marks, "capture", outcome if outcome is not None else "failed"
-        turn = self.turns[0]
         if turn.aborted:
-            return turn.marks, "abort", "cancelled"
+            return turn.marks, "abort", "cancelled" if outcome is None else outcome
         if outcome is None:
-            outcome = "ok" if turn.legacy_ms["tts_stop"] is not None else "failed"
+            if turn.legacy_ms["tts_stop"] is None:
+                outcome = "failed"
+            elif turn.legacy_ms["pcm1"] is None:
+                raise ValueError("explicit outcome required without reply PCM")
+            else:
+                outcome = "ok"
         return turn.marks, "playout", outcome
 
     def record(self, *, run, attempt, ordinal, origin, cohort, environment,
-               outcome=None, reply_class="unknown", seconds=1, task=None):
-        """Export one PR-001 record. Supply observed outcomes for health and boot."""
+               outcome=None, reply_class="unknown", seconds=1, task=None, min_device_ms=None):
+        """Export one PR-001 record. The optional lower bound uses the device log clock."""
         counters = self._low_water() | self.window(seconds).counters(task)
-        marks, phase, outcome = self._attempt(origin, outcome, counters)
+        marks, phase, outcome = self._attempt(origin, cohort, outcome, counters, min_device_ms)
         if cohort == "abort" or outcome == "cancelled":
             marks = dict.fromkeys(_ABORT) | marks
         result = {

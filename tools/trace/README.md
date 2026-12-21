@@ -12,9 +12,11 @@ record = trace.record(run=1, attempt=2, ordinal=2, origin="resume",
 
 Only `record` is for export. The pinned [registry and SHA-256 values](contract/__init__.py) come from PR-001. Keep both JSON files byte-identical to the same reviewed server revision. Never refresh them during CI.
 
-- LF or CRLF terminates a line of at most 4096 bytes including the terminator. The probe counts discarded bytes locally. Incomplete lines, arbitrary prefixes, task names, free text and partial matches are discarded.
-- Supply the expected wake, button or resume origin. A missing, conflicting or ambiguous report counts as one unpaired attempt. Legacy elapsed milliseconds become one-based microsecond offsets. The legacy listen marker follows the start command. An abort indicates cancellation but supplies no abort timestamp. A turn with TTS stop defaults to `ok` for the report. Pass the observed attempt `outcome` separately when known, including failures despite completed timing. Boot and health probes require an explicit outcome.
-- The heap record reports the lowest observed free space and smallest observed largest block independently per capability. Inspect `trace.heaps` for the individual snapshots. Internal minimum uses the command-local reading when present, otherwise the legacy lifetime minimum. Legacy DMA and PSRAM minima remain null.
+- LF or CRLF terminates a line of at most 4096 bytes including the terminator. One literal `robot>` prompt with an optional space may precede a LATENCY report or its ESP log prefix. Incomplete lines, arbitrary prefixes, task names, free text and partial matches count only toward discarded bytes.
+- Supply the expected wake, button or resume origin. Pass `min_device_ms` to `trace.record` when the harness knows the earliest acceptable ESP log timestamp on this boot. The probe excludes earlier and undated reports before pairing. The inclusive bound and `Turn.log_ms` stay local. The log clock dates the report, so a report printed after the bound can still describe an earlier turn. Without a usable bound, the harness must isolate the input between attempts. Start a new run at a reset or clock wrap.
+- A missing, conflicting or ambiguous report counts as one unpaired attempt. The next wake or button can flush the previous abort, so only the abort cohort can claim an abort report. An explicit `outcome` always wins. Otherwise abort defaults to `cancelled`, missing stop to `failed` and TTS stop with PCM submission to `ok`. Supply an outcome for TTS stop without PCM, boot and health probes.
+- Legacy elapsed milliseconds become one-based microsecond offsets. The listen marker follows the start command. Only the resume interval requires listen at or before upload. Neither abort timing nor playback drain is inferred.
+- The heap record reports the lowest observed free space and smallest observed largest block independently per capability. With a command-local minimum, the internal low water is the least of all command minima and observed internal free readings. Otherwise it is null. The since-boot minimum stays in `trace.heaps` as `internal_lifetime_minimum_bytes`. Legacy DMA and PSRAM minima remain null.
 - The legacy console lacks CPU snapshots. FW-002 uses this synthetic diagnostic input pending FW-007. Each complete snapshot occupies one line with zero or more numeric task pairs.
 
 ```text
@@ -22,4 +24,8 @@ cpu: wall_us 500, idle0_us 4294867296, idle1_us 10 | task 7 4294917296 | task 8 
 cpu: wall_us 1000500, idle0_us 150000, idle1_us 600010 | task 9 25000 | task 7 150000
 ```
 
-Wall time is independent monotonic microseconds. Idle and task runtimes are unsigned 32-bit microseconds. Each task number identifies a single lifetime starting at zero. A deleted task has no final reading. Pair the first snapshot with one exactly 1 or 5 seconds later. For these lines `trace.window(1).busy_percent` is (75, 40) and `task_percent(7)` is 20. Use `seconds=1, task=7` on `record` to include that task's delta. The registry permits one task delta per attempt. Percentages, task numbers and dropped-byte counts stay local.
+Wall time is independent monotonic microseconds. Idle and task runtimes are unsigned 32-bit microseconds. Each task number identifies a single lifetime starting at zero. A deleted task has no final reading.
+
+Pair the first snapshot with the endpoint nearest 1 or 5 seconds, choosing the earlier endpoint on a tie. Accept ±10% inclusive. Export the measured wall delta and use it for all percentages. Clamp idle and task deltas up to 10 µs over wall time to the wall delta to allow for separate counter reads. Larger overshoots leave that counter null.
+
+For these lines `trace.window(1).busy_percent` is (75, 40) and `task_percent(7)` is 20. Use `seconds=1, task=7` on `record` to include that task's delta. The registry permits one task delta per attempt. Percentages, task numbers and dropped-byte counts stay local.

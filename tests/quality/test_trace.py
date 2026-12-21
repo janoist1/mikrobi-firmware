@@ -5,8 +5,10 @@ from hashlib import sha256
 from io import BytesIO, StringIO
 import json
 from pathlib import Path
+import runpy
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.trace import capture, contract
@@ -54,6 +56,25 @@ class TraceTest(unittest.TestCase):
             self.assertEqual(json.loads(raw)["revision"], "metrics-v1.0")
         self.assertEqual(set(contract.DIGESTS), {"metrics.v1.json", "intervals.v1.json"})
 
+    def test_digest_on_import(self):
+        read = Path.read_bytes
+        for name in contract.DIGESTS:
+            def altered(path):
+                return read(path) + (b" " if path.name == name else b"")
+
+            with self.subTest(name=name), patch.object(Path, "read_bytes", altered):
+                with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                    runpy.run_path(contract.__file__)
+
+    def test_numeric_bounds(self):
+        for line in (
+            WAKE.replace(b"wake=0", b"wake=1"),
+            MEM.replace(b"free 900", b"free 4294967296"),
+            START.replace(b"task 8 100", b"task 8 4294967296"),
+        ):
+            with self.subTest(size=len(line)):
+                self.assertEqual(capture(BytesIO(line)).dropped_bytes, len(line))
+
     def test_one_turn(self):
         line = b"\x1b[0;32mI (201) LatencyTrace: " + WAKE[:-1] + b"\x1b[0m\r\n"
         turn = capture(BytesIO(line)).turns[0]
@@ -78,6 +99,44 @@ class TraceTest(unittest.TestCase):
         self.assertIsNone(marks["device_first_pcm_submitted"])
         self.assertIsNone(marks["device_abort_received"])
         self.assertIsNone(marks["device_abort_local_work_stopped"])
+
+    def test_previous_abort(self):
+        old = WAKE.replace(b"reason=turn", b"reason=abort").replace(b"tts_stop=300", b"tts_stop=-")
+        for outcome in (None, "failed", "expired"):
+            with self.subTest(outcome=outcome):
+                result = record(old, cohort="warm", outcome=outcome)
+                self.assertEqual(result["outcome"], outcome or "failed")
+                self.assertEqual(result["counters"].get("unpaired_attempts"), 1)
+                self.assertTrue(all(v is None for v in result["markers"]["device"].values()))
+
+    def test_abort_outcome(self):
+        result = record(ABORT, origin="button", cohort="abort", outcome="failed")
+        self.assertEqual(result["outcome"], "failed")
+        self.assertEqual(result["markers"]["device"]["device_first_uplink_write"], 12001)
+
+    def test_report_lower_bound(self):
+        old = b"I (999) LatencyTrace: " + WAKE
+        current = b"I (1000) LatencyTrace: " + WAKE.replace(b"up1=60", b"up1=70")
+        self.assertEqual(capture(BytesIO(old)).turns[0].log_ms, 999)
+        for data in (old, WAKE):
+            result = record(data, min_device_ms=1000)
+            self.assertEqual(result["outcome"], "failed")
+            self.assertEqual(result["counters"].get("unpaired_attempts"), 1)
+            self.assertIsNone(result["markers"]["device"]["device_first_uplink_write"])
+        self.assertEqual(record(old + current, min_device_ms=1000), record(current))
+        self.assertEqual(record(current), record(current.split(b": ")[1]))
+
+    def test_no_pcm_outcome(self):
+        silent = WAKE.replace(b"down1=175 pcm1=182", b"down1=- pcm1=-")
+        with self.assertRaisesRegex(ValueError, "outcome"):
+            record(silent)
+        self.assertEqual(record(silent, outcome="empty")["outcome"], "empty")
+
+    def test_console_prompt(self):
+        for prefix in (b"robot>", b"robot> I (200) LatencyTrace: "):
+            self.assertEqual(record(prefix + WAKE), record(WAKE))
+        for prefix in (b"other>", b"robot>robot>", b"robot> private-example "):
+            self.assertEqual(capture(BytesIO(prefix + WAKE)).dropped_bytes, len(prefix + WAKE))
 
     def test_resume(self):
         result = record(RESUME, origin="resume", cohort="automatic_resume")
@@ -105,6 +164,11 @@ class TraceTest(unittest.TestCase):
         self.assertEqual(marks["device_first_uplink_write"], marks["device_listen_started"])
         self.assertEqual(capture(BytesIO(data.replace(b"up1=5", b"up1=4"))).turns, [])
 
+    def test_early_wake_upload(self):
+        marks = record(WAKE.replace(b"listen=8", b"listen=80"))["markers"]["device"]
+        self.assertEqual(marks["device_wake_detected"], 1)
+        self.assertEqual(marks["device_first_uplink_write"], 60001)
+
     def test_attempt_isolation(self):
         trace = capture(BytesIO(WAKE + ABORT + RESUME))
         self.assertEqual([turn.origin for turn in trace.turns], ["wake", "button", "resume"])
@@ -119,7 +183,7 @@ class TraceTest(unittest.TestCase):
         self.assertEqual([h["internal_free_bytes"] for h in trace.heaps], [900, 500, 900])
         counters = record(WAKE + MEM + PEAK + MEM)["counters"]
         for cap, expected in {
-            "internal": (500, 20, 200), "internal_dma": (240, None, 80),
+            "internal": (500, None, 200), "internal_dma": (240, None, 80),
             "psram": (4000, None, 3000),
         }.items():
             actual = tuple(counters[f"{cap}_{key}_bytes"] for key in ("free", "minimum", "largest"))
@@ -130,6 +194,18 @@ class TraceTest(unittest.TestCase):
         counters = record(MEM + local + MEM + WAKE)["counters"]
         self.assertEqual(counters["internal_minimum_bytes"], 100)
         self.assertEqual(counters["internal_free_bytes"], 830)
+
+    def test_sample_below_command_minimum(self):
+        sample = MEM.replace(b"free 900, min 20, largest 600", b"free 50, min 20, largest 40")
+        local = b"bags: internal min during command 100, now 830\n"
+        for data in (sample + local, local + sample):
+            counters = record(data + WAKE)["counters"]
+            self.assertEqual(counters["internal_free_bytes"], 50)
+            self.assertEqual(counters["internal_minimum_bytes"], 50)
+
+    def test_lifetime_minimum(self):
+        self.assertIsNone(record(MEM + WAKE)["counters"]["internal_minimum_bytes"])
+        self.assertEqual(capture(BytesIO(MEM)).heaps[0]["internal_lifetime_minimum_bytes"], 20)
 
     def test_cpu_wrap(self):
         sample = capture(BytesIO(START + SECOND)).window(1)
@@ -149,6 +225,41 @@ class TraceTest(unittest.TestCase):
         counters = record(data + WAKE, seconds=5, task=7)["counters"]
         self.assertEqual(counters["cpu_wall_delta_us"], 5000000)
         self.assertEqual(counters["cpu_task_delta_us"], 500000)
+
+    def test_window_jitter(self):
+        for seconds, end, idle, task in ((1, SECOND, 250000, 200000), (5, FIFTH, 2000000, 500000)):
+            target = seconds * 1_000_000
+            limit = target // 10
+            for shift in (-limit - 1, -limit, -1, 1, limit, limit + 1):
+                with self.subTest(seconds=seconds, shift=shift):
+                    wall = target + shift
+                    data = START + end.replace(str(target + 500).encode(), str(wall + 500).encode())
+                    window = capture(BytesIO(data)).window(seconds)
+                    counters = record(data + WAKE, seconds=seconds, task=7)["counters"]
+                    if abs(shift) > limit:
+                        self.assertIsNone(counters["cpu_wall_delta_us"])
+                        self.assertIsNone(window.task_percent(7))
+                        continue
+                    self.assertEqual(counters["cpu_wall_delta_us"], wall)
+                    self.assertAlmostEqual(window.busy_percent[0], 100 * (wall - idle) / wall)
+                    self.assertAlmostEqual(window.task_percent(7), 100 * task / wall)
+
+    def test_nearest_endpoint(self):
+        earlier = SECOND.replace(b"1000500", b"950500")
+        later = SECOND.replace(b"1000500", b"1000501")
+        self.assertEqual(capture(BytesIO(START + earlier + later)).window(1).wall, 1_000_001)
+
+    def test_counter_skew(self):
+        for skew in (2, 10, 11):
+            data = START + SECOND.replace(b"150000,", str(900000 + skew).encode() + b",").replace(
+                b"task 7 150000", b"task 7 " + str(950000 + skew).encode()
+            )
+            window = capture(BytesIO(data)).window(1)
+            expected = 1_000_000 if skew <= 10 else None
+            counters = record(data + WAKE, task=7)["counters"]
+            self.assertEqual(counters["cpu_core0_idle_delta_us"], expected)
+            self.assertEqual(counters["cpu_task_delta_us"], expected)
+            self.assertEqual(window.busy_percent, (0 if skew <= 10 else None, 40))
 
     def test_task_lifetimes(self):
         sample = capture(BytesIO(START + SECOND)).window(1)

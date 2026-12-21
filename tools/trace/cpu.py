@@ -16,6 +16,7 @@ _PATTERN = re.compile(
     rb"((?: \| task [0-9]{1,10} [0-9]{1,10})*)"
 )
 _MASK = 2**32 - 1
+_MAX_SKEW_US = 10
 
 
 def snapshot(line: bytes) -> Snapshot | None:
@@ -65,15 +66,17 @@ def measure(snapshots: list[Snapshot], seconds: int) -> Window:
     if not snapshots or any(a.wall >= b.wall for a, b in zip(snapshots, snapshots[1:])):
         return unknown
     first = snapshots[0]
-    elapsed = seconds * 1_000_000
-    last = next((s for s in snapshots if s.wall - first.wall == elapsed), None)
-    if last is None:
+    target = seconds * 1_000_000
+    last = min(snapshots, key=lambda s: abs(s.wall - first.wall - target))
+    elapsed = last.wall - first.wall
+    if abs(elapsed - target) > target // 10:
         return unknown
 
     def delta(start, end):
-        # A single task cannot exceed one core, even if it migrates.
+        # Wall and runtime reads need not coincide. Cap small overshoots
+        # at one core and leave larger inconsistencies unavailable.
         ticks = (end - start) & _MASK
-        return ticks if ticks <= elapsed else None
+        return min(ticks, elapsed) if ticks <= elapsed + _MAX_SKEW_US else None
 
     # A new task starts at zero. A retired task's final reading is unavailable.
     tasks = dict.fromkeys(first.tasks)
