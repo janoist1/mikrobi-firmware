@@ -1,0 +1,6 @@
+find_package(Threads REQUIRED)
+add_executable(resources_test main.cpp block_pool_test.cpp lease_owner_test.cpp race_test.cpp)
+target_include_directories(resources_test SYSTEM PRIVATE "${repo}/third_party/doctest")
+target_link_libraries(resources_test PRIVATE mikrobi::resources Threads::Threads)
+include("${repo}/third_party/doctest/doctest.cmake")
+doctest_discover_tests(resources_test TEST_PREFIX "resources::" PROPERTIES TIMEOUT 20)

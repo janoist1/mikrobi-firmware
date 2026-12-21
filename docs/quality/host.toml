@@ -15,6 +15,7 @@ sdk = []
 "components/contract" = []
 "components/gate_smoke" = []
 "components/hal" = []
+"components/resources" = ["components/contract", "components/hal"]
 
 [vendor.doctest]
 version = "2.4.12"
