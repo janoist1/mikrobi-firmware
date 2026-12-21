@@ -33,6 +33,9 @@ bool SdlVideo::step(Desktop &desktop) noexcept {
 
 bool SdlVideo::poll_window(SDL_Event &input) noexcept {
     SDL_PumpEvents();
+    // Unread keys stay queued. Pointer, text and drop input would fill SDL's bounded
+    // queue behind them until SDL refuses the close event itself.
+    SDL_FlushEvents(SDL_EVENT_TEXT_EDITING, SDL_EVENT_DROP_POSITION);
     for (auto type : {SDL_EVENT_QUIT, SDL_EVENT_WINDOW_CLOSE_REQUESTED, SDL_EVENT_WINDOW_EXPOSED}) {
         if (SDL_HasEvent(type)) {
             // A single close or redraw covers every pending event of the same type.
