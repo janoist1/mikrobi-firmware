@@ -93,7 +93,8 @@
     "audio::live output keeps a bounded reserve for fast device pulls",
     "audio::WAV rewinds on restart after cancel and exhaustion",
     "audio::fast microphone catches up at ten millisecond polls",
-    "audio::speaker reserve follows the granted device period"
+    "audio::speaker reserve follows the granted device period",
+    "audio::live playback needs a known device period"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",

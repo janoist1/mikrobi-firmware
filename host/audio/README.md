@@ -52,7 +52,8 @@ Overflow clears the backlog and fails the generation with `io_error`.
 
 SDL receives a 512-frame hint before open. The speaker uses the actual
 device period converted to stream frames, rounded up. Open fails for
-unknown periods or periods over 50 ms. With sufficient loans, playback
+unknown periods or periods over 50 ms. The period is read once, so reopen
+the speaker after the default output moves to another device. With sufficient loans, playback
 targets one period plus 10 ms and refills in whole blocks. Queued PCM
 stays below 70 ms, excluding downstream device and acoustic latency.
 Keep up to seven loans ready for long periods and poll frequently enough
