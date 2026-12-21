@@ -2,8 +2,16 @@
   "all": [
     "positive values are admitted",
     "zero is rejected",
-    "portable calls can overlap on host threads"
+    "portable calls can overlap on host threads",
+    "hal::contract operands and handlers follow the build mode",
+    "hal::sample clocks preserve units and reject wrap or overflow",
+    "hal::timed out buffers return exactly once",
+    "hal::late callbacks after cancel leave a reused slot alone",
+    "hal::strict fakes flag duplicate completion use after return and retired submit",
+    "hal::portable core moves capture through processing to playback and cancels",
+    "hal::seeded buffer ownership agrees with the reference model"
   ],
+  "doctest_prefixes": {"hal_test": "hal::"},
   "host-debug": [],
   "host-tsan": [],
   "host-release": [],

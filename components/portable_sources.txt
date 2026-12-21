@@ -1,1 +1,2 @@
 components/gate_smoke/gate_smoke.cpp
+components/hal/types.cpp

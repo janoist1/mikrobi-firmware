@@ -22,19 +22,23 @@ set(MIKROBI_SANITIZER "" CACHE STRING "Host sanitizer list")
 if(MIKROBI_SANITIZER)
     add_compile_options("-fsanitize=${MIKROBI_SANITIZER}" -fno-sanitize-recover=all
                         -fno-omit-frame-pointer)
+    add_compile_definitions(MIKROBI_SANITIZED)
     add_link_options("-fsanitize=${MIKROBI_SANITIZER}")
 endif()
 
 get_filename_component(repo "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
-set(manifest "${repo}/components/portable_sources.txt")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${manifest}")
-file(STRINGS "${manifest}" portable_sources)
-list(TRANSFORM portable_sources PREPEND "${repo}/")
-add_library(gate_smoke STATIC ${portable_sources})
-target_include_directories(gate_smoke PUBLIC "${repo}/components/gate_smoke")
+include(cmake/portable.cmake)
+file(GLOB leaves CONFIGURE_DEPENDS "${repo}/components/*/CMakeLists.txt")
+foreach(leaf IN LISTS leaves)
+    get_filename_component(directory "${leaf}" DIRECTORY)
+    get_filename_component(name "${directory}" NAME)
+    add_subdirectory("${directory}" "components/${name}")
+endforeach()
 
-target_compile_options(gate_smoke PRIVATE
-    $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>)
+# Keep the original portable quality fixture available for the FW-049 regressions.
+mikrobi_component(NAME gate_smoke SOURCES gate_smoke.cpp DEPENDS)
+target_include_directories(gate_smoke PUBLIC "${repo}/components/gate_smoke")
+mikrobi_check_portable_sources("${repo}/components/portable_sources.txt")
 
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
@@ -43,4 +47,11 @@ if(BUILD_TESTING)
     target_link_libraries(gate_smoke_test PRIVATE gate_smoke Threads::Threads)
     include("${repo}/third_party/doctest/doctest.cmake")
     doctest_discover_tests(gate_smoke_test PROPERTIES TIMEOUT 20)
+
+    add_executable(hal_test "${repo}/tests/FW-058/hal_test.cpp"
+                            "${repo}/tests/FW-058/ownership_test.cpp"
+                            "${repo}/tests/FW-058/main.cpp")
+    target_include_directories(hal_test SYSTEM PRIVATE "${repo}/third_party/doctest")
+    target_link_libraries(hal_test PRIVATE mikrobi::hal mikrobi::contract)
+    doctest_discover_tests(hal_test TEST_PREFIX "hal::" PROPERTIES TIMEOUT 20)
 endif()

@@ -38,6 +38,8 @@ Release evidence is tracked in the [scorecard](SCORECARD.md). The [joint schedul
 
 **Own** `components/hal/`, `host/CMakeLists.txt`, `host/cmake/`
 
+**Status** Implemented in W0, see [evidence](evidence/FW-058.md).
+
 Define bounded C++ interfaces for audio input/output, display, buttons, network, storage, monotonic and wall time, BLE, camera, power and wake inference. Publish the shared source list, dependency rules and host build entry point. Each component owns its leaf registration.
 
 - **Accept** Build a minimal fake-driven core on macOS and Linux without IDF, FreeRTOS or UI headers. The same source list feeds FW-004. Specify sample clocks, nonblocking callbacks, ownership, failure and cancellation for each port.
