@@ -325,6 +325,73 @@ class GatePolicyTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "digest mismatch"):
                 check(record)
 
+    def test_vendor_digest_list_is_approved_before_it_is_read(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "root"
+            vendor = root / "third_party/fixture"
+            vendor.mkdir(parents=True)
+            outside = Path(temp) / "outside"
+            outside.write_text("")
+            digest = hashlib.sha256(b"").hexdigest()
+            (vendor / "linked").symlink_to(outside)
+            (vendor / "directory").mkdir()
+            (root / "third_party/away").symlink_to(temp)
+
+            def check(listing, pinned=True):
+                notice = "third_party/fixture/LICENSE"
+                files = {notice: digest, **({listing: digest} if pinned else {})}
+                return vendor_files(root, {"vendor": {"fixture": {
+                    "task": "FW-061", "url": "https://example.invalid/", "license": "Apache-2.0",
+                    "notice": notice, "digest_list": listing, "files": files}}})
+
+            for listing, pinned, message in (
+                # A missing file shows that the refusal comes before any read.
+                ("third_party/fixture/absent", False, "unpinned or modified vendor digest list"),
+                (str(outside), False, "unpinned or modified vendor digest list"),
+                (str(outside), True, "invalid vendor path"),
+                ("third_party/../../outside", True, "invalid vendor path"),
+                ("docs/list", True, "invalid vendor path"),
+                ("third_party/fixture/linked", True, "no regular file"),
+                ("third_party/away/outside", True, "no regular file"),
+                ("third_party/fixture/directory", True, "no regular file"),
+            ):
+                with self.subTest(listing=listing, pinned=pinned), \
+                        self.assertRaisesRegex(ValueError, message):
+                    check(listing, pinned)
+
+    def test_vendor_sources_match_the_digest_list_exactly(self):
+        tools = Path(sys.executable).absolute().parent
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            library = root / "vendor/library"
+            library.mkdir(parents=True)
+            for name in ("one.c", "two.c"):
+                (library / name).write_text("")
+            listing = root / "vendor/SHA256SUMS"
+            listing.write_text("".join(f"{'0' * 64}  library/{name}\n"
+                                       for name in ("one.c", "one.h", "two.c")))
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.24)\nproject(fixture NONE)\n"
+                f'include("{ROOT}/host/platform/vendor_sources/CMakeLists.txt")\n'
+                'mikrobi_vendor_sources(sources "${CMAKE_CURRENT_SOURCE_DIR}/vendor")\n'
+                'message(STATUS "sources=${sources}")\n')
+
+            def configure():
+                return subprocess.run(
+                    [tools / "cmake", "-S", root, "-B", root / "build", "-G", "Ninja",
+                     f"-DCMAKE_MAKE_PROGRAM={tools / 'ninja'}"], capture_output=True, text=True)
+
+            accepted = configure()
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            self.assertRegex(accepted.stdout, r"sources=\S+/library/one\.c;\S+/library/two\.c\n")
+            (library / "planted.c").write_text("")
+            refused = configure()
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("differ from the approved", refused.stderr)
+            (library / "planted.c").unlink()
+            (library / "two.c").unlink()
+            self.assertNotEqual(configure().returncode, 0)
+
     def test_notice_declarations_cover_supported_platforms(self):
         entry = load("docs/quality/dependencies.toml")["packages"]["pyyaml"]
         checksums = entry["notices"]["licenses/LICENSE"]

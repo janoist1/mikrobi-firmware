@@ -23,13 +23,25 @@ def host_policy():
     return tomllib.loads(POLICY.read_text())
 
 
+def vendor_bytes(root, name):
+    """Read a regular file inside third_party without following links out of its place."""
+    path = Path(name)
+    if path.parts[:1] != ("third_party",) or path.is_absolute() or ".." in path.parts:
+        raise ValueError(f"{name}: invalid vendor path")
+    if (root / path).resolve() != root.resolve() / path or not (root / path).is_file():
+        raise ValueError(f"{name}: vendor input is no regular file")
+    return (root / path).read_bytes()
+
+
 def vendor_digests(root, entry):
     """Return reviewed path digests, including those in an optional digest-pinned list."""
     digests = list(entry["files"].items())
     if "digest_list" in entry:
         listing = Path(entry["digest_list"])
-        content = (root / listing).read_bytes()
-        if hashlib.sha256(content).hexdigest() != entry["files"].get(str(listing)):
+        if str(listing) not in entry["files"]:
+            raise ValueError(f"{listing}: unpinned or modified vendor digest list")
+        content = vendor_bytes(root, listing)
+        if hashlib.sha256(content).hexdigest() != entry["files"][str(listing)]:
             raise ValueError(f"{listing}: unpinned or modified vendor digest list")
         for line in content.decode().splitlines():
             record = re.fullmatch(r"([0-9a-f]{64})  ([\w./+-]+)", line)
@@ -49,9 +61,7 @@ def vendor_files(root=ROOT, policy=None):
             raise ValueError("invalid vendor approval")
         for name, digest in vendor_digests(root, entry):
             path = Path(name)
-            if path.parts[0] != "third_party" or path.is_absolute() or ".." in path.parts:
-                raise ValueError(f"{name}: invalid vendor path")
-            if path in files or hashlib.sha256((root / path).read_bytes()).hexdigest() != digest:
+            if hashlib.sha256(vendor_bytes(root, name)).hexdigest() != digest or path in files:
                 raise ValueError(f"{name}: vendor digest mismatch or duplicate")
             files.add(path)
     return files

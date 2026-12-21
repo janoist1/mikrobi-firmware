@@ -10,6 +10,7 @@
 #include <cerrno>
 #include <climits>
 #include <cstdlib>
+#include <string_view>
 #include <vector>
 
 namespace mikrobi::host {
@@ -30,49 +31,53 @@ struct FileId {
     }
 };
 
-std::optional<FileId> file_id(const std::string &path) {
+bool append_id(const std::string &path, std::vector<FileId> &ids) {
     struct stat info{};
     if (::stat(path.c_str(), &info) != 0) {
-        return std::nullopt;
+        return false;
     }
-    return FileId{info.st_dev, info.st_ino};
+    ids.push_back({info.st_dev, info.st_ino});
+    return true;
 }
 
 struct ProtectedHomes {
     std::vector<FileId> homes;
     std::vector<FileId> ancestors;
 
-    // Looks up metadata only. A service account whose home is `/` has nothing to protect.
-    void add(const char *home) {
+    // False if a home may exist but cannot be identified. Looks up metadata only. A service
+    // account whose home is `/` has nothing to protect.
+    bool add(const char *home) {
         std::array<char, PATH_MAX> resolved{};
-        if (home == nullptr || ::realpath(home, resolved.data()) == nullptr) {
-            return;
+        if (home == nullptr) {
+            return true;
+        }
+        if (::realpath(home, resolved.data()) == nullptr) {
+            return errno == ENOENT || errno == ENOTDIR;
         }
         std::string path = resolved.data();
         if (path == "/") {
-            return;
+            return true;
         }
-        if (const auto id = file_id(path)) {
-            homes.push_back(*id);
-        }
+        auto known = append_id(path, homes);
         while (path.size() > 1) {
             path.resize(std::max<std::size_t>(path.rfind('/'), 1));
-            if (const auto id = file_id(path)) {
-                ancestors.push_back(*id);
-            }
+            known = append_id(path, ancestors) && known;
         }
+        return known;
     }
 };
 
-ProtectedHomes protected_homes() {
+std::optional<ProtectedHomes> protected_homes() {
     ProtectedHomes result;
-    result.add(std::getenv("HOME"));
     passwd entry{};
     passwd *found = nullptr;
     std::array<char, 16'384> text{};
-    if (::getpwuid_r(::getuid(), &entry, text.data(), text.size(), &found) == 0 &&
-        found != nullptr) {
-        result.add(found->pw_dir);
+    // POSIX allows some of these codes for an account without an entry.
+    const auto error = ::getpwuid_r(::getuid(), &entry, text.data(), text.size(), &found);
+    const auto looked_up = error == 0 || error == ENOENT || error == ESRCH;
+    if (!looked_up || !result.add(std::getenv("HOME")) ||
+        !result.add(found != nullptr ? found->pw_dir : nullptr)) {
+        return std::nullopt;
     }
     return result;
 }
@@ -101,6 +106,31 @@ UniqueFd walk(const std::string &path, const std::vector<FileId> &homes) {
     return directory;
 }
 
+// The temporary file belongs to replace.
+bool valid_name(const char *name) noexcept {
+    if (name == nullptr) {
+        return false;
+    }
+    const std::string_view text(name);
+    return !text.empty() && text != "." && text != ".." && text != kTempName &&
+           text.find('/') == std::string_view::npos;
+}
+
+// What a failed open says about the name: it is absent, it is no plain file, or nothing at all.
+Status open_status(int error) noexcept {
+    switch (error) {
+    case ENOENT:
+        return Status::not_found;
+    case ELOOP:      // A symlink, because of O_NOFOLLOW.
+    case EISDIR:     // A directory opened for writing.
+    case ENXIO:      // A FIFO without a reader or a socket.
+    case EOPNOTSUPP: // A socket on macOS.
+        return Status::corrupt;
+    default:
+        return Status::io_error;
+    }
+}
+
 Status status_from_errno() noexcept {
     return errno == ENOSPC || errno == EDQUOT ? Status::no_space : Status::io_error;
 }
@@ -116,6 +146,7 @@ Status status_of(StepFault fault) noexcept {
     case StepFault::expired:
         return Status::timed_out;
     case StepFault::power_loss:
+    case StepFault::power_loss_unpublished:
         break;
     }
     return Status::unavailable;
@@ -136,16 +167,6 @@ bool write_all(int fd, const std::uint8_t *data, std::size_t size) noexcept {
     return true;
 }
 
-bool sync_file(int fd) noexcept {
-#ifdef F_FULLFSYNC
-    // fsync on macOS does not flush the drive cache. Some file systems lack the stronger call.
-    if (::fcntl(fd, F_FULLFSYNC) == 0) {
-        return true;
-    }
-#endif
-    return ::fsync(fd) == 0;
-}
-
 } // namespace
 
 std::optional<RobotRoot> RobotRoot::open(const std::string &path) {
@@ -153,8 +174,11 @@ std::optional<RobotRoot> RobotRoot::open(const std::string &path) {
         return std::nullopt;
     }
     const auto homes = protected_homes();
-    auto directory = walk(path, homes.homes);
-    if (!directory || matches(homes.ancestors, directory.get()) ||
+    if (!homes) {
+        return std::nullopt;
+    }
+    auto directory = walk(path, homes->homes);
+    if (!directory || matches(homes->ancestors, directory.get()) ||
         ::flock(directory.get(), LOCK_EX | LOCK_NB) != 0) {
         return std::nullopt;
     }
@@ -166,15 +190,20 @@ std::optional<RobotRoot> RobotRoot::open(const std::string &path) {
 }
 
 Status RobotRoot::open_file(const char *name, int access, UniqueFd &file) const noexcept {
+    if (!valid_name(name)) {
+        return Status::invalid;
+    }
     // O_NONBLOCK keeps a planted FIFO from hanging the owner.
     const auto fd = ::openat(directory_.get(), name, access | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
-        return errno == ENOENT ? Status::not_found : Status::corrupt;
+        return open_status(errno);
     }
     file.reset(fd);
     struct stat info{};
-    const auto usable = ::fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_nlink == 1;
-    return usable ? Status::ok : Status::corrupt;
+    if (::fstat(fd, &info) != 0) {
+        return Status::io_error;
+    }
+    return S_ISREG(info.st_mode) && info.st_nlink == 1 ? Status::ok : Status::corrupt;
 }
 
 Status RobotRoot::read(const char *name, std::uint8_t *output, std::uint32_t capacity,
@@ -206,18 +235,23 @@ Status RobotRoot::read(const char *name, std::uint8_t *output, std::uint32_t cap
     return Status::ok;
 }
 
-Status RobotRoot::replace(const char *name, const std::uint8_t *data, std::size_t size,
-                          const StorageHook &before_step) const {
+RobotRoot::Replacement RobotRoot::replace(const char *name, const std::uint8_t *data,
+                                          std::size_t size, const StorageHook &before_step) const {
+    if (!valid_name(name)) {
+        return {Status::invalid, false, false};
+    }
     const auto root = directory_.get();
     UniqueFd temp;
+    UniqueFd previous; // Keeps the replaced contents readable for undo_publication.
     bool synced = false;
+    auto fault = StepFault::none;
     const auto run = [&](StorageStep step, auto action) {
-        const auto fault = before_step ? before_step(step) : StepFault::none;
+        fault = before_step ? before_step(step) : StepFault::none;
         if (fault == StepFault::none) {
             return action() ? Status::ok : status_from_errno();
         }
         // Model the disk after the crash: bytes that were never synced may be missing.
-        if (fault == StepFault::power_loss && temp && !synced) {
+        if (status_of(fault) == Status::unavailable && temp && !synced) {
             static_cast<void>(write_all(temp.get(), data, size / 2));
             static_cast<void>(::ftruncate(temp.get(), static_cast<off_t>(size / 2)));
         }
@@ -234,19 +268,42 @@ Status RobotRoot::replace(const char *name, const std::uint8_t *data, std::size_
         status = run(StorageStep::write_temp, [&] { return write_all(temp.get(), data, size); });
     }
     if (status == Status::ok) {
-        status = run(StorageStep::sync_temp, [&] { return synced = sync_file(temp.get()); });
+        status = run(StorageStep::sync_temp, [&] { return synced = true; });
     }
     if (status == Status::ok) {
-        status =
-            run(StorageStep::publish, [&] { return ::renameat(root, kTempName, root, name) == 0; });
+        status = run(StorageStep::publish, [&] {
+            static_cast<void>(open_file(name, O_RDONLY, previous));
+            return ::renameat(root, kTempName, root, name) == 0;
+        });
     }
     if (status != Status::ok) {
-        if (status != Status::unavailable) {
+        const auto power_lost = status == Status::unavailable;
+        if (!power_lost) {
             static_cast<void>(::unlinkat(root, kTempName, 0));
         }
-        return status;
+        return {status, false, power_lost};
     }
-    return run(StorageStep::sync_root, [&] { return sync_file(root); });
+    const auto sync = run(StorageStep::sync_root, [] { return true; });
+    if (fault == StepFault::power_loss_unpublished) {
+        undo_publication(name, previous);
+    }
+    return {Status::ok, sync == Status::ok, sync == Status::unavailable};
+}
+
+// The simulated directory comes back without the rename.
+void RobotRoot::undo_publication(const char *name, const UniqueFd &previous) const noexcept {
+    const auto root = directory_.get();
+    static_cast<void>(::unlinkat(root, name, 0));
+    if (!previous) {
+        return;
+    }
+    const UniqueFd restored(
+        ::openat(root, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
+    std::array<std::uint8_t, 4096> chunk{};
+    for (auto count = ::read(previous.get(), chunk.data(), chunk.size()); count > 0;
+         count = ::read(previous.get(), chunk.data(), chunk.size())) {
+        static_cast<void>(write_all(restored.get(), chunk.data(), static_cast<std::size_t>(count)));
+    }
 }
 
 } // namespace mikrobi::host

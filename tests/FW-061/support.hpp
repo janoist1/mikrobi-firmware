@@ -1,6 +1,7 @@
 #ifndef MIKROBI_TESTS_FW061_SUPPORT_HPP
 #define MIKROBI_TESTS_FW061_SUPPORT_HPP
 
+#include <sys/resource.h>
 #include <unistd.h>
 
 #include <cstdlib>
@@ -8,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "mikrobi/hal/monotonic_clock.hpp"
 #include "operation_queue.hpp"
 
 namespace mikrobi::test {
@@ -47,6 +49,41 @@ inline std::string text(host::BufferPool &pool, const hal::BufferCompletion &eve
 inline hal::Buffer slot(const host::BufferPool &pool, std::uint16_t index, std::size_t bytes) {
     return {pool.buffer(index).handle, static_cast<std::uint32_t>(bytes)};
 }
+
+// Virtual time that also passes with every reading, as if each call took a while.
+class TickingClock final : public hal::MonotonicClock {
+  public:
+    std::uint64_t tick_us = 0;
+    hal::MonotonicTime now() const noexcept override {
+        const auto now = us_;
+        us_ += tick_us;
+        return {now};
+    }
+    void advance(std::uint64_t us) noexcept { us_ += us; }
+
+  private:
+    mutable std::uint64_t us_ = 0;
+};
+
+// The process has no free file descriptor for a while. Open ones keep working.
+class NoNewDescriptors {
+  public:
+    NoNewDescriptors() {
+        if (::getrlimit(RLIMIT_NOFILE, &before_) != 0 || !set(0)) {
+            std::abort();
+        }
+    }
+    ~NoNewDescriptors() { set(before_.rlim_cur); }
+    NoNewDescriptors(const NoNewDescriptors &) = delete;
+    NoNewDescriptors &operator=(const NoNewDescriptors &) = delete;
+
+  private:
+    bool set(rlim_t soft) const {
+        const rlimit limit{soft, before_.rlim_max};
+        return ::setrlimit(RLIMIT_NOFILE, &limit) == 0;
+    }
+    rlimit before_{};
+};
 
 // A private directory without symlinks in its path. TMPDIR itself is a link on macOS.
 class TempDirectory {

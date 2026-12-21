@@ -4,7 +4,8 @@
 # warning set. Leaving it out of the compile database keeps the analyzers on authored code. The
 # source gate still requires every authored translation unit to appear there.
 set(mbedtls "${repo}/third_party/mbedtls")
-file(GLOB mbedtls_sources CONFIGURE_DEPENDS "${mbedtls}/library/*.c")
+add_subdirectory(vendor_sources)
+mikrobi_vendor_sources(mbedtls_sources "${mbedtls}")
 add_library(mbedtls_subset STATIC ${mbedtls_sources})
 set_target_properties(mbedtls_subset PROPERTIES EXPORT_COMPILE_COMMANDS OFF COMPILE_OPTIONS "-Wall")
 if(MIKROBI_SANITIZER)

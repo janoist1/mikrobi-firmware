@@ -17,60 +17,86 @@ bool same(const hal::BlePeer &left, const hal::BlePeer &right) noexcept {
     return left.address == right.address && left.random_address == right.random_address;
 }
 
-Status copy_out(const std::vector<std::uint8_t> &value, hal::Buffer buffer, std::uint8_t *output,
-                hal::BufferCompletion &event) noexcept {
-    if (value.size() > buffer.bytes) {
-        return Status::no_space;
-    }
-    std::copy(value.begin(), value.end(), output);
-    event.bytes = static_cast<std::uint32_t>(value.size());
-    return Status::ok;
-}
-
 constexpr auto kAll = [](const auto &) { return true; };
 
 } // namespace
 
-BleLoss BleLoss::seeded(std::uint32_t seed, std::size_t exchanges) {
+std::optional<BleLoss> BleLoss::seeded(std::uint32_t seed, std::size_t exchanges) {
+    if (exchanges == 0) {
+        return std::nullopt;
+    }
     std::mt19937 random(seed);
     const auto exchange = random() % exchanges;
-    return {exchange, random() % 2 == 0 ? Checkpoint::before_effect : Checkpoint::after_effect};
+    return BleLoss{exchange,
+                   random() % 2 == 0 ? Checkpoint::before_effect : Checkpoint::after_effect};
 }
 
-ScriptedBle::ScriptedBle(BufferPool &pool, const hal::MonotonicClock &clock, hal::BlePeer peer)
-    : clock_(clock), peer_(peer), scans_(admission_, nullptr, 1), controls_(admission_, nullptr, 2),
+template <std::size_t capacity>
+bool ScriptedBle::Data<capacity>::assign(const std::uint8_t *data, std::size_t count) noexcept {
+    if (count > capacity) {
+        return false;
+    }
+    std::copy_n(data, count, bytes.begin());
+    size = count;
+    return true;
+}
+
+Status ScriptedBle::copy_out(const Value &value, hal::Buffer buffer, std::uint8_t *output,
+                             hal::BufferCompletion &event) noexcept {
+    if (value.size > buffer.bytes) {
+        return Status::no_space;
+    }
+    std::copy_n(value.bytes.begin(), value.size, output);
+    event.bytes = static_cast<std::uint32_t>(value.size);
+    return Status::ok;
+}
+
+ScriptedBle::ScriptedBle(BufferPool &pool, const hal::MonotonicClock &clock, hal::BlePeer peer,
+                         std::uint16_t att_mtu)
+    : clock_(clock), peer_(peer),
+      transfer_limit_(std::min(value_capacity, std::clamp<std::size_t>(att_mtu, 23, 517) - 3)),
+      scans_(admission_, nullptr, 1), controls_(admission_, nullptr, 2),
       transfers_(admission_, &pool, 2), notifications_(admission_, &pool, 1),
       fences_(admission_, nullptr, 1) {}
 
-void ScriptedBle::advertise(const Bytes &advertisement) {
-    MIKROBI_REQUIRE(advertisement.size() <= hal::BleScanResult{}.advertisement.size());
-    advertisements_.push_back(advertisement);
+bool ScriptedBle::advertise(const Bytes &advertisement) noexcept {
+    Advertisement next;
+    return next.assign(advertisement.data(), advertisement.size()) && advertisements_.push(next);
 }
 
-void ScriptedBle::set_value(const hal::BleCharacteristic &attribute, Bytes data) {
-    if (auto *known = find(attribute)) {
-        known->value = std::move(data);
-    } else {
-        attributes_.push_back({attribute, std::move(data), false, {}});
+bool ScriptedBle::set_value(const hal::BleCharacteristic &attribute, const Bytes &data) {
+    Value next;
+    if (!next.assign(data.data(), data.size())) {
+        return false;
     }
+    if (auto *known = find(attribute)) {
+        known->value = next;
+    } else {
+        attributes_.push_back({attribute, next});
+    }
+    return true;
 }
 
-const ScriptedBle::Bytes *
-ScriptedBle::value(const hal::BleCharacteristic &attribute) const noexcept {
+std::optional<ScriptedBle::Bytes>
+ScriptedBle::value(const hal::BleCharacteristic &attribute) const {
     const auto found = std::find_if(attributes_.begin(), attributes_.end(),
                                     [&](const auto &known) { return same(known.id, attribute); });
-    return found == attributes_.end() ? nullptr : &found->value;
-}
-
-void ScriptedBle::notify(const hal::BleCharacteristic &attribute, Bytes data) {
-    auto *known = find(attribute);
-    MIKROBI_REQUIRE(known != nullptr);
-    if (known != nullptr && known->notifying) {
-        MIKROBI_REQUIRE(known->notifications.size() < notification_capacity);
-        known->notifications.push_back(std::move(data));
+    if (found == attributes_.end()) {
+        return std::nullopt;
     }
+    const auto *bytes = found->value.bytes.data();
+    return Bytes(bytes, bytes + found->value.size);
 }
 
+bool ScriptedBle::notify(const hal::BleCharacteristic &attribute, const Bytes &data) noexcept {
+    auto *known = find(attribute);
+    Value next;
+    return known != nullptr && known->notifying && data.size() <= transfer_limit_ &&
+           next.assign(data.data(), data.size()) && known->notifications.push(next);
+}
+
+// Every loss of the link ends here. A scripted failure, a checkpoint and lose_link all drop the
+// subscriptions and end the operations that needed the link.
 void ScriptedBle::lose_link() noexcept {
     if (link_ == 0) {
         return;
@@ -88,6 +114,15 @@ void ScriptedBle::close_link() noexcept {
         attribute.notifying = false;
         attribute.notifications.clear();
     }
+}
+
+// The generation of the link, or of the connect that is still pending. Zero without either: only
+// a connect can be pending while there is no link.
+std::uint64_t ScriptedBle::live_generation() noexcept {
+    if (link_ != 0) {
+        return link_;
+    }
+    return controls_.pending() != nullptr ? attempted_ : 0;
 }
 
 ScriptedBle::Attribute *ScriptedBle::find(const hal::BleCharacteristic &attribute) noexcept {
@@ -120,6 +155,10 @@ Status ScriptedBle::exchange(Queue &queue, const hal::Request &request, Exchange
 Status ScriptedBle::scan(hal::Request request,
                          hal::Receiver<hal::BleScanResult> receiver) noexcept {
     const auto now = clock_.now();
+    const auto admitted = admission_.check(request, now);
+    if (admitted == Status::ok && Admission::strands(request.operation, live_generation())) {
+        return Status::busy;
+    }
     const auto status = scans_.submit(request, receiver, {}, {}, now);
     if (status == Status::ok) {
         scans_.newest().work = scripted_work(script.next(), now);
@@ -136,7 +175,7 @@ Status ScriptedBle::connect(hal::Request request, hal::BlePeer peer,
     if (generation <= attempted_) {
         return Status::invalid; // One connect per generation, even after a failure.
     }
-    if (link_ != 0 || controls_.pending() != nullptr) {
+    if (live_generation() != 0) {
         return Status::busy;
     }
     const auto status = exchange(controls_, request, {{}, Kind::connect, {}, peer}, {}, receiver);
@@ -156,10 +195,13 @@ Status ScriptedBle::read(hal::Request request, const hal::BleCharacteristic &att
 Status ScriptedBle::write(hal::Request request, const hal::BleCharacteristic &attribute,
                           hal::Buffer input,
                           hal::Receiver<hal::BufferCompletion> receiver) noexcept {
-    const auto status = link_status(request, clock_.now());
-    return status == Status::ok
-               ? exchange(transfers_, request, {{}, Kind::write, attribute, {}}, input, receiver)
-               : status;
+    if (const auto status = link_status(request, clock_.now()); status != Status::ok) {
+        return status;
+    }
+    if (input.bytes > transfer_limit_) {
+        return Status::invalid;
+    }
+    return exchange(transfers_, request, {{}, Kind::write, attribute, {}}, input, receiver);
 }
 
 Status ScriptedBle::set_notifications(hal::Request request, const hal::BleCharacteristic &attribute,
@@ -192,7 +234,13 @@ Status ScriptedBle::disconnect(hal::Request request, hal::Generation through,
     if (through.value == 0 || request.operation.generation.value <= through.value) {
         return Status::invalid;
     }
-    const auto status = fences_.submit(request, receiver, {}, {}, clock_.now());
+    const auto now = clock_.now();
+    const auto admitted = admission_.check(request, now);
+    if (admitted == Status::ok &&
+        Admission::strands(request.operation, live_generation(), through)) {
+        return Status::invalid;
+    }
+    const auto status = fences_.submit(request, receiver, {}, {}, now);
     if (status == Status::ok) {
         cancel(through);
     }
@@ -213,18 +261,15 @@ void ScriptedBle::cancel(hal::Generation through) noexcept {
 }
 
 template <typename Effect> Status ScriptedBle::perform(Effect effect) noexcept {
-    if (link_ == 0) {
-        return Status::disconnected;
-    }
     const auto lost = loss_ && loss_->exchange == exchanges_;
     ++exchanges_;
     if (lost && loss_->checkpoint == BleLoss::Checkpoint::before_effect) {
-        close_link();
+        lose_link();
         return Status::disconnected;
     }
     const auto status = effect();
     if (lost) {
-        close_link();
+        lose_link();
         return Status::disconnected;
     }
     return status;
@@ -243,9 +288,22 @@ Status ScriptedBle::control(const Exchange &work) noexcept {
         if (attribute == nullptr) {
             return Status::not_found;
         }
-        attribute->notifying = work.kind == Kind::subscribe;
+        if (work.kind == Kind::subscribe) {
+            attribute->notifying = true;
+        } else {
+            silence(*attribute);
+        }
         return Status::ok;
     });
+}
+
+// A later subscription must not see notifications of this one.
+void ScriptedBle::silence(Attribute &attribute) noexcept {
+    attribute.notifying = false;
+    attribute.notifications.clear();
+    notifications_.finish_if(
+        [&attribute](const auto &entry) { return same(entry.work.attribute, attribute.id); },
+        Status::cancelled, clock_.now());
 }
 
 Status ScriptedBle::access(const Transfers::Entry &entry, hal::BufferCompletion &event) noexcept {
@@ -258,14 +316,16 @@ Status ScriptedBle::access(const Transfers::Entry &entry, hal::BufferCompletion 
         if (entry.work.kind == Kind::read) {
             return copy_out(attribute->value, entry.buffer, data, event);
         }
-        attribute->value.assign(data, data + entry.buffer.bytes);
+        if (!attribute->value.assign(data, entry.buffer.bytes)) {
+            return Status::invalid; // Unreachable, admission is stricter.
+        }
         event.bytes = entry.buffer.bytes;
         return Status::ok;
     });
 }
 
-void ScriptedBle::deliver_notification(hal::MonotonicTime now) noexcept {
-    notifications_.expire(now);
+void ScriptedBle::deliver_notification() noexcept {
+    notifications_.expire(clock_.now());
     auto *entry = notifications_.pending();
     if (entry == nullptr) {
         return;
@@ -275,46 +335,55 @@ void ScriptedBle::deliver_notification(hal::MonotonicTime now) noexcept {
         hal::BufferCompletion event{};
         const auto status =
             copy_out(queue.front(), entry->buffer, notifications_.data(*entry), event);
-        queue.pop_front();
-        notifications_.finish(*entry, status, now, event);
+        queue.pop();
+        notifications_.finish(*entry, status, clock_.now(), event);
     }
 }
 
-void ScriptedBle::answer_scan(hal::MonotonicTime now) noexcept {
+void ScriptedBle::answer_scan() noexcept {
+    const auto now = clock_.now();
     scans_.expire(now);
     auto *search = scans_.pending();
     if (search != nullptr && now.us >= search->work.ready_us &&
         (search->work.status != Status::ok || !advertisements_.empty())) {
         hal::BleScanResult event{};
         if (search->work.status == Status::ok) {
-            const auto &bytes = advertisements_.front();
+            const auto &data = advertisements_.front();
             event.peer = peer_;
-            event.bytes = static_cast<std::uint8_t>(bytes.size());
-            std::copy(bytes.begin(), bytes.end(), event.advertisement.begin());
-            advertisements_.pop_front();
+            event.bytes = static_cast<std::uint8_t>(data.size);
+            event.advertisement = data.bytes;
+            advertisements_.pop();
         }
-        scans_.finish(*search, search->work.status, now, event);
+        scans_.finish(*search, search->work.status, clock_.now(), event);
     }
 }
 
 void ScriptedBle::poll() noexcept {
-    const auto now = clock_.now();
-    answer_scan(now);
-    const auto linked = link_ != 0;
+    const auto fail = [this](Status status) noexcept {
+        if (status == Status::disconnected) {
+            lose_link();
+        }
+    };
+    answer_scan();
     answer_ready<hal::Completion>(
-        controls_, now,
-        [this](const auto &entry, hal::Completion &) noexcept { return control(entry.work); });
+        controls_, clock_,
+        [this](const auto &entry, hal::Completion &) noexcept { return control(entry.work); },
+        fail);
+    controls_.visit_outcomes([this](const auto &entry, Status status) noexcept {
+        // The outcome of an older connect says nothing about the present link.
+        if (entry.work.kind == Kind::connect && status != Status::ok &&
+            entry.request.operation.generation.value == link_) {
+            lose_link(); // It came up after the deadline.
+        }
+    });
     answer_ready<hal::BufferCompletion>(
-        transfers_, now, [this](const auto &entry, hal::BufferCompletion &event) noexcept {
+        transfers_, clock_,
+        [this](const auto &entry, hal::BufferCompletion &event) noexcept {
             return access(entry, event);
-        });
-    if (linked && link_ == 0) {
-        transfers_.finish_if(kAll, Status::disconnected, now);
-        controls_.finish_if(kAll, Status::disconnected, now);
-        notifications_.finish_if(kAll, Status::disconnected, now);
-    }
-    deliver_notification(now);
-    fences_.finish_if(kAll, Status::ok, now);
+        },
+        fail);
+    deliver_notification();
+    fences_.finish_if(kAll, Status::ok, clock_.now());
     scans_.dispatch();
     controls_.dispatch();
     transfers_.dispatch();

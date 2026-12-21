@@ -60,12 +60,12 @@ if(BUILD_TESTING)
     set(platform_tests "${repo}/tests/FW-061")
     add_library(platform_test_main STATIC "${platform_tests}/main.cpp")
     target_include_directories(platform_test_main SYSTEM PRIVATE "${repo}/third_party/doctest")
-    add_executable(platform_test "${platform_tests}/ble_test.cpp" "${platform_tests}/commit_test.cpp"
+    add_executable(platform_test "${platform_tests}/allocation_test.cpp" "${platform_tests}/ble_test.cpp" "${platform_tests}/commit_test.cpp"
                                  "${platform_tests}/contract_test.cpp" "${platform_tests}/core_test.cpp"
                                  "${platform_tests}/doubles_test.cpp"
                                  "${platform_tests}/flash_test.cpp" "${platform_tests}/root_test.cpp")
     target_include_directories(platform_test SYSTEM PRIVATE "${repo}/third_party/doctest")
-    target_link_libraries(platform_test PRIVATE host_platform platform_test_main Threads::Threads)
+    target_link_libraries(platform_test PRIVATE host_platform mikrobi_desktop platform_test_main Threads::Threads)
     doctest_discover_tests(platform_test TEST_PREFIX "platform::" PROPERTIES TIMEOUT 60)
 
     # These cases open loopback sockets, which some sandboxes forbid.

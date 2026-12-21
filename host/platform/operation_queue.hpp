@@ -34,6 +34,15 @@ class Admission {
     void accept(hal::Operation operation) noexcept { newest_ = operation; }
     void retire(hal::Generation through) noexcept { retired_ = std::max(retired_, through.value); }
 
+    // Accepting a generation makes all older ones stale. A port with a live stream or link (zero
+    // for none) therefore refuses a newer generation, unless the request is a fence that also
+    // closes that stream. Otherwise the stream could no longer be used but would still block the
+    // next connect.
+    static bool strands(hal::Operation operation, std::uint64_t live,
+                        hal::Generation closes = {}) noexcept {
+        return operation.generation.value > live && live > closes.value;
+    }
+
   private:
     hal::Operation newest_{};
     std::uint64_t retired_ = 0;
@@ -111,12 +120,20 @@ template <typename Event, typename Work> class OperationQueue {
     // The latest accepted entry. Valid right after a successful submit.
     Entry &newest() noexcept { return entries_.back(); }
 
-    // Whether an undelivered outcome of this generation is a failure.
-    bool failed(std::uint64_t generation) const noexcept {
-        return std::any_of(entries_.begin(), entries_.end(), [generation](const Entry &entry) {
-            return entry.request.operation.generation.value == generation && entry.outcome &&
-                   completion_of(*entry.outcome).status != hal::Status::ok;
-        });
+    // The latest entry without an outcome, or null.
+    const Entry *latest_pending() const noexcept {
+        const auto found = std::find_if(entries_.rbegin(), entries_.rend(),
+                                        [](const Entry &entry) { return !entry.outcome; });
+        return found == entries_.rend() ? nullptr : &*found;
+    }
+
+    // Visit the entries whose outcome is not delivered yet, in submission order.
+    template <typename Visit> void visit_outcomes(Visit visit) const noexcept {
+        for (const auto &entry : entries_) {
+            if (entry.outcome) {
+                visit(entry, completion_of(*entry.outcome).status);
+            }
+        }
     }
 
     std::uint8_t *data(const Entry &entry) noexcept {

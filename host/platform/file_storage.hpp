@@ -21,7 +21,9 @@ struct StorageConfig {
 // hal::Storage over one robot root. Each poll performs at most one step in submission order: a
 // complete record operation, one flash read, one flash page or one flash sector. Cancellation and
 // deadlines take effect between steps. A record also checks its deadline right before
-// publication. Once published it reports ok even if the deadline has passed since.
+// publication. Once published it reports ok, even if the deadline has passed since or the modelled
+// directory sync fails. A step only copies one bounded buffer to or from the host's file cache and
+// never waits for the disk, see storage_faults.hpp.
 class FileStorage final : public hal::Storage {
   public:
     static constexpr std::size_t transfer_capacity = 4;
@@ -44,6 +46,11 @@ class FileStorage final : public hal::Storage {
     void poll() noexcept override;
     void cancel(hal::Generation through) noexcept override;
 
+    // Published records that a power loss could still have taken back.
+    std::uint32_t durability_faults() const noexcept { return durability_faults_; }
+    // False after a simulated power loss. Every submission is then unavailable.
+    bool powered() const noexcept { return powered_; }
+
   private:
     enum class Kind : std::uint8_t { read_record, write_record, read_flash, program_flash };
     struct Transfer {
@@ -58,7 +65,6 @@ class FileStorage final : public hal::Storage {
 
     hal::Status submit(const hal::Request &request, Transfer transfer, hal::Buffer buffer,
                        hal::Receiver<hal::BufferCompletion> receiver) noexcept;
-    bool in_flash(std::uint32_t offset, std::uint32_t bytes) const noexcept;
     void step(Transfers::Entry &entry) noexcept;
     void write_record_file(Transfers::Entry &entry, const char *name) noexcept;
     void program_next_page(Transfers::Entry &entry) noexcept;
@@ -71,6 +77,7 @@ class FileStorage final : public hal::Storage {
     Admission admission_;
     Transfers transfers_;
     Erases erases_;
+    std::uint32_t durability_faults_ = 0;
     bool powered_ = true;
 };
 

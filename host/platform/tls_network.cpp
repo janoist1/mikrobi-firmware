@@ -35,6 +35,8 @@ Status failure_of(TlsProgress progress) noexcept {
         return Status::disconnected;
     case TlsProgress::untrusted:
         return Status::verification_failed;
+    case TlsProgress::clock_unknown:
+        return Status::clock_unknown;
     default:
         return Status::io_error;
     }
@@ -103,7 +105,13 @@ Status TlsNetwork::abort(hal::Request request, hal::Generation through,
     if (through.value == 0 || request.operation.generation.value <= through.value) {
         return Status::invalid;
     }
-    const auto status = aborts_.submit(request, receiver, {}, {}, clock_.now());
+    const auto now = clock_.now();
+    const auto admitted = admission_.check(request, now);
+    const auto live = phase_ == Phase::idle ? 0 : generation_;
+    if (admitted == Status::ok && Admission::strands(request.operation, live, through)) {
+        return Status::invalid;
+    }
+    const auto status = aborts_.submit(request, receiver, {}, {}, now);
     if (status == Status::ok) {
         cancel(through);
     }
@@ -124,21 +132,20 @@ void TlsNetwork::cancel(hal::Generation through) noexcept {
 }
 
 void TlsNetwork::poll() noexcept {
-    const auto now = clock_.now();
     unseen_work_ = false;
-    expire(now);
+    expire(clock_.now());
     if (auto *entry = connects_.pending()) {
         advance_connect(*entry);
     }
     // Receive first, so that data which arrived before a disconnect is not lost to a failed send.
-    advance_transfers(receives_, receive_interest_, now, [this](const Transfers::Entry &entry) {
+    advance_transfers(receives_, receive_interest_, [this](const Transfers::Entry &entry) {
         return stream_->read(receives_.data(entry), entry.buffer.bytes);
     });
-    advance_transfers(sends_, send_interest_, now, [this](const Transfers::Entry &entry) {
+    advance_transfers(sends_, send_interest_, [this](const Transfers::Entry &entry) {
         return stream_->write(sends_.data(entry), entry.buffer.bytes);
     });
     // An accepted abort closed its stream already. Dispatching it last completes the fence.
-    aborts_.finish_if([](const auto &) { return true; }, Status::ok, now);
+    aborts_.finish_if([](const auto &) { return true; }, Status::ok, clock_.now());
     connects_.dispatch();
     receives_.dispatch();
     sends_.dispatch();
@@ -188,8 +195,9 @@ void TlsNetwork::advance_connect(Connects::Entry &entry) noexcept {
 }
 
 Status TlsNetwork::start_connect(const hal::TlsEndpoint &endpoint) noexcept {
-    const auto status = wall_clock_.read(validation_time_);
-    if (status != Status::ok) {
+    // Without trustworthy time the handshake cannot succeed, so leave the peer alone.
+    hal::WallTime utc{};
+    if (const auto status = wall_clock_.read(utc); status != Status::ok) {
         return status;
     }
     const auto peer = std::find_if(peers_.begin(), peers_.end(), [&endpoint](const auto &known) {
@@ -209,28 +217,35 @@ Status TlsNetwork::start_handshake(const hal::TlsEndpoint &endpoint) noexcept {
     if (state != TcpState::connected) {
         return state == TcpState::pending ? Status::ok : Status::io_error;
     }
-    stream_ = TlsStream::open(*trust_, std::move(socket_), endpoint.host.data(), validation_time_);
+    stream_ = TlsStream::open(*trust_, std::move(socket_), endpoint.host.data(), wall_clock_);
     phase_ = Phase::handshaking;
     return stream_ ? Status::ok : Status::io_error;
 }
 
+// Each transfer takes time, so look for expired work before every one. That can also break the
+// stream, which leaves nothing pending.
 template <typename Step>
-void TlsNetwork::advance_transfers(Transfers &queue, short &interest, hal::MonotonicTime now,
-                                   Step step) noexcept {
+void TlsNetwork::advance_transfers(Transfers &queue, short &interest, Step step) noexcept {
     interest = 0;
-    for (auto *entry = queue.pending(); entry != nullptr; entry = queue.pending()) {
+    for (;;) {
+        expire(clock_.now());
+        auto *entry = queue.pending();
+        if (entry == nullptr) {
+            return;
+        }
         const TlsTransfer result = step(*entry);
         if (waiting(result.progress)) {
             interest = interest_of(result.progress);
             return;
         }
         if (result.progress != TlsProgress::done) {
-            break_stream(failure_of(result.progress), now);
+            break_stream(failure_of(result.progress), clock_.now());
             return;
         }
         hal::BufferCompletion event{};
         event.bytes = result.bytes;
-        queue.finish(*entry, Status::ok, now, event);
+        entry->progress = result.bytes; // A late completion still reports what moved.
+        queue.finish(*entry, Status::ok, clock_.now(), event);
     }
 }
 

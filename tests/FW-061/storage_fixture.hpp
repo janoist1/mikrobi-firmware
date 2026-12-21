@@ -50,9 +50,10 @@ struct Device {
             return text(pool, transfers.all.back());
         }
         CHECK(transfers.all.back().bytes == 0);
-        return status == hal::Status::not_found ? "<not_found>"
-               : status == hal::Status::corrupt ? "<corrupt>"
-                                                : "<other>";
+        return status == hal::Status::not_found  ? "<not_found>"
+               : status == hal::Status::corrupt  ? "<corrupt>"
+               : status == hal::Status::io_error ? "<io_error>"
+                                                 : "<other>";
     }
 
     host::SteppedClock clock;

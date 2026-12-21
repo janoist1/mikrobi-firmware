@@ -20,7 +20,8 @@ class HostMonotonicClock final : public hal::MonotonicClock {
     std::uint64_t origin_us_;
 };
 
-// Virtual time. It moves only when the scenario advances it and never moves backwards.
+// Virtual time. It moves only when the scenario advances it, never backwards, and
+// stops at the end of its range.
 class SteppedClock final : public hal::MonotonicClock {
   public:
     hal::MonotonicTime now() const noexcept override { return {us_.load()}; }
@@ -31,7 +32,8 @@ class SteppedClock final : public hal::MonotonicClock {
 };
 
 // UTC injected by the composition, carried forward by a monotonic clock. It starts unknown.
-// Setting it again models a jump in either direction. Used from one owner context.
+// Setting it again models a jump in either direction. A time past the end of the range is unknown.
+// Used from one owner context.
 class InjectedWallClock final : public hal::WallClock {
   public:
     explicit InjectedWallClock(const hal::MonotonicClock &monotonic) noexcept

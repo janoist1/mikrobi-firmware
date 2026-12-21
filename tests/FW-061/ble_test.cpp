@@ -18,14 +18,14 @@ const BleCharacteristic kUnknown{{1}, {3}};
 
 struct Central {
     mikrobi::host::SteppedClock clock;
-    mikrobi::host::BufferPool pool{1, 3, 32};
+    mikrobi::host::BufferPool pool{1, 3, 1024};
     ScriptedBle ble{pool, clock, kPeer};
     Events<mikrobi::hal::BleScanResult> scans;
     Events<mikrobi::hal::Completion> controls;
     Events<mikrobi::hal::BufferCompletion> transfers;
     std::uint64_t sequence = 0;
 
-    Central() { ble.set_value(kData, {'o', 'l', 'd'}); }
+    Central() { REQUIRE(ble.set_value(kData, {'o', 'l', 'd'})); }
 
     mikrobi::hal::Request next(std::uint64_t generation) { return request(generation, ++sequence); }
     Status connect(std::uint64_t generation) {
@@ -43,8 +43,20 @@ struct Central {
         ble.poll();
         return transfers.status(transfers.count() - 1);
     }
+    void subscribe(std::uint64_t generation, bool enabled = true) {
+        const auto before = controls.count();
+        REQUIRE(ble.set_notifications(next(generation), kData, enabled, controls.receiver()) ==
+                Status::ok);
+        ble.poll();
+        REQUIRE(controls.status(before) == Status::ok);
+    }
+    Status wait(std::uint64_t generation, std::uint16_t index) {
+        return ble.next_notification(next(generation), kData, pool.buffer(index),
+                                     transfers.receiver());
+    }
     std::string stored() const {
-        const auto *bytes = ble.value(kData);
+        const auto bytes = ble.value(kData);
+        REQUIRE(bytes);
         return {bytes->begin(), bytes->end()};
     }
 };
@@ -57,7 +69,7 @@ TEST_CASE("a scripted peer is found, linked, read, written and notifies") {
     REQUIRE(ble.scan(central.next(1), central.scans.receiver()) == Status::ok);
     ble.poll();
     CHECK(central.scans.count() == 0);
-    ble.advertise({9, 8, 7});
+    REQUIRE(ble.advertise({9, 8, 7}));
     ble.poll();
     REQUIRE(central.scans.count() == 1);
     CHECK(central.scans.all[0].bytes == 3);
@@ -78,7 +90,7 @@ TEST_CASE("a scripted peer is found, linked, read, written and notifies") {
 
     CHECK(ble.next_notification(central.next(1), kData, central.pool.buffer(1), receiver) ==
           Status::invalid);
-    ble.notify(kData, {'l', 'o', 's', 't'}); // Nobody subscribed.
+    CHECK_FALSE(ble.notify(kData, {'l', 'o', 's', 't'})); // Nobody subscribed.
     REQUIRE(ble.set_notifications(central.next(1), kData, true, central.controls.receiver()) ==
             Status::ok);
     ble.poll();
@@ -86,7 +98,7 @@ TEST_CASE("a scripted peer is found, linked, read, written and notifies") {
             Status::ok);
     ble.poll();
     CHECK(central.transfers.count() == 3);
-    ble.notify(kData, {'h', 'i'});
+    REQUIRE(ble.notify(kData, {'h', 'i'}));
     ble.poll();
     REQUIRE(central.transfers.count() == 4);
     CHECK(text(central.pool, central.transfers.all[3]) == "hi");
@@ -96,7 +108,7 @@ TEST_CASE("BLE loss at a checkpoint decides whether the peer kept the write") {
     for (const auto checkpoint :
          {BleLoss::Checkpoint::before_effect, BleLoss::Checkpoint::after_effect}) {
         Central central;
-        central.ble.lose_link_at({1, checkpoint});
+        central.ble.lose_link_at(BleLoss{1, checkpoint});
         REQUIRE(central.connect(1) == Status::ok);
         CHECK(central.write(1, "one") == Status::ok);
         CHECK(central.write(1, "two") == Status::disconnected);
@@ -185,4 +197,167 @@ TEST_CASE("seeded BLE loss replays the same transfer") {
         differs = differs || run(seed) != run(3);
     }
     CHECK(differs);
+}
+
+TEST_CASE("BLE data larger than the radio allows is refused before it is stored") {
+    Central central;
+    auto &ble = central.ble;
+    using Bytes = ScriptedBle::Bytes;
+    CHECK_FALSE(ble.advertise(Bytes(32, 1)));
+    REQUIRE(ble.advertise(Bytes(31, 7)));
+    CHECK_FALSE(ble.set_value(kUnknown, Bytes(513, 1)));
+    CHECK_FALSE(ble.value(kUnknown));
+    REQUIRE(ble.set_value(kUnknown, Bytes(512, 9)));
+    REQUIRE(ble.scan(central.next(1), central.scans.receiver()) == Status::ok);
+    ble.poll();
+    CHECK(central.scans.all.at(0).bytes == 31);
+    CHECK(central.scans.all[0].advertisement[30] == 7);
+
+    REQUIRE(central.connect(1) == Status::ok);
+    REQUIRE(ble.transfer_limit() == 244); // MTU 247 minus the ATT header.
+    CHECK(central.write(1, std::string(245, 'x')) == Status::invalid);
+    CHECK_FALSE(central.pool.loaned(central.pool.buffer(0).handle));
+    CHECK(central.stored() == "old");
+    CHECK(central.write(1, std::string(244, 'x')) == Status::ok);
+    CHECK(central.stored() == std::string(244, 'x'));
+    REQUIRE(ble.read(central.next(1), kUnknown, central.pool.buffer(1),
+                     central.transfers.receiver()) == Status::ok);
+    ble.poll();
+    CHECK(central.transfers.all.back().bytes == 512);
+
+    central.subscribe(1);
+    CHECK_FALSE(ble.notify(kUnknown, {1})); // Another characteristic.
+    CHECK_FALSE(ble.notify(kData, Bytes(245, 1)));
+    for (std::size_t index = 0; index < ScriptedBle::notification_capacity; ++index) {
+        CHECK(ble.notify(kData, Bytes(244, 1)));
+    }
+    CHECK_FALSE(ble.notify(kData, {1}));
+
+    const auto limit = [&central](std::uint16_t mtu) {
+        return ScriptedBle(central.pool, central.clock, kPeer, mtu).transfer_limit();
+    };
+    CHECK(limit(0) == 20);
+    CHECK(limit(100) == 97);
+    CHECK(limit(0xffff) == 512); // A value is never larger, even with MTU 517.
+}
+
+TEST_CASE("a scripted disconnect loses the link like any other loss") {
+    Central central;
+    auto &ble = central.ble;
+    REQUIRE(central.connect(1) == Status::ok);
+    central.subscribe(1);
+    REQUIRE(central.wait(1, 1) == Status::ok);
+    SUBCASE("transfer") {
+        ble.script.push({Status::disconnected, 0});
+        CHECK(central.write(1, "x") == Status::disconnected);
+    }
+    SUBCASE("control") {
+        ble.script.push({Status::disconnected, 0});
+        REQUIRE(ble.set_notifications(central.next(1), kData, true, central.controls.receiver()) ==
+                Status::ok);
+        ble.poll();
+        CHECK(central.controls.all.back().status == Status::disconnected);
+    }
+    SUBCASE("checkpoint") {
+        ble.lose_link_at(BleLoss{1, BleLoss::Checkpoint::after_effect});
+        CHECK(central.write(1, "x") == Status::disconnected);
+    }
+    CHECK(central.transfers.all.back().result.status == Status::disconnected);
+    CHECK_FALSE(central.pool.loaned(central.pool.buffer(1).handle)); // The waiting read ended.
+    const auto delivered = central.transfers.count();
+    CHECK(central.write(1, "y") == Status::disconnected);
+    CHECK(central.transfers.count() == delivered); // Rejected at once.
+    CHECK_FALSE(ble.notify(kData, {1}));
+    CHECK(central.connect(2) == Status::ok);
+}
+
+TEST_CASE("unsubscribing drops queued notifications and ends the waiting read") {
+    Central central;
+    auto &ble = central.ble;
+    REQUIRE(central.connect(1) == Status::ok);
+    central.subscribe(1);
+    REQUIRE(ble.notify(kData, {'o', 'l', 'd'}));
+    central.subscribe(1, false);
+    central.subscribe(1);
+    REQUIRE(central.wait(1, 1) == Status::ok);
+    ble.poll();
+    CHECK(central.transfers.count() == 0); // The old one is gone.
+    central.subscribe(1, false);
+    REQUIRE(central.transfers.count() == 1);
+    CHECK(central.transfers.status(0) == Status::cancelled);
+    central.subscribe(1);
+    REQUIRE(ble.notify(kData, {'n', 'e', 'w'}));
+    REQUIRE(central.wait(1, 1) == Status::ok);
+    ble.poll();
+    CHECK(text(central.pool, central.transfers.all.back()) == "new");
+}
+
+TEST_CASE("a newer generation never strands the BLE link") {
+    Central central;
+    auto &ble = central.ble;
+    REQUIRE(ble.connect(request(2, 1), kPeer, central.controls.receiver()) == Status::ok);
+    const auto refused = [&](std::uint64_t sequence) {
+        CHECK(ble.scan(request(3, sequence), central.scans.receiver()) == Status::busy);
+        CHECK(ble.disconnect(request(3, sequence), {1}, central.controls.receiver()) ==
+              Status::invalid);
+        CHECK(ble.connect(request(3, sequence), kPeer, central.controls.receiver()) ==
+              Status::busy);
+    };
+    refused(1); // The connect is pending.
+    ble.poll();
+    REQUIRE(central.controls.status(0) == Status::ok);
+    refused(1);
+    central.sequence = 1;
+    CHECK(central.write(2, "live") == Status::ok);
+    REQUIRE(ble.disconnect(central.next(2), {1}, central.controls.receiver()) == Status::ok);
+    ble.poll();
+    CHECK(central.write(2, "still live") == Status::ok); // Only generation 1 was fenced.
+    REQUIRE(ble.disconnect(request(3, 1), {2}, central.controls.receiver()) == Status::ok);
+    ble.poll();
+    CHECK(central.controls.all.back().status == Status::ok);
+    REQUIRE(ble.connect(request(3, 2), kPeer, central.controls.receiver()) == Status::ok);
+    ble.poll();
+    CHECK(central.controls.all.back().status == Status::ok);
+}
+
+TEST_CASE("a BLE connect that comes up late leaves no link behind") {
+    TickingClock clock;
+    mikrobi::host::BufferPool pool{1, 1, 32};
+    ScriptedBle ble(pool, clock, kPeer);
+    Events<mikrobi::hal::Completion> controls;
+    Events<mikrobi::hal::BufferCompletion> transfers;
+    clock.tick_us = 1;
+    bool late = false;
+    // One microsecond more each time, so one of the connects completes exactly at its deadline.
+    for (std::uint64_t generation = 1; generation < 12; ++generation) {
+        const auto start = clock.now().us;
+        REQUIRE(ble.connect(request(generation, 1, start + 3 + generation), kPeer,
+                            controls.receiver()) == Status::ok);
+        ble.poll();
+        REQUIRE(controls.count() == generation);
+        const auto status = controls.status(generation - 1);
+        const auto usable =
+            ble.read(request(generation, 2), kUnknown, pool.buffer(0), transfers.receiver());
+        if (status == Status::ok) {
+            REQUIRE(usable == Status::ok);
+            REQUIRE(late);
+            break;
+        }
+        REQUIRE(status == Status::timed_out);
+        REQUIRE(usable == Status::disconnected);
+        late = true;
+    }
+    REQUIRE(controls.status(controls.count() - 1) == Status::ok);
+    ble.poll();
+    CHECK(transfers.count() == 1);
+}
+
+TEST_CASE("the end of an older BLE connect leaves the new link alone") {
+    Central central;
+    REQUIRE(central.ble.connect(central.next(1), kPeer, central.controls.receiver()) == Status::ok);
+    central.ble.cancel({1}); // Its outcome is delivered by the poll that brings up the new link.
+    REQUIRE(central.connect(2) == Status::ok);
+    REQUIRE(central.controls.count() == 2);
+    CHECK(central.controls.status(0) == Status::cancelled);
+    CHECK(central.write(2, "new") == Status::ok);
 }

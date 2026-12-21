@@ -70,6 +70,18 @@ TEST_CASE("restarted devices read only their own settings and keep their identit
     CHECK(a.read(8) == "only a");
     CHECK(b.read(8) == "<not_found>");
 
+    // A handle works only in the vault that issued it.
+    const auto first_of_new_vault = [](const std::string &credential) {
+        return mikrobi::host::IdentityVault().add(credential);
+    };
+    mikrobi::host::IdentityVault other;
+    const auto foreign = other.add("synthetic-credential-c");
+    CHECK_FALSE(foreign == identities[0]);
+    CHECK(vault.credential(foreign) == nullptr);
+    CHECK(other.credential(identities[0]) == nullptr);
+    CHECK(vault.credential(first_of_new_vault("gone")) == nullptr);
+    CHECK_FALSE(first_of_new_vault("gone") == first_of_new_vault("gone"));
+
     // The identity comes from the composition and never reaches the settings files.
     CHECK(*vault.credential(identities[0]) == "synthetic-credential-a");
     CHECK(*vault.credential(identities[1]) == "synthetic-credential-b");
@@ -118,6 +130,41 @@ TEST_CASE("robot roots refuse home directories, links and traversal") {
     const auto held = RobotRoot::open(robot);
     CHECK(held);
     CHECK_FALSE(RobotRoot::open(robot)); // One robot per root.
+}
+
+TEST_CASE("an unresolvable home refuses every root") {
+    const TempDirectory temp;
+    const auto robot = temp.make("robot");
+    const auto loop = temp.path() + "/loop";
+    REQUIRE(::symlink(loop.c_str(), loop.c_str()) == 0);
+    const DecoyHome decoy(temp.make("home"));
+    ::setenv("HOME", loop.c_str(), 1);
+    CHECK_FALSE(RobotRoot::open(robot));
+    ::setenv("HOME", (temp.path() + "/absent").c_str(), 1);
+    CHECK(RobotRoot::open(robot)); // Nothing there to protect.
+}
+
+TEST_CASE("file helpers accept a single name inside the root") {
+    const TempDirectory temp;
+    write_file(temp.path() + "/outside", "decoy");
+    const auto root = RobotRoot::open(temp.make("robot"));
+    temp.make("robot/inner");
+    write_file(temp.path() + "/robot/inner/file", "x");
+    REQUIRE(root);
+    std::uint8_t data[8] = {'n', 'e', 'w'};
+    const auto absolute = temp.path() + "/outside";
+    for (const char *name : {"", ".", "..", "../outside", "inner/file", "inner/", "pending.tmp",
+                             absolute.c_str(), static_cast<const char *>(nullptr)}) {
+        CAPTURE((name != nullptr ? name : "null"));
+        std::uint32_t bytes = 1;
+        mikrobi::host::UniqueFd file;
+        CHECK(root->read(name, data, sizeof(data), bytes) == Status::invalid);
+        CHECK(bytes == 0);
+        CHECK(root->open_file(name, 0, file) == Status::invalid);
+        CHECK(root->replace(name, data, 3, {}).status == Status::invalid);
+    }
+    CHECK(read_file(absolute) == "decoy");
+    CHECK(root->replace("plain", data, 3, {}).status == Status::ok);
 }
 
 TEST_CASE("storage reads nothing outside its root") {

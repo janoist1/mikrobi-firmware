@@ -112,3 +112,79 @@ TEST_CASE("cancel between flash pages reports the completed prefix") {
     REQUIRE(device.erases.count() == 1);
     CHECK(device.erases.status(0) == Status::cancelled);
 }
+
+TEST_CASE("a short flash read reports the bytes that are valid") {
+    const TempDirectory temp;
+    Device device(temp.path());
+    REQUIRE(program(device, kSector - 3, "abc") == Status::ok);
+    std::filesystem::resize_file(temp.path() + "/flash", kSector);
+    REQUIRE(device.storage->read_flash(device.next(), kSector - 3, slot(device.pool, 1, 9),
+                                       device.transfers.receiver()) == Status::ok);
+    CHECK(device.finish(device.transfers) == Status::io_error);
+    CHECK(text(device.pool, device.transfers.all.back()) == "abc");
+}
+
+TEST_CASE("flash work that reaches its deadline inside a step times out with its prefix") {
+    const TempDirectory temp;
+    Device *running = nullptr;
+    Device device(temp.path(), [&](mikrobi::host::StorageStep) {
+        running->clock.advance(10);
+        return StepFault::none;
+    });
+    running = &device;
+    fill(device.pool, slot(device.pool, 0, 2 * kPage), std::string(2 * kPage, 'i'));
+    REQUIRE(device.storage->program_flash(device.next(20), 0, slot(device.pool, 0, 2 * kPage),
+                                          device.transfers.receiver()) == Status::ok);
+    CHECK(device.finish(device.transfers) == Status::timed_out);
+    CHECK(device.transfers.all.back().bytes == 2 * kPage); // All of it was programmed.
+    REQUIRE(device.storage->erase_flash(device.next(30), {0, kSector}, device.erases.receiver()) ==
+            Status::ok);
+    CHECK(device.finish(device.erases) == Status::timed_out);
+}
+
+TEST_CASE("storage reads observe their deadline after the read") {
+    const TempDirectory temp;
+    TickingClock clock;
+    mikrobi::host::BufferPool pool{1, 1, 16};
+    auto storage = mikrobi::host::FileStorage::open({temp.path(), kSector, {}}, pool, clock);
+    REQUIRE(storage);
+    fill(pool, slot(pool, 0, 4), "data");
+    Events<mikrobi::hal::BufferCompletion> events;
+    REQUIRE(storage->write_record(request(1, 1), {1}, slot(pool, 0, 4), events.receiver()) ==
+            Status::ok);
+    storage->poll();
+    clock.tick_us = 1;
+    // Submission reads the clock at 0 and poll at 1, so only the completion is late.
+    REQUIRE(storage->read_record(request(1, 2, 2), {1}, pool.buffer(0), events.receiver()) ==
+            Status::ok);
+    storage->poll();
+    const auto start = clock.now().us;
+    REQUIRE(storage->read_flash(request(1, 3, start + 3), 0, slot(pool, 0, 4), events.receiver()) ==
+            Status::ok);
+    storage->poll();
+    REQUIRE(events.count() == 3);
+    CHECK(events.status(1) == Status::timed_out);
+    CHECK(events.all[1].bytes == 0); // A failed record read has no usable prefix.
+    CHECK(events.status(2) == Status::timed_out);
+    CHECK(events.all[2].bytes == 4);
+}
+
+TEST_CASE("flash helpers refuse a step that does not fit") {
+    const TempDirectory temp;
+    const auto root = mikrobi::host::RobotRoot::open(temp.path());
+    REQUIRE(root);
+    const auto flash = FlashRegion::open(*root, kSector);
+    REQUIRE(flash);
+    const std::vector<std::uint8_t> input(kSector, 0);
+    std::vector<std::uint8_t> output(kSector);
+    std::uint32_t done = 1;
+    CHECK(flash->program_page(0, input.data(), kPage + 1, {}) == Status::invalid);
+    CHECK(flash->program_page(1, input.data(), kPage, {}) == Status::invalid);
+    CHECK(flash->program_page(kSector, input.data(), 1, {}) == Status::invalid);
+    CHECK(flash->erase_sector(1, {}) == Status::invalid);
+    CHECK(flash->erase_sector(kSector, {}) == Status::invalid);
+    CHECK(flash->read(1, output.data(), kSector, done) == Status::invalid);
+    CHECK(done == 0);
+    CHECK(flash->read(0, output.data(), kSector, done) == Status::ok);
+    CHECK(output == std::vector<std::uint8_t>(kSector, 0xff));
+}

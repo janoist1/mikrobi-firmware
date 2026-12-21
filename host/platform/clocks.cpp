@@ -2,6 +2,7 @@
 
 #include <time.h>
 
+#include <algorithm>
 #include <limits>
 
 #include "mikrobi/contract/contract.hpp"
@@ -36,16 +37,26 @@ hal::MonotonicTime HostMonotonicClock::now() const noexcept {
 }
 
 void SteppedClock::advance(std::uint64_t us) noexcept {
-    MIKROBI_REQUIRE(us <= std::numeric_limits<std::uint64_t>::max() - us_.load());
-    us_.fetch_add(us);
+    auto before = us_.load();
+    while (!us_.compare_exchange_weak(
+        before, before + std::min(us, std::numeric_limits<std::uint64_t>::max() - before))) {
+    }
 }
 
 hal::Status InjectedWallClock::read(hal::WallTime &output) const noexcept {
     if (!anchor_) {
         return hal::Status::clock_unknown;
     }
+    constexpr auto latest = std::numeric_limits<std::int64_t>::max();
     const auto elapsed = monotonic_.now().us - anchor_->at.us;
-    output = {anchor_->utc.unix_us + static_cast<std::int64_t>(elapsed)};
+    if (elapsed > static_cast<std::uint64_t>(latest)) {
+        return hal::Status::clock_unknown;
+    }
+    const auto carried = static_cast<std::int64_t>(elapsed);
+    if (anchor_->utc.unix_us > latest - carried) {
+        return hal::Status::clock_unknown;
+    }
+    output = {anchor_->utc.unix_us + carried};
     return hal::Status::ok;
 }
 

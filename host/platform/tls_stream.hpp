@@ -35,9 +35,10 @@ enum class TlsProgress : std::uint8_t {
     done,
     want_read,
     want_write,
-    closed,    // The peer ended or reset the connection.
-    untrusted, // The chain, host name or validity dates did not verify.
-    failed,    // Protocol or resource failure.
+    closed,        // The peer ended or reset the connection.
+    untrusted,     // The chain, host name or validity dates did not verify.
+    clock_unknown, // There was no trustworthy time to verify the dates against.
+    failed,        // Protocol or resource failure.
 };
 
 struct TlsTransfer {
@@ -50,10 +51,10 @@ struct TlsTransfer {
 // moves before handshake returned done. Any progress other than done or want_* is final.
 class TlsStream {
   public:
-    // Null on resource failure. The trust object must outlive the stream. `now` is the
-    // trustworthy time for the certificate validity dates.
+    // Null on resource failure. The trust object and the clock must outlive the stream. The clock
+    // is read while the certificates are verified and again right before handshake returns done.
     static std::unique_ptr<TlsStream> open(TlsTrust &trust, UniqueFd socket, const char *host,
-                                           hal::WallTime now);
+                                           const hal::WallClock &clock);
     ~TlsStream();
     TlsStream(const TlsStream &) = delete;
     TlsStream &operator=(const TlsStream &) = delete;

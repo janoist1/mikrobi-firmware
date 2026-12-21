@@ -1,6 +1,7 @@
 #ifndef MIKROBI_HOST_PLATFORM_DOUBLES_SCRIPTED_WAKE_HPP
 #define MIKROBI_HOST_PLATFORM_DOUBLES_SCRIPTED_WAKE_HPP
 
+#include <optional>
 #include <vector>
 
 #include "../operation_queue.hpp"
@@ -26,7 +27,8 @@ class ScriptedWake final : public hal::WakeInference {
     OutcomeScript script;
 
     // A block that does not continue the previous one is invalid. The history restarts at any
-    // position after a failed block, a cancel or in a new generation.
+    // position after a failed block, a cancel or in a new generation. Outcomes count in the order
+    // of the blocks: one that succeeds after a failed one starts a new history.
     hal::Status infer(hal::Request request, hal::Buffer pcm, hal::SamplePosition first,
                       hal::SampleRate rate,
                       hal::Receiver<hal::WakeResult> receiver) noexcept override;
@@ -46,8 +48,8 @@ class ScriptedWake final : public hal::WakeInference {
     Admission admission_;
     OperationQueue<hal::WakeResult, Block> blocks_;
     std::vector<Hit> hits_;
-    std::uint64_t history_generation_ = 0; // Zero without history.
-    hal::SamplePosition history_end_{};
+    std::uint64_t generation_ = 0;                   // Of the latest accepted block.
+    std::optional<hal::SamplePosition> history_end_; // Of the processed blocks of generation_.
 };
 
 } // namespace mikrobi::host

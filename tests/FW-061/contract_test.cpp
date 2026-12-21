@@ -106,7 +106,7 @@ TEST_CASE("scripted devices keep the async port contract") {
         HostPort host;
         mikrobi::host::ScriptedBle ble(host.pool, host.clock, {});
         for (int scan = 0; scan < 8; ++scan) {
-            ble.advertise({2, 1, 6});
+            REQUIRE(ble.advertise({2, 1, 6}));
         }
         host.check<mikrobi::hal::BleScanResult>(
             ble, false,

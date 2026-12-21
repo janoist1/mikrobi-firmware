@@ -1,0 +1,18 @@
+# The C files to compile from a vendored library. The reviewed digest list decides, and a file on
+# disk that it does not name stops the configuration: it would be code that nobody approved.
+function(mikrobi_vendor_sources result directory)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${directory}/SHA256SUMS")
+    file(STRINGS "${directory}/SHA256SUMS" records REGEX "  library/[^/]+\\.c$")
+    set(approved "")
+    foreach(record IN LISTS records)
+        string(REGEX REPLACE "^[0-9a-f]+  " "${directory}/" source "${record}")
+        list(APPEND approved "${source}")
+    endforeach()
+    file(GLOB present CONFIGURE_DEPENDS "${directory}/library/*.c")
+    list(SORT approved)
+    list(SORT present)
+    if(NOT approved OR NOT "${approved}" STREQUAL "${present}")
+        message(FATAL_ERROR "${directory}: C files differ from the approved SHA256SUMS")
+    endif()
+    set(${result} "${approved}" PARENT_SCOPE)
+endfunction()

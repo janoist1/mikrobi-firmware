@@ -66,6 +66,8 @@ A vendor entry may name a `digest_list`, a `sha256sum` file inside the vendor di
 | Finding | Negative check and control |
 |---|---|
 | Digest list | `test_vendor_digest_list_is_pinned_and_covers_each_file` accepts a matching list. It rejects a list whose own digest differs, a changed listed file, a duplicate record, a path containing `..` and a malformed record. |
+| Digest list approval | `test_vendor_digest_list_is_approved_before_it_is_read` refuses an unpinned list without opening it. It also refuses pinned lists outside `third_party/`, through `..` or a link, and anything that is no regular file. |
+| Vendor source list | `test_vendor_sources_match_the_digest_list_exactly` configures a fixture. The compiled files come from the digest list. A planted or missing C file fails the configuration. |
 
 ## Open items
 

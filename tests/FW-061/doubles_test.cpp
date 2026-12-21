@@ -1,8 +1,10 @@
 #include <doctest.h>
 
+#include <atomic>
 #include <cstring>
 
 #include "clocks.hpp"
+#include "desktop.hpp"
 #include "doubles/scripted_buttons.hpp"
 #include "doubles/scripted_camera.hpp"
 #include "doubles/scripted_power.hpp"
@@ -67,6 +69,73 @@ TEST_CASE("button cancel drops buffered edges and an overrun is an input failure
     buttons.poll();
     REQUIRE(events.count() == 3);
     CHECK(events.status(2) == Status::timed_out);
+}
+
+// The same story for both button adapters. Each returns the edges that generation 2 sees.
+TEST_CASE("a new generation drops unread edges as the desktop keyboard does") {
+    using mikrobi::desktop::Key;
+    TickingClock clock;
+    clock.advance(10);
+    const std::atomic<bool> closing{false};
+    mikrobi::desktop::Keyboard keyboard(clock, closing);
+    mikrobi::host::ScriptedButtons scripted(clock);
+    const auto press = [&](bool down) {
+        clock.advance(1);
+        keyboard.key(Key::space, down);
+        scripted.schedule(Button::primary, down ? ButtonEdge::pressed : ButtonEdge::released,
+                          clock.now());
+    };
+    Events<mikrobi::hal::ButtonEvent> seen[2];
+    const auto arm = [&](std::uint64_t generation, std::uint64_t sequence) {
+        REQUIRE(keyboard.next(request(generation, sequence), seen[0].receiver()) == Status::ok);
+        REQUIRE(scripted.next(request(generation, sequence), seen[1].receiver()) == Status::ok);
+    };
+    const auto poll = [&] {
+        keyboard.poll();
+        scripted.poll();
+        CHECK(seen[0].count() == seen[1].count());
+    };
+    arm(1, 1);
+    press(true);
+    poll();
+    REQUIRE(seen[1].count() == 1);
+    press(false); // Unread when the next generation starts.
+    clock.advance(1);
+    arm(2, 1);
+    poll();
+    CHECK(seen[1].count() == 1);
+    press(true);
+    poll();
+    REQUIRE(seen[1].count() == 2);
+    for (const auto &events : seen) {
+        CHECK(events.status(1) == Status::ok);
+        CHECK(events.all[1].edge == ButtonEdge::pressed);
+        CHECK(events.all[1].observed_at.us == clock.now().us);
+    }
+}
+
+TEST_CASE("an overrun ends with its generation and edges sort by time") {
+    mikrobi::host::SteppedClock clock;
+    mikrobi::host::ScriptedButtons buttons(clock);
+    Events<mikrobi::hal::ButtonEvent> events;
+    buttons.schedule(Button::primary, ButtonEdge::released, {31});
+    buttons.schedule(Button::primary, ButtonEdge::pressed, {30});
+    REQUIRE(buttons.next(request(1, 1, 5), events.receiver()) == Status::ok);
+    clock.advance(5);
+    buttons.poll(); // Timed out, so nothing is waiting but generation 1 still listens.
+    for (std::uint64_t at = 6; at < 16; ++at) {
+        buttons.schedule(Button::volume_up, ButtonEdge::pressed, {at});
+    }
+    clock.advance(15);
+    REQUIRE(buttons.next(request(2, 1), events.receiver()) == Status::ok);
+    clock.advance(20);
+    buttons.poll();
+    REQUIRE(events.count() == 2);
+    CHECK(events.status(1) == Status::ok);
+    CHECK(events.all[1].observed_at.us == 30);
+    REQUIRE(buttons.next(request(2, 2), events.receiver()) == Status::ok);
+    buttons.poll();
+    CHECK(events.all.at(2).edge == ButtonEdge::released);
 }
 
 TEST_CASE("scripted power reports the supply and applies only successful transitions") {
@@ -134,6 +203,67 @@ TEST_CASE("scripted wake hits the block that contains the position") {
     REQUIRE(infer(2, 1, 0) == Status::ok);
     wake.poll();
     CHECK(events.count() == 5);
+}
+
+TEST_CASE("wake history follows the outcomes of queued blocks in order") {
+    mikrobi::host::SteppedClock clock;
+    mikrobi::host::BufferPool pool(1, 3, 320);
+    mikrobi::host::ScriptedWake wake(pool, clock);
+    Events<mikrobi::hal::WakeResult> events;
+    std::uint64_t sequence = 0;
+    const auto infer = [&](std::uint16_t index, std::uint64_t first) {
+        return wake.infer(request(1, ++sequence), pool.buffer(index), {first}, {16'000},
+                          events.receiver());
+    };
+    wake.script.push({Status::io_error, 0});
+    REQUIRE(infer(0, 0) == Status::ok);
+    REQUIRE(infer(1, 160) == Status::ok);
+    CHECK(infer(2, 800) == Status::invalid); // Queued blocks are consecutive.
+    wake.poll();
+    REQUIRE(events.count() == 2);
+    REQUIRE(events.status(0) == Status::io_error);
+    REQUIRE(events.status(1) == Status::ok);
+    CHECK(infer(0, 800) == Status::invalid); // The second block started a history.
+    wake.script.push({Status::ok, 0});
+    wake.script.push({Status::io_error, 0});
+    REQUIRE(infer(0, 320) == Status::ok);
+    REQUIRE(infer(1, 480) == Status::ok);
+    wake.poll();
+    REQUIRE(events.status(3) == Status::io_error);
+    CHECK(infer(0, 8'000) == Status::ok); // The last block failed, so any position will do.
+    wake.poll();
+}
+
+TEST_CASE("camera frames that cannot fit are refused before rendering") {
+    mikrobi::host::SteppedClock clock;
+    mikrobi::host::BufferPool pool(1, 1, 65'534);
+    Events<mikrobi::hal::CameraFrame> events;
+    const auto capture = [&](mikrobi::host::CameraGeometry geometry) {
+        ScriptedCamera camera(pool, clock, geometry, 1);
+        const auto status = camera.capture(request(1, 1), pool.buffer(0), events.receiver());
+        camera.poll();
+        return status;
+    };
+    // 65538 * 65535 bytes is 65534 in 32 bits, exactly the size of the slot.
+    CHECK(capture({32'769, 65'535}) == Status::no_space);
+    CHECK(capture({0, 24}) == Status::unsupported);
+    CHECK(capture({32, 0}) == Status::unsupported);
+    CHECK(events.count() == 0);
+    CHECK_FALSE(pool.loaned(pool.buffer(0).handle));
+}
+
+TEST_CASE("a scripted device observes its result after the work") {
+    TickingClock clock;
+    mikrobi::host::BufferPool pool(1, 1, 32 * 24 * 2);
+    ScriptedCamera camera(pool, clock, {}, 1);
+    Events<mikrobi::hal::CameraFrame> events;
+    // Submission reads 0, poll finds the work at 1 and captures at 2, the completion is late at 3.
+    clock.tick_us = 1;
+    REQUIRE(camera.capture(request(1, 1, 3), pool.buffer(0), events.receiver()) == Status::ok);
+    camera.poll();
+    REQUIRE(events.count() == 1);
+    CHECK(events.status(0) == Status::timed_out);
+    CHECK(events.all[0].width == 0);
 }
 
 TEST_CASE("camera leases can be denied, are exclusive and always return") {

@@ -25,8 +25,10 @@ struct PeerAddress {
 // poll, so cancel and abort return them at the next poll.
 //
 // - A send reports the accepted prefix, at most one 4 KiB record. A receive reports what arrived.
-// - A send that expires with part of its record on the wire breaks the stream.
+// - A send that expires with part of its record on the wire breaks the stream. A transfer that
+//   completes at or after its deadline times out, reports its bytes and keeps the stream.
 // - send and receive are rejected with `disconnected` unless their generation's stream is open.
+// - An abort in a newer generation has to cover the stream that exists, see Admission::strands.
 // - connect is rejected with `busy` while a stream exists and `unsupported` without trust anchors.
 // - Peer loss is noticed by pending or later transfers. Failures to reach the peer are io_error.
 class TlsNetwork final : public hal::Network {
@@ -67,8 +69,7 @@ class TlsNetwork final : public hal::Network {
     hal::Status start_connect(const hal::TlsEndpoint &endpoint) noexcept;
     hal::Status start_handshake(const hal::TlsEndpoint &endpoint) noexcept;
     template <typename Step>
-    void advance_transfers(Transfers &queue, short &interest, hal::MonotonicTime now,
-                           Step step) noexcept;
+    void advance_transfers(Transfers &queue, short &interest, Step step) noexcept;
     void close() noexcept;
     void break_stream(hal::Status status, hal::MonotonicTime now) noexcept;
 
@@ -83,8 +84,7 @@ class TlsNetwork final : public hal::Network {
     Aborts aborts_;
 
     Phase phase_ = Phase::idle;
-    std::uint64_t generation_ = 0; // Of the latest connect.
-    hal::WallTime validation_time_{};
+    std::uint64_t generation_ = 0;      // Of the latest connect.
     UniqueFd socket_;                   // While connecting. The stream owns it afterwards.
     std::unique_ptr<TlsStream> stream_; // From handshaking on.
     short connect_interest_ = 0;        // poll(2) events that unblock each kind of work.

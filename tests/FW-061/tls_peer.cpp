@@ -192,7 +192,6 @@ TlsPeer::~TlsPeer() = default;
 std::uint16_t TlsPeer::port() const noexcept { return state_->port; }
 int TlsPeer::accepted() const noexcept { return state_->accepted; }
 bool TlsPeer::established() const noexcept { return state_->established; }
-
 void TlsPeer::step() {
     auto &state = *state_;
     if (host::UniqueFd next{::accept(state.listener.get(), nullptr, nullptr)}) {

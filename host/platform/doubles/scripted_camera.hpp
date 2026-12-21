@@ -15,7 +15,8 @@ struct CameraGeometry {
 
 // Synthetic RGB565 frames. Each pixel depends only on the seed, the count of earlier successful
 // captures and the position. One capture holds the only lease. A denied lease is an immediate
-// `busy`: the caller keeps its buffer and gets no callback.
+// `busy`: the caller keeps its buffer and gets no callback. A geometry without pixels has no
+// capture capability and is `unsupported`.
 class ScriptedCamera final : public hal::Camera {
   public:
     ScriptedCamera(BufferPool &pool, const hal::MonotonicClock &clock, CameraGeometry geometry,
@@ -36,6 +37,10 @@ class ScriptedCamera final : public hal::Camera {
 
   private:
     std::uint32_t stride_bytes() const noexcept { return std::uint32_t{geometry_.width} * 2; }
+    // The product of the largest dimensions does not fit in 32 bits.
+    std::uint64_t frame_bytes() const noexcept {
+        return std::uint64_t{stride_bytes()} * geometry_.height;
+    }
     void render(std::uint8_t *output) const noexcept;
 
     const hal::MonotonicClock &clock_;

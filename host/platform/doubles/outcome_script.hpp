@@ -8,6 +8,7 @@
 #include <random>
 #include <vector>
 
+#include "mikrobi/hal/monotonic_clock.hpp"
 #include "mikrobi/hal/types.hpp"
 
 namespace mikrobi::host {
@@ -26,8 +27,12 @@ class OutcomeScript {
 
     // Append `count` outcomes with delays up to max_delay_us. Each status is drawn from
     // `statuses`, so repeat ok to make failures rarer. mt19937 is identical on every platform.
+    // Without statuses nothing is appended.
     void push_seeded(std::uint32_t seed, std::size_t count, std::uint32_t max_delay_us,
                      const std::vector<hal::Status> &statuses) {
+        if (statuses.empty()) {
+            return;
+        }
         std::mt19937 random(seed);
         for (std::size_t index = 0; index < count; ++index) {
             const auto status = statuses[random() % statuses.size()];
@@ -60,19 +65,32 @@ inline ScriptedWork scripted_work(Outcome outcome, hal::MonotonicTime now) noexc
 }
 
 // Time out what is due, then answer the ready operations in submission order. `produce` fills the
-// event of an operation that the script lets succeed and may still return a failure.
-template <typename Event, typename Queue, typename Produce>
-void answer_ready(Queue &queue, hal::MonotonicTime now, Produce produce) noexcept {
-    queue.expire(now);
-    for (auto *entry = queue.pending(); entry != nullptr && now.us >= entry->work.ready_us;
-         entry = queue.pending()) {
+// event of an operation that the script lets succeed and may still return a failure. `fail` sees
+// the scripted failures. Time is read again around each answer, because answering takes time.
+template <typename Event, typename Queue, typename Produce, typename Fail>
+void answer_ready(Queue &queue, const hal::MonotonicClock &clock, Produce produce,
+                  Fail fail) noexcept {
+    for (;;) {
+        const auto now = clock.now();
+        queue.expire(now);
+        auto *entry = queue.pending();
+        if (entry == nullptr || now.us < entry->work.ready_us) {
+            return;
+        }
         Event event{};
         auto status = entry->work.status;
         if (status == hal::Status::ok) {
             status = produce(*entry, event);
+        } else {
+            fail(status);
         }
-        queue.finish(*entry, status, now, event);
+        queue.finish(*entry, status, clock.now(), event);
     }
+}
+
+template <typename Event, typename Queue, typename Produce>
+void answer_ready(Queue &queue, const hal::MonotonicClock &clock, Produce produce) noexcept {
+    answer_ready<Event>(queue, clock, produce, [](hal::Status) noexcept {});
 }
 
 } // namespace mikrobi::host

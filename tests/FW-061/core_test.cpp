@@ -1,8 +1,11 @@
 #include <doctest.h>
 
+#include <limits>
 #include <thread>
 
 #include "clocks.hpp"
+#include "doubles/scripted_ble.hpp"
+#include "storage_faults.hpp"
 #include "support.hpp"
 
 using mikrobi::hal::BufferCompletion;
@@ -159,4 +162,47 @@ TEST_CASE("wall clock jumps and unknown time leave monotonic deadlines alone") {
     wall.set_unknown();
     CHECK(wall.read(utc) == Status::clock_unknown);
     CHECK(utc.unix_us == 35);
+}
+
+TEST_CASE("clocks at the end of their range neither wrap nor invent a time") {
+    constexpr auto latest = std::numeric_limits<std::int64_t>::max();
+    mikrobi::host::SteppedClock monotonic;
+    mikrobi::host::InjectedWallClock wall(monotonic);
+    WallTime utc{42};
+    wall.set({latest});
+    REQUIRE(wall.read(utc) == Status::ok);
+    CHECK(utc.unix_us == latest);
+    monotonic.advance(1);
+    utc = {42};
+    CHECK(wall.read(utc) == Status::clock_unknown);
+    CHECK(utc.unix_us == 42);
+    wall.set({-5});
+    monotonic.advance(std::uint64_t{1} << 63); // Longer than a signed count can carry.
+    CHECK(wall.read(utc) == Status::clock_unknown);
+    CHECK(utc.unix_us == 42);
+    monotonic.advance(std::numeric_limits<std::uint64_t>::max());
+    CHECK(monotonic.now().us == std::numeric_limits<std::uint64_t>::max());
+}
+
+TEST_CASE("a newer generation may not strand a live stream") {
+    const auto strands = [](std::uint64_t generation, std::uint64_t live, std::uint64_t closes) {
+        return Admission::strands({{generation}, 1}, live, {closes});
+    };
+    CHECK(strands(3, 2, 1));
+    CHECK(strands(3, 2, 0));
+    CHECK_FALSE(strands(3, 2, 2)); // The fence closes it.
+    CHECK_FALSE(strands(2, 2, 1)); // The stream's own generation stays usable.
+    CHECK_FALSE(strands(3, 0, 0)); // Nothing is live.
+}
+
+TEST_CASE("seeded helpers without choices inject nothing") {
+    mikrobi::host::OutcomeScript script;
+    script.push_seeded(1, 5, 10, {});
+    script.push({Status::io_error, 3});
+    CHECK(script.next().status == Status::io_error); // The first entry.
+    CHECK_FALSE(mikrobi::host::BleLoss::seeded(1, 0));
+    CHECK(mikrobi::host::BleLoss::seeded(1, 1)->exchange == 0);
+    CHECK_FALSE(mikrobi::host::seeded_storage_fault(1, 0));
+    CHECK(mikrobi::host::seeded_storage_fault(1, 1)(mikrobi::host::StorageStep::publish) !=
+          mikrobi::host::StepFault::none);
 }

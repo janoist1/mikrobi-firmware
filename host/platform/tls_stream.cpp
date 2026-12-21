@@ -43,17 +43,25 @@ struct TlsTrust::State {
 };
 
 struct TlsStream::State {
-    State(UniqueFd connected, mbedtls_x509_time utc) : socket(std::move(connected)), now(utc) {
+    State(UniqueFd connected, const hal::WallClock &utc)
+        : socket(std::move(connected)), clock(utc) {
         mbedtls_ssl_init(&ssl);
     }
     ~State() { mbedtls_ssl_free(&ssl); }
     State(const State &) = delete;
     State &operator=(const State &) = delete;
 
+    void add_certificate(const mbedtls_x509_crt &certificate) noexcept;
+    std::uint32_t check_dates() noexcept;
+
     UniqueFd socket;
-    mbedtls_x509_time now;
+    const hal::WallClock &clock;
     mbedtls_ssl_context ssl;
-    bool dates_checked = false;
+    // The time in which every certificate of the verified chain is valid.
+    mbedtls_x509_time valid_from{};
+    mbedtls_x509_time valid_to{};
+    bool chain_seen = false;
+    bool clock_unknown = false;
     bool verified = false;
     bool write_in_flight = false;
 };
@@ -119,6 +127,34 @@ TlsTransfer transfer_of(int result) noexcept {
 
 } // namespace
 
+void TlsStream::State::add_certificate(const mbedtls_x509_crt &certificate) noexcept {
+    if (!chain_seen || mbedtls_x509_time_cmp(&certificate.valid_from, &valid_from) > 0) {
+        valid_from = certificate.valid_from;
+    }
+    if (!chain_seen || mbedtls_x509_time_cmp(&certificate.valid_to, &valid_to) < 0) {
+        valid_to = certificate.valid_to;
+    }
+    chain_seen = true;
+}
+
+// Zero if the chain is valid at this moment. Fails without a chain or without the time.
+std::uint32_t TlsStream::State::check_dates() noexcept {
+    hal::WallTime utc{};
+    clock_unknown = clock.read(utc) != hal::Status::ok;
+    if (clock_unknown || !chain_seen) {
+        return MBEDTLS_X509_BADCERT_OTHER;
+    }
+    const auto now = certificate_time(utc);
+    std::uint32_t flags = 0;
+    if (mbedtls_x509_time_cmp(&valid_to, &now) < 0) {
+        flags |= MBEDTLS_X509_BADCERT_EXPIRED;
+    }
+    if (mbedtls_x509_time_cmp(&valid_from, &now) > 0) {
+        flags |= MBEDTLS_X509_BADCERT_FUTURE;
+    }
+    return flags;
+}
+
 TlsTrust::TlsTrust() : state_(std::make_unique<State>()) {}
 TlsTrust::~TlsTrust() = default;
 
@@ -149,29 +185,24 @@ TlsStream::TlsStream() = default;
 TlsStream::~TlsStream() = default;
 
 std::unique_ptr<TlsStream> TlsStream::open(TlsTrust &trust, UniqueFd socket, const char *host,
-                                           hal::WallTime now) {
+                                           const hal::WallClock &clock) {
     std::unique_ptr<TlsStream> stream(new TlsStream);
-    stream->state_ = std::make_unique<State>(std::move(socket), certificate_time(now));
+    stream->state_ = std::make_unique<State>(std::move(socket), clock);
     auto &state = *stream->state_;
     if (mbedtls_ssl_setup(&state.ssl, &trust.state_->config) != 0 ||
         mbedtls_ssl_set_hostname(&state.ssl, host) != 0) {
         return nullptr;
     }
     // The library has no clock in this profile. Every certificate of the verified chain,
-    // including the anchor, passes through this check with the injected time.
-    const auto check_dates = [](void *context, mbedtls_x509_crt *certificate, int,
-                                std::uint32_t *flags) {
+    // including the anchor, passes through this check.
+    const auto verify = [](void *context, mbedtls_x509_crt *certificate, int,
+                           std::uint32_t *flags) {
         auto &self = *static_cast<State *>(context);
-        self.dates_checked = true;
-        if (mbedtls_x509_time_cmp(&certificate->valid_to, &self.now) < 0) {
-            *flags |= MBEDTLS_X509_BADCERT_EXPIRED;
-        }
-        if (mbedtls_x509_time_cmp(&certificate->valid_from, &self.now) > 0) {
-            *flags |= MBEDTLS_X509_BADCERT_FUTURE;
-        }
+        self.add_certificate(*certificate);
+        *flags |= self.check_dates();
         return 0;
     };
-    mbedtls_ssl_set_verify(&state.ssl, check_dates, &state);
+    mbedtls_ssl_set_verify(&state.ssl, verify, &state);
     mbedtls_ssl_set_bio(&state.ssl, &state.socket, bio_send, bio_receive, nullptr);
     return stream;
 }
@@ -180,10 +211,17 @@ TlsProgress TlsStream::handshake() noexcept {
     auto &state = *state_;
     const auto result = mbedtls_ssl_handshake(&state.ssl);
     if (result != 0) {
-        return progress_of(result);
+        const auto progress = progress_of(result);
+        return progress == TlsProgress::untrusted && state.clock_unknown
+                   ? TlsProgress::clock_unknown
+                   : progress;
     }
-    state.verified = state.dates_checked && mbedtls_ssl_get_verify_result(&state.ssl) == 0;
-    return state.verified ? TlsProgress::done : TlsProgress::untrusted;
+    // The peer can delay its last message past the verification, so check the dates again.
+    state.verified = mbedtls_ssl_get_verify_result(&state.ssl) == 0 && state.check_dates() == 0;
+    if (state.verified) {
+        return TlsProgress::done;
+    }
+    return state.clock_unknown ? TlsProgress::clock_unknown : TlsProgress::untrusted;
 }
 
 TlsTransfer TlsStream::read(std::uint8_t *output, std::uint32_t capacity) noexcept {

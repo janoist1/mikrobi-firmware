@@ -1,12 +1,16 @@
 #include "scripted_buttons.hpp"
 
+#include <algorithm>
+
 namespace mikrobi::host {
 
 using hal::Status;
 
 void ScriptedButtons::schedule(hal::Button button, hal::ButtonEdge edge, hal::MonotonicTime at) {
-    MIKROBI_REQUIRE(timeline_.empty() || timeline_.back().at.us <= at.us);
-    timeline_.push_back({button, edge, at});
+    const auto later =
+        std::upper_bound(timeline_.begin(), timeline_.end(), at.us,
+                         [](std::uint64_t time, const Edge &known) { return time < known.at.us; });
+    timeline_.insert(later, {button, edge, at});
 }
 
 void ScriptedButtons::collect(hal::MonotonicTime now) noexcept {
@@ -14,11 +18,21 @@ void ScriptedButtons::collect(hal::MonotonicTime now) noexcept {
         if (listening_ == 0) {
             continue;
         }
-        if (buffered_.size() == edge_capacity) {
+        if (!buffered_.push(timeline_.front())) {
             overrun_ = true;
             buffered_.clear();
+            static_cast<void>(buffered_.push(timeline_.front()));
         }
-        buffered_.push_back(timeline_.front());
+    }
+}
+
+// Unread input belongs to the generation that was listening. This covers a cancel too, because only
+// a newer generation can follow it.
+void ScriptedButtons::listen(std::uint64_t generation) noexcept {
+    if (generation != listening_) {
+        listening_ = generation;
+        overrun_ = false;
+        buffered_.clear();
     }
 }
 
@@ -29,7 +43,7 @@ Status ScriptedButtons::next(hal::Request request,
     const auto status = reads_.submit(request, receiver, {}, {}, now);
     if (status == Status::ok) {
         reads_.newest().work = scripted_work(script.next(), now);
-        listening_ = request.operation.generation.value;
+        listen(request.operation.generation.value);
     }
     return status;
 }
@@ -41,30 +55,23 @@ void ScriptedButtons::poll() noexcept {
     auto *read = reads_.pending();
     if (read != nullptr && now.us >= read->work.ready_us) {
         if (read->work.status != Status::ok) {
-            reads_.finish(*read, read->work.status, now);
+            reads_.finish(*read, read->work.status, clock_.now());
         } else if (overrun_) {
             overrun_ = false;
             buffered_.clear();
-            reads_.finish(*read, Status::io_error, now);
+            reads_.finish(*read, Status::io_error, clock_.now());
         } else if (!buffered_.empty()) {
             const auto edge = buffered_.front();
-            buffered_.pop_front();
-            reads_.finish(*read, Status::ok, now, {{}, edge.at, edge.button, edge.edge});
+            buffered_.pop();
+            reads_.finish(*read, Status::ok, clock_.now(), {{}, edge.at, edge.button, edge.edge});
         }
     }
     reads_.dispatch();
 }
 
 void ScriptedButtons::cancel(hal::Generation through) noexcept {
-    const auto now = clock_.now();
-    collect(now);
     admission_.retire(through);
-    reads_.cancel(through, now);
-    if (listening_ <= through.value) {
-        listening_ = 0;
-        overrun_ = false;
-        buffered_.clear();
-    }
+    reads_.cancel(through, clock_.now());
 }
 
 } // namespace mikrobi::host

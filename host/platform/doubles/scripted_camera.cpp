@@ -20,7 +20,10 @@ Status ScriptedCamera::capture(hal::Request request, hal::Buffer output,
     if (const auto admitted = admission_.check(request, now); admitted != Status::ok) {
         return admitted;
     }
-    if (output.bytes < stride_bytes() * geometry_.height) {
+    if (frame_bytes() == 0) {
+        return Status::unsupported;
+    }
+    if (output.bytes < frame_bytes()) {
         return Status::no_space;
     }
     if (denials_ > 0) {
@@ -35,18 +38,17 @@ Status ScriptedCamera::capture(hal::Request request, hal::Buffer output,
 }
 
 void ScriptedCamera::poll() noexcept {
-    const auto now = clock_.now();
-    answer_ready<hal::CameraFrame>(captures_, now,
-                                   [&](const auto &entry, hal::CameraFrame &event) noexcept {
-                                       render(captures_.data(entry));
-                                       ++frame_;
-                                       event.transfer.bytes = stride_bytes() * geometry_.height;
-                                       event.captured_at = now;
-                                       event.width = geometry_.width;
-                                       event.height = geometry_.height;
-                                       event.stride_bytes = stride_bytes();
-                                       return Status::ok;
-                                   });
+    answer_ready<hal::CameraFrame>(
+        captures_, clock_, [this](const auto &entry, hal::CameraFrame &event) noexcept {
+            event.captured_at = clock_.now();
+            render(captures_.data(entry));
+            ++frame_;
+            event.transfer.bytes = static_cast<std::uint32_t>(frame_bytes());
+            event.width = geometry_.width;
+            event.height = geometry_.height;
+            event.stride_bytes = stride_bytes();
+            return Status::ok;
+        });
     captures_.dispatch();
 }
 
