@@ -34,7 +34,7 @@ hal::Status Store::load(hal::Deadline deadline) noexcept {
     ready_ = false;
     pending_ = {};
     saw_invalid_ = false;
-    unreadable_sequence_ = 0;
+    newer_schema_sequence_ = 0;
     deadline_ = deadline;
     phase_ = Phase::read_a;
     return submit(0, record_capacity);
@@ -127,7 +127,7 @@ void Store::complete_read(const hal::BufferCompletion &event) noexcept {
         const auto read = detail::decode(buffer_, event.bytes, reader_);
         result = read.status;
         if (read.newer) {
-            unreadable_sequence_ = std::max(unreadable_sequence_, read.sequence);
+            newer_schema_sequence_ = std::max(newer_schema_sequence_, read.sequence);
         }
         if (result == hal::Status::ok && read.sequence > pending_.sequence) {
             pending_ = {read.settings, read.sequence, phase_ == Phase::read_a ? 0U : 1U};
@@ -144,7 +144,7 @@ void Store::complete_read(const hal::BufferCompletion &event) noexcept {
     }
 
     current_ = pending_;
-    read_only_ = unreadable_sequence_ != 0 && unreadable_sequence_ >= current_.sequence;
+    read_only_ = newer_schema_sequence_ != 0 && newer_schema_sequence_ >= current_.sequence;
     ready_ = true;
     count(diagnostics_.loads);
     if (current_.sequence != 0) {

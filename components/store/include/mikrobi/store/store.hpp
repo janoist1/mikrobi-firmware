@@ -10,10 +10,6 @@
 
 namespace mikrobi::store {
 
-// Composition may pass this token to the identity owner. Settings has no identity dependency.
-struct Identity;
-using IdentityHandle = const Identity *;
-
 enum class Revision : std::uint16_t { v1 = 1, v2 = 2 };
 
 class DeviceName {
@@ -47,20 +43,21 @@ using RecordBuffer = std::array<std::uint8_t, record_capacity>;
 // Local disk format, revision settings-v2. All multibyte integers are little endian.
 // Offset  Width   Value
 //      0      4   Magic, ASCII "MKST"
-//      4      2   Schema revision (1 or 2)
+//      4      2   Schema revision (writers emit 1 or 2)
 //      6      2   Minimum reader revision (writers use 1)
 //      8      8   Commit sequence (1..UINT64_MAX). Exhaustion rejects further saves.
 //     16      2   Payload length in bytes, excluding the 22-byte header
 //     18      4   CRC-32/ISO-HDLC over the entire record with these four bytes zeroed
 //     22      8   Volume, brightness, mic gain, wake threshold (uint16 each)
 //     30    1+N   Name length N (uint8), then N name bytes without a terminator
-//   31+N      4   v2 only: quiet start and quiet end (uint16 each)
+//   31+N      4   v2 prefix extends v1: quiet start and quiet end (uint16 each)
 //
-// v2 reads v1 with default quiet hours. v1 reads the common prefix of compatible v2
-// records and returns default quiet hours. A reader refuses to rewrite a newer record
-// because it cannot validate or faithfully reproduce fields it does not understand.
-// If the latest envelope needs an unsupported reader, it is retained and a readable
-// prior slot can still supply settings. A header with a malformed revision or CRC is invalid.
+// Extensions append within record_capacity when they declare compatibility with an
+// earlier reader. When minimum <= reader revision, a reader validates the full envelope
+// and decodes the known prefix. v1 readers and v2 readers of v1 records default quiet hours.
+// To preserve unread fields, a reader refuses to save when the latest record has a newer
+// schema. If minimum exceeds the reader revision, an older readable slot can supply settings.
+// A malformed revision pair or CRC invalidates the envelope.
 
 struct Diagnostics {
     std::uint32_t loads = 0;
@@ -71,7 +68,8 @@ struct Diagnostics {
 
 // Preconditions: one serialized owner and one writer for these keys. Port, generation
 // and buffer are dedicated to this session. The buffer must be the region named by
-// the handle. The owner keeps them and this object's address alive through drain.
+// the handle. The owner may cancel the generation on the port and keeps the buffer,
+// port and this object's address alive through drain, including after cancellation.
 // Issue load before save. The deadline covers the entire operation, including both reads.
 // An I/O or submission failure during load preserves the snapshot and disables save until
 // a complete scan. A read completion of no_space denotes a record larger than the slot buffer.
@@ -125,7 +123,7 @@ class Store {
     std::uint64_t operation_sequence_ = 0;
     Snapshot current_{};
     Snapshot pending_{};
-    std::uint64_t unreadable_sequence_ = 0;
+    std::uint64_t newer_schema_sequence_ = 0;
     bool saw_invalid_ = false;
     bool ready_ = false;
     bool read_only_ = false;

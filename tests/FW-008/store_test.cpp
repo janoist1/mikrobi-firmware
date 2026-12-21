@@ -10,14 +10,9 @@
 #include <limits>
 #include <random>
 #include <string_view>
+#include <type_traits>
 
-namespace mikrobi::store {
-
-struct Identity {
-    std::string_view synthetic_marker;
-};
-
-} // namespace mikrobi::store
+#include "mikrobi/store/identity.hpp"
 
 namespace {
 
@@ -122,6 +117,29 @@ void check_prior(Media &media) {
     CHECK(same(session.store.settings(), prior_view(sample())));
     CHECK(session.store.diagnostics().rejected_records == 1);
 }
+
+void append_schema_three(Record &record, std::uint16_t minimum) {
+    put(record, 4, 2, 3);
+    put(record, 6, 2, minimum);
+    record.bytes[record.size++] = 0xFE;
+    put(record, 16, 2, record.size - 22U);
+    repair_crc(record);
+}
+
+static_assert(!std::is_convertible_v<const NativeIdentity &, const LegacyRescueIdentity &>);
+static_assert(!std::is_convertible_v<const LegacyRescueIdentity &, const NativeIdentity &>);
+static_assert(std::is_same_v<decltype(&NativeIdentity::presence),
+                             IdentityPresence (NativeIdentity::*)() const noexcept>);
+
+template <typename IdentityPort> class IdentityFake final : public IdentityPort {
+  public:
+    explicit IdentityFake(std::uint8_t code) noexcept : code_(code) {}
+
+  private:
+    std::uint8_t probe_presence_code() const noexcept override { return code_; }
+
+    std::uint8_t code_;
+};
 
 } // namespace
 
@@ -287,18 +305,60 @@ TEST_CASE("prior reader preserves newer records on attempted rewrite") {
         CHECK(modern.store.settings().volume_percent == 29);
         CHECK(modern.store.settings().quiet_start_minute == 1320);
     }
-    auto future = base;
-    put(future.slots[1], 4, 2, 3);
-    repair_crc(future.slots[1]);
-    Session modern(future);
-    REQUIRE(load(modern) == Status::ok);
-    CHECK(same(modern.store.settings(), prior_view(sample())));
-    CHECK(save(modern, sample()) == Status::unsupported);
-
     auto older = v1_media();
     Session prior(older, Revision::v1);
     REQUIRE(load(prior) == Status::ok);
     CHECK(save(prior, sample()) == Status::invalid);
+}
+
+TEST_CASE("compatible newer records supply their known prefix and prevent rewrites") {
+    for (const auto minimum : {std::uint16_t{1}, std::uint16_t{2}}) {
+        CAPTURE(minimum);
+        auto media = v2_media();
+        Session writer(media);
+        REQUIRE(load(writer) == Status::ok);
+        auto next = sample();
+        next.volume_percent = 74;
+        REQUIRE(save(writer, next) == Status::ok);
+        for (auto &slot : media.slots) {
+            append_schema_three(slot, minimum);
+        }
+        const auto written = media.slots;
+        Session reader(media);
+        REQUIRE(load(reader) == Status::ok);
+        CHECK(same(reader.store.settings(), next));
+        CHECK(save(reader, sample()) == Status::unsupported);
+        CHECK(media.slots[0].bytes == written[0].bytes);
+        CHECK(media.slots[1].bytes == written[1].bytes);
+
+        if (minimum == 1) {
+            Session prior(media, Revision::v1);
+            REQUIRE(load(prior) == Status::ok);
+            CHECK(same(prior.store.settings(), prior_view(next)));
+            CHECK(save(prior, prior_view(sample())) == Status::unsupported);
+        }
+    }
+}
+
+TEST_CASE("newer record minimum and prefix extent govern rollback") {
+    auto media = v2_media();
+    append_schema_three(media.slots[1], 3);
+    Session reader(media);
+    REQUIRE(load(reader) == Status::ok);
+    CHECK(same(reader.store.settings(), prior_view(sample())));
+    CHECK(save(reader, sample()) == Status::unsupported);
+    media.slots[0].size = 0;
+    CHECK(load(reader) == Status::unsupported);
+    CHECK(same(reader.store.settings(), Settings{}));
+    CHECK(save(reader, sample()) == Status::unsupported);
+
+    auto truncated = v2_media();
+    auto &record = truncated.slots[1];
+    append_schema_three(record, 2);
+    record.size -= 2; // The declared extent is one byte short of the end of the v2 prefix.
+    put(record, 16, 2, record.size - 22U);
+    repair_crc(record);
+    check_prior(truncated);
 }
 
 TEST_CASE("failed operations keep the prior snapshot and preserve buffer ownership") {
@@ -349,12 +409,72 @@ TEST_CASE("maximum commit sequence rejects wrap") {
     CHECK(save(reboot, sample()) == Status::no_space);
 }
 
+TEST_CASE("cancelling either read preserves the prior snapshot") {
+    for (const auto completed_reads : {0, 1}) {
+        CAPTURE(completed_reads);
+        auto media = v2_media();
+        Session reader(media);
+        REQUIRE(load(reader) == Status::ok);
+        const auto previous = reader.store.settings();
+        REQUIRE(reader.store.load(deadline) == Status::ok);
+        if (completed_reads == 1) {
+            reader.store.poll();
+        }
+        reader.port.cancel(generation);
+        CHECK(reader.store.busy());
+        drain(reader.store);
+        CHECK(reader.store.diagnostics().last_result == Status::cancelled);
+        CHECK(reader.store.diagnostics().loads == 1);
+        CHECK(same(reader.store.settings(), previous));
+        CHECK(save(reader, sample()) == Status::unavailable);
+        Session reboot(media);
+        REQUIRE(load(reboot) == Status::ok);
+        CHECK(same(reboot.store.settings(), previous));
+    }
+}
+
+TEST_CASE("write cancellation respects the publication boundary") {
+    for (const bool published : {false, true}) {
+        CAPTURE(published);
+        auto media = v2_media();
+        Session writer(media);
+        REQUIRE(load(writer) == Status::ok);
+        const auto previous = writer.store.settings();
+        const auto next = sample();
+        REQUIRE(writer.store.save(next, deadline) == Status::ok);
+        const auto steps = writer.port.write_steps() - (published ? 1U : 2U);
+        for (std::uint32_t step = 0; step < steps; ++step) {
+            writer.store.poll();
+        }
+        CHECK(same(writer.store.settings(), previous));
+        writer.port.cancel(generation);
+        CHECK(writer.store.busy());
+        drain(writer.store);
+        const auto expected = published ? next : previous;
+        CHECK(writer.store.diagnostics().last_result ==
+              (published ? Status::ok : Status::cancelled));
+        CHECK(writer.store.diagnostics().commits == (published ? 1U : 0U));
+        CHECK(same(writer.store.settings(), expected));
+        Session reboot(media);
+        REQUIRE(load(reboot) == Status::ok);
+        CHECK(same(reboot.store.settings(), expected));
+    }
+}
+
+TEST_CASE("identity scopes report only presence status") {
+    const IdentityFake<NativeIdentity> native(static_cast<std::uint8_t>(IdentityPresence::present));
+    const IdentityFake<LegacyRescueIdentity> rescue(
+        static_cast<std::uint8_t>(IdentityPresence::absent));
+    CHECK(native.presence() == IdentityPresence::present);
+    CHECK(rescue.presence() == IdentityPresence::absent);
+
+    // Simulate an adapter putting a synthetic payload byte into its result code.
+    const IdentityFake<NativeIdentity> bad_probe('Q');
+    CHECK(bad_probe.presence() == IdentityPresence::unavailable);
+}
+
 TEST_CASE("diagnostics are numeric and settings never access other storage") {
     constexpr std::string_view marker = "Q7Z!";
-    const Identity credential{"Fw008TestToken"};
-    const auto credential_marker = credential.synthetic_marker;
-    const IdentityHandle identity = &credential;
-    CHECK(identity != nullptr);
     Media media{};
     Session writer(media);
     REQUIRE(load(writer) == Status::not_found);
@@ -367,17 +487,7 @@ TEST_CASE("diagnostics are numeric and settings never access other storage") {
     std::memcpy(bytes.data(), &diagnostics, bytes.size());
     const bool name_in_diagnostics =
         std::search(bytes.begin(), bytes.end(), marker.begin(), marker.end()) != bytes.end();
-    const bool credential_in_diagnostics =
-        std::search(bytes.begin(), bytes.end(), credential_marker.begin(),
-                    credential_marker.end()) != bytes.end();
     CHECK_FALSE(name_in_diagnostics);
-    CHECK_FALSE(credential_in_diagnostics);
-    const auto &record = media.slots[0];
-    const auto end = record.bytes.begin() + record.size;
-    const bool credential_in_record =
-        std::search(record.bytes.begin(), end, credential_marker.begin(),
-                    credential_marker.end()) != end;
-    CHECK_FALSE(credential_in_record);
     CHECK(diagnostics.loads == 2);
     CHECK(diagnostics.commits == 1);
     CHECK(diagnostics.rejected_records == 0);

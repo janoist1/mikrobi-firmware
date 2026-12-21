@@ -109,15 +109,16 @@ bool decode_fields(const RecordBuffer &record, std::size_t offset, Settings &set
     return in_range(settings, fields);
 }
 
-bool decode_payload(const RecordBuffer &record, std::size_t bytes, bool has_quiet_hours,
-                    Revision reader, Settings &settings) noexcept {
+bool decode_payload(const RecordBuffer &record, std::size_t bytes, Revision prefix, bool newer,
+                    Settings &settings) noexcept {
     constexpr auto name_offset = header_bytes + common_bytes + 1;
     if (bytes < name_offset) {
         return false;
     }
     const auto name_size = record[name_offset - 1];
-    const auto end = name_offset + name_size;
-    if (bytes != end + (has_quiet_hours ? quiet_bytes : 0U)) {
+    const auto name_end = name_offset + name_size;
+    const auto prefix_end = name_end + (prefix == Revision::v2 ? quiet_bytes : 0U);
+    if (bytes < prefix_end || (!newer && bytes != prefix_end)) {
         return false;
     }
     const auto *name = reinterpret_cast<const char *>(record.data() + name_offset);
@@ -125,8 +126,7 @@ bool decode_payload(const RecordBuffer &record, std::size_t bytes, bool has_quie
         !decode_fields(record, header_bytes, settings, common)) {
         return false;
     }
-    return !has_quiet_hours || reader == Revision::v1 ||
-           decode_fields(record, end, settings, quiet_hours);
+    return prefix == Revision::v1 || decode_fields(record, name_end, settings, quiet_hours);
 }
 
 } // namespace
@@ -180,15 +180,17 @@ Decoded decode(const RecordBuffer &record, std::uint32_t bytes, Revision reader)
         return {};
     }
     const auto reader_version = static_cast<std::uint16_t>(reader);
-    if (schema > static_cast<std::uint16_t>(Revision::v2) || minimum > reader_version) {
+    if (minimum > reader_version) {
         return {{}, sequence, hal::Status::unsupported, true};
     }
 
+    const bool newer = schema > reader_version;
+    const auto prefix = newer ? reader : static_cast<Revision>(schema);
     Settings settings{};
-    if (!decode_payload(record, bytes, schema == 2, reader, settings)) {
+    if (!decode_payload(record, bytes, prefix, newer, settings)) {
         return {};
     }
-    return {settings, sequence, hal::Status::ok, schema > reader_version};
+    return {settings, sequence, hal::Status::ok, newer};
 }
 
 } // namespace detail
