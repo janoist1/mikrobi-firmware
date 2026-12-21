@@ -18,10 +18,30 @@
     "hal::wake result preserves detector identity and defaults to no hit",
     "hal::network connect result distinguishes full and resumed TLS",
     "hal::audio and display contracts check exact bounded extents",
-    "hal::capture and playback fake counts match their PCM extents"
+    "hal::capture and playback fake counts match their PCM extents",
+    "resources::packet and PCM pools return 1000 transfers",
+    "resources::media exhaustion preserves control credits",
+    "resources::stale block handles cannot return a reused slot",
+    "resources::failed backing allocation leaves the pool retryable",
+    "resources::seeded pool ownership matches a reference model",
+    "resources::fragmented DMA refuses camera above the free memory floor",
+    "resources::admission preserves memory floors and checks radio state",
+    "resources::optional CPU floor uses the provisioned headroom threshold",
+    "resources::invalid lease inputs take precedence over busy radio",
+    "resources::voice bypasses optional floors and preserves mixed floors",
+    "resources::BLE and camera charge their trial internal minimums",
+    "resources::timeout holds the lease through the last callback",
+    "resources::callback capacity holds the lease generation intact",
+    "resources::failed worker allocation returns a stopped lease",
+    "resources::retry windows end under persistent contention",
+    "resources::seeded lease lifecycle matches a reference model",
+    "resources::voice progresses while each optional lease holder is paused",
+    "resources::racing claims grant one lease and one block",
+    "resources::racing lifecycle calls preserve callback bounds and lease ownership"
   ],
   "doctest_prefixes": {
-    "hal_test": "hal::"
+    "hal_test": "hal::",
+    "tests/FW-006/resources_test": "resources::"
   },
   "host-debug": [],
   "host-tsan": [],

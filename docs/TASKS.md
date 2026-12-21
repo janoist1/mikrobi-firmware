@@ -83,6 +83,8 @@ Implement the device half of the proposed measurement contract. Filter LATENCY a
 
 **Own** `components/resources/`
 
+**Status** Implemented in W0, see [evidence](evidence/FW-006.md).
+
 Define a portable policy for early allocation, packet and PCM ownership, protected control credits and admission for DMA, BLE, camera, TLS and flash.
 
 - **Accept** All reserved blocks returned after 1,000 synthetic transfers. A fragmented pool refuses camera. Voice cannot wait on a worker lock.
