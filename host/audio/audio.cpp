@@ -1,0 +1,277 @@
+#include "audio.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <numeric>
+
+namespace mikrobi::audio {
+namespace {
+// Box resampling. Treat each input sample as constant over its interval and
+// average overlaps with each output interval on a common integer grid.
+// A full 10 ms block ends exactly on both clocks. Round a final tail up,
+// shortening its last averaging interval instead of appending silence.
+// Widths are <=480, so even full-scale weighted sums fit a signed int.
+unsigned convert(const std::int16_t *src, unsigned frames, unsigned from, std::int16_t *dst,
+                 unsigned to) noexcept {
+    MIKROBI_REQUIRE(frames && frames <= from && from <= 480 && to && to <= 480);
+    const auto end = frames * to;
+    unsigned written = 0;
+    for (unsigned start = 0; start < end; start += from) {
+        const auto limit = std::min(start + from, end);
+        int sum = 0;
+        for (auto pos = start; pos < limit;) {
+            const auto index = pos / to;
+            const auto next = std::min(limit, (index + 1) * to);
+            sum += src[index] * static_cast<int>(next - pos);
+            pos = next;
+        }
+        dst[written++] = static_cast<std::int16_t>(sum / static_cast<int>(limit - start));
+    }
+    MIKROBI_ENSURE(written <= to && (frames != from || written == to));
+    return written;
+}
+} // namespace
+
+bool NumericSink::write(const Block &block, unsigned frames) noexcept {
+    if (frames > block.size()) {
+        return false;
+    }
+    peak = std::accumulate(block.begin(), block.begin() + frames, peak,
+                           [](int current, std::int16_t sample) {
+                               return std::max(current, std::abs(static_cast<int>(sample)));
+                           });
+    frames_seen += frames;
+    return true;
+}
+
+int Microphone::read(Block &block) noexcept {
+    if (overrun_ || !supported(rate_)) {
+        return -1;
+    }
+    const int bytes = static_cast<int>(rate_ / 100 * 2);
+    const int available = available_bytes();
+    if (available < 0) {
+        return -1;
+    }
+    if (available < bytes) {
+        return wait;
+    }
+    const int got = receive(block, bytes);
+    return got == bytes && !overrun_ ? got / 2 : -1;
+}
+
+Status Capture::capture(hal::Request request, hal::Buffer output, hal::SampleRate rate,
+                        hal::Receiver<hal::CapturedAudio> receiver) noexcept {
+    if (rate.hz != 16000 || !supported(rate_)) {
+        return Status::unsupported;
+    }
+    if (output.bytes != capture_frames * 2) {
+        return Status::invalid;
+    }
+    const auto status = validate(request, output, receiver);
+    if (status != Status::ok) {
+        return status;
+    }
+    if (state_ == State::idle && !input_.start()) {
+        return Status::unavailable;
+    }
+    admit(request, output, receiver);
+    return Status::ok;
+}
+
+void Capture::consume() noexcept {
+    Block samples{};
+    const auto n = input_.read(samples);
+    if (n == Input::wait) {
+        last_tick_ -= tick_us; // Retry this tick when the device has a complete block.
+        return;
+    }
+    const auto full = rate_ / 100;
+    if (n > 0 && static_cast<unsigned>(n) <= full) {
+        const auto got = static_cast<unsigned>(n);
+        counts_.host_frames += got;
+        Pool::Pcm discard{};
+        auto &target = size_ ? pcm(jobs_[0]) : discard;
+        const auto frames = convert(samples.data(), got, full, target.data(), capture_frames);
+        if (size_) {
+            finish(jobs_[0], Status::ok, frames);
+        } else {
+            counts_.lost_frames += frames;
+        }
+        position_ += frames;
+        if (got == full) {
+            return;
+        }
+        ++counts_.short_reads;
+    }
+    drain();
+    for (std::size_t i = 0; i < size_; ++i) {
+        if (!jobs_[i].terminal) {
+            finish(jobs_[i], Status::io_error);
+        }
+    }
+}
+
+void Capture::poll() noexcept {
+    if (state_ == State::idle) {
+        return;
+    }
+    for (std::size_t i = 0; i < size_; ++i) {
+        auto &job = jobs_[i];
+        if (!job.terminal && job.request.deadline.expired(clock_.now())) {
+            finish(job, Status::timed_out);
+        }
+    }
+    const auto before = state_;
+    dispatch();
+    if (state_ != State::idle && tick()) {
+        consume();
+        dispatch();
+    }
+    if (state_ == State::idle && before != State::cancelled) {
+        input_.stop();
+    }
+}
+
+void Capture::cancel(hal::Generation through) noexcept {
+    if (retire(through)) {
+        input_.stop();
+        for (std::size_t i = 0; i < size_; ++i) {
+            if (!jobs_[i].terminal) {
+                finish(jobs_[i], Status::cancelled);
+            }
+        }
+        check();
+    }
+}
+
+Status Playback::play(hal::Request request, hal::AudioBlock block,
+                      hal::Receiver<hal::PlayedAudio> receiver) noexcept {
+    if (block.rate.hz != 24000 || !supported(rate_)) {
+        return Status::unsupported;
+    }
+    if (!block.valid_extent() || block.frames.value > playback_frames) {
+        return Status::invalid;
+    }
+    const auto status = validate(request, block.pcm, receiver);
+    if (status != Status::ok) {
+        return status;
+    }
+    hal::SamplePosition end;
+    if (block.first.value != (state_ == State::idle ? 0 : position_) ||
+        !hal::advance(block.first, block.frames, end)) {
+        return Status::invalid;
+    }
+    admit(request, block.pcm, receiver);
+    position_ = end.value;
+    // A short final block seals this timeline. Only its tail may round up.
+    if (block.frames.value < playback_frames) {
+        drain();
+    }
+    return Status::ok;
+}
+
+// Only the stream's unconsumed suffix remains queued. Walk backwards so a
+// partially consumed head never credits a later block. A timeout in the
+// device queue requires a purge. Fail affected neighbours instead of replaying.
+void Playback::observe(Status reason) noexcept {
+    int pending = output_.queued(reason != Status::ok);
+    if (pending < 0) {
+        pending = output_.queued(true);
+        if (reason != Status::cancelled) {
+            reason = Status::io_error;
+            drain();
+        }
+    }
+    waiting_ = reason == Status::ok && pending > 0;
+    for (auto i = size_; i > 0; --i) {
+        auto &job = jobs_[i - 1];
+        if (job.terminal) {
+            continue;
+        }
+        const auto left =
+            pending < 0 ? job.sent : std::min(job.sent, static_cast<unsigned>(pending));
+        if (pending >= 0) {
+            pending -= static_cast<int>(left);
+        }
+        if (reason == Status::ok && (!job.sent || left)) {
+            continue;
+        }
+        const auto total = job.buffer.bytes / 2;
+        const auto frames =
+            left ? (job.sent - left) * playback_frames / (rate_ / 100) : (job.sent ? total : 0U);
+        const bool complete = job.sent && !left && reason == Status::io_error;
+        finish(job, complete ? Status::ok : reason, std::min(frames, total));
+    }
+}
+
+void Playback::send() noexcept {
+    Block samples{};
+    auto frames = rate_ / 100;
+    Job *next = nullptr;
+    for (std::size_t i = 0; i < size_; ++i) {
+        auto &job = jobs_[i];
+        if (!job.terminal && !job.sent) {
+            next = &job;
+            frames = convert(pcm(job).data(), job.buffer.bytes / 2, playback_frames, samples.data(),
+                             frames);
+            break;
+        }
+    }
+    if (!next && (state_ == State::draining || waiting_)) {
+        return;
+    }
+    if (!output_.write(samples, frames)) {
+        observe(Status::io_error);
+        drain();
+        return;
+    }
+    if (next) {
+        next->sent = frames;
+    } else {
+        ++counts_.underruns;
+        counts_.silence_frames += frames;
+    }
+    counts_.host_frames += frames;
+    flushed_ = false;
+}
+
+void Playback::poll() noexcept {
+    if (state_ == State::idle || state_ == State::cancelled) {
+        dispatch();
+        return;
+    }
+    bool purge = false;
+    for (std::size_t i = 0; i < size_; ++i) {
+        auto &job = jobs_[i];
+        if (!job.terminal && job.request.deadline.expired(clock_.now())) {
+            if (job.sent) {
+                purge = true;
+            } else {
+                finish(job, Status::timed_out);
+            }
+        }
+    }
+    observe(purge ? Status::io_error : Status::ok);
+    if (tick() && !purge) {
+        send();
+    }
+    const bool unsent = std::any_of(jobs_.begin(), jobs_.begin() + size_,
+                                    [](const Job &job) { return !job.terminal && !job.sent; });
+    if (state_ == State::draining && !unsent && !flushed_) {
+        flushed_ = true;
+        if (!output_.flush()) {
+            observe(Status::io_error);
+        }
+    }
+    observe(Status::ok);
+    dispatch(waiting_);
+}
+
+void Playback::cancel(hal::Generation through) noexcept {
+    if (retire(through)) {
+        observe(Status::cancelled);
+        check();
+    }
+}
+} // namespace mikrobi::audio

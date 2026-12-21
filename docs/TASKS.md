@@ -116,6 +116,8 @@ Use the storage HAL for versioned typed settings, opaque identity interfaces, pr
 
 **Own** `host/audio/`
 
+**Status** Implemented in W0, see [evidence](evidence/FW-059.md).
+
 Feed the audio HAL from a host sound card or deterministic synthetic WAV source. Send playout to the speaker or a test sink. Convert host format at the boundary, preserve the core sample timeline and stream private input only in memory.
 
 - **Accept** No default mic access. File mode runs unattended without sound hardware. Fixed 10 ms blocks, short reads, silence, backpressure, underrun and final drain have deterministic counts. Only synthetic tests may create disposable output WAVs.

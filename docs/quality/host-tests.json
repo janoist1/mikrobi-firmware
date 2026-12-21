@@ -69,13 +69,27 @@
     "desktop::close from an owner callback requires a full drain pass",
     "desktop::concurrent draws and button reads preserve strip and edge order",
     "desktop::unread keys cannot block close quit or exposure",
-    "desktop::cancel and new generations fence queued keys by observation time"
+    "desktop::cancel and new generations fence queued keys by observation time",
+    "audio::admission preserves ownership and rejects invalid blocks",
+    "audio::cancel purges queued sound and returns every loan once",
+    "audio::deadline equality wins and callbacks stay ordered",
+    "audio::final drain waits for stream consumption",
+    "audio::silence and underrun stop at drain",
+    "audio::device failure relinquishes output",
+    "audio::recording needs explicit consent and cancel stops input",
+    "audio::lost capture advances the sample clock",
+    "audio::reject malformed RIFF sizes formats and alignment",
+    "audio::stereo partial EOF preserves the valid prefix",
+    "audio::ten second tone and impulse loopback keeps both clocks",
+    "audio::device timeout accounts for each queued prefix",
+    "audio::live input waits for a full block and fails closed on overrun"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",
     "tests/FW-006/resources_test": "resources::",
     "store_test": "store::",
-    "desktop/desktop_test": "desktop::"
+    "desktop/desktop_test": "desktop::",
+    "audio/audio_test": "audio::"
   },
   "host-debug": [],
   "host-tsan": [],

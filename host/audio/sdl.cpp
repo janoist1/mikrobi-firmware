@@ -1,0 +1,88 @@
+#include "sdl.hpp"
+#include <SDL3/SDL_audio.h>
+
+namespace mikrobi::audio {
+
+SdlMicrophone::~SdlMicrophone() {
+    if (stream_) {
+        SDL_DestroyAudioStream(stream_);
+    }
+}
+
+bool SdlMicrophone::open_device() noexcept {
+    if (stream_) {
+        return false;
+    }
+    const SDL_AudioSpec spec{SDL_AUDIO_S16, 1, static_cast<int>(rate())};
+    // Bound SDL's recording backlog even if the owner stops polling. This callback
+    // runs under SDL's stream lock and never touches a HAL slot or receiver.
+    const auto limit = [](void *context, SDL_AudioStream *stream, int, int available) {
+        auto &mic = *static_cast<SdlMicrophone *>(context);
+        if (mic.backlog_exceeded(available)) {
+            SDL_ClearAudioStream(stream);
+        }
+    };
+    stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_RECORDING, &spec, limit, this);
+    return stream_ != nullptr;
+}
+
+bool SdlMicrophone::resume() noexcept {
+    return stream_ && SDL_ClearAudioStream(stream_) && SDL_ResumeAudioStreamDevice(stream_);
+}
+
+int SdlMicrophone::available_bytes() noexcept {
+    return stream_ ? SDL_GetAudioStreamAvailable(stream_) : -1;
+}
+
+int SdlMicrophone::receive(Block &block, int bytes) noexcept {
+    return SDL_GetAudioStreamData(stream_, block.data(), bytes);
+}
+
+void SdlMicrophone::stop() noexcept {
+    if (stream_ && (!SDL_PauseAudioStreamDevice(stream_) || !SDL_ClearAudioStream(stream_))) {
+        SDL_DestroyAudioStream(stream_);
+        stream_ = nullptr;
+    }
+}
+
+SdlSpeaker::~SdlSpeaker() {
+    if (stream_) {
+        SDL_DestroyAudioStream(stream_);
+    }
+}
+
+bool SdlSpeaker::open() noexcept {
+    if (stream_ || !supported(rate_hz)) {
+        return false;
+    }
+    const SDL_AudioSpec spec{SDL_AUDIO_S16, 1, static_cast<int>(rate_hz)};
+    stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    if (stream_ && !SDL_ResumeAudioStreamDevice(stream_)) {
+        SDL_DestroyAudioStream(stream_);
+        stream_ = nullptr;
+    }
+    return stream_ != nullptr;
+}
+
+bool SdlSpeaker::write(const Block &block, unsigned frames) noexcept {
+    return stream_ && frames <= block.size() &&
+           SDL_PutAudioStreamData(stream_, block.data(), static_cast<int>(frames * 2));
+}
+
+int SdlSpeaker::queued(bool discard) noexcept {
+    if (!stream_ || !SDL_LockAudioStream(stream_)) {
+        return -1;
+    }
+    const int bytes = SDL_GetAudioStreamQueued(stream_);
+    const bool cleared = !discard || SDL_ClearAudioStream(stream_);
+    SDL_UnlockAudioStream(stream_);
+    if (!cleared) {
+        SDL_DestroyAudioStream(stream_);
+        stream_ = nullptr;
+        return -1;
+    }
+    return bytes >= 0 ? bytes / 2 : -1;
+}
+
+bool SdlSpeaker::flush() noexcept { return stream_ && SDL_FlushAudioStream(stream_); }
+} // namespace mikrobi::audio
