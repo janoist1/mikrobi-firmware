@@ -16,7 +16,7 @@ TEST_CASE("voice progresses while each optional lease holder is paused") {
                                    Resource::tls_handshake, Resource::flash};
     for (const auto resource : resources) {
         CAPTURE(resource);
-        LeaseOwner owner;
+        LeaseOwner owner(min_cpu_headroom_us);
         PcmPool<16, 1> voice;
         decltype(voice)::Storage storage{};
         REQUIRE(voice.initialize(&storage));
@@ -60,7 +60,7 @@ TEST_CASE("voice progresses while each optional lease holder is paused") {
 TEST_CASE("racing claims grant one lease and one block") {
     constexpr std::array resources{Resource::dma, Resource::ble, Resource::camera,
                                    Resource::tls_handshake, Resource::flash};
-    LeaseOwner owner;
+    LeaseOwner owner(min_cpu_headroom_us);
     PacketPool<8, 1, 0> pool;
     decltype(pool)::Storage storage{};
     REQUIRE(pool.initialize(&storage));
@@ -100,4 +100,48 @@ TEST_CASE("racing claims grant one lease and one block") {
         }
     }
     CHECK(pool.counts().free == 1);
+}
+
+namespace {
+
+template <typename Attempt> unsigned race_lifecycle(Attempt attempt) {
+    std::array<std::thread, 4> workers;
+    std::atomic<unsigned> ready{0};
+    std::atomic<unsigned> succeeded{0};
+    for (auto &worker : workers) {
+        worker = std::thread([&] {
+            ++ready;
+            while (ready.load() < workers.size()) {
+                std::this_thread::yield();
+            }
+            if (attempt()) {
+                ++succeeded;
+            }
+        });
+    }
+    for (auto &worker : workers) {
+        worker.join();
+    }
+    return succeeded.load();
+}
+
+} // namespace
+
+TEST_CASE("racing lifecycle calls preserve callback bounds and lease ownership") {
+    LeaseOwner owner(min_cpu_headroom_us);
+    for (unsigned round = 0; round < 32; ++round) {
+        CAPTURE(round);
+        const auto lease = owner.try_claim(request(Resource::camera), healthy, {100}).lease;
+        REQUIRE(lease);
+        for (unsigned pending = 0; pending < LeaseOwner::max_callbacks - 1; ++pending) {
+            REQUIRE(owner.reserve_callback(lease));
+        }
+        REQUIRE(race_lifecycle([&] { return owner.reserve_callback(lease); }) == 1);
+        for (unsigned pending = 0; pending < LeaseOwner::max_callbacks - 1; ++pending) {
+            REQUIRE(owner.callback_drained(lease));
+        }
+        REQUIRE(owner.stop(lease));
+        REQUIRE(race_lifecycle([&] { return owner.callback_drained(lease); }) == 1);
+        REQUIRE(race_lifecycle([&] { return owner.release(lease); }) == 1);
+    }
 }

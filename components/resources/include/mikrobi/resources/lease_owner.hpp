@@ -13,16 +13,23 @@ enum class Resource { dma, ble, camera, tls_handshake, flash };
 enum class RadioState { offline, connected, busy };
 enum class LeaseUse { optional, voice };
 
+// One snapshot. DMA is a subset of internal memory, so
+// dma_largest <= internal_largest <= internal_free.
 struct Capabilities {
     std::uint32_t internal_free{};
     std::uint32_t internal_largest{};
     std::uint32_t dma_largest{};
     std::uint32_t psram_largest{};
     RadioState radio = RadioState::offline;
+    // Available CPU time on the most constrained core over the provisioned sampling window.
+    std::uint32_t cpu_headroom_us{};
 };
 
-// Conservative peak and remaining floors supplied by the adapter. Internal bytes include
-// DMA allocations. Remaining largest blocks must account for fragmentation at peak use.
+// Conservative peak and remaining largest blocks for the same snapshot. Internal bytes include
+// DMA allocations. Each remaining block fits its current largest block. After charging the
+// greatest of the total internal bytes, requested blocks and the resource's trial minimum,
+// the remaining DMA block also fits the remaining internal total (zero if the budget exceeds
+// the snapshot). Inconsistent snapshots and forecasts receive a terminal invalid denial.
 struct Footprint {
     std::uint32_t internal_bytes{};
     std::uint32_t internal_block{};
@@ -52,6 +59,7 @@ enum class Denial {
     voice_active,
     radio_busy,
     radio_offline,
+    cpu_headroom,
     internal_floor,
     internal_block,
     dma_block,
@@ -75,15 +83,24 @@ struct Admission {
 // or stops/releases it. Reserve a callback before submission and account for it exactly once
 // after terminal callback return or immediate submission rejection. Stop on completion, timeout
 // or cancellation. Release is allowed only after stop and drain. Nothing expires a live lease.
+// Lifecycle mutations validate and change the same atomic state. Stale tokens and transitions
+// outside callback bounds fail closed even if an adapter races the serialized owner.
 class LeaseOwner {
   public:
     static constexpr std::uint32_t retry_interval_us = 10'000;
     static constexpr std::uint32_t max_queue_us = 1'000'000;
     static constexpr std::uint32_t max_callbacks = 255;
 
+    // Provision the optional-work CPU floor in microseconds over the snapshot's sampling window.
+    explicit LeaseOwner(std::uint32_t min_cpu_headroom_us) noexcept
+        : min_cpu_headroom_us_(min_cpu_headroom_us) {}
+
     // The single voice owner calls this on entry and exit. It makes no calls into workers.
     void set_voice_active(bool active) noexcept;
     bool voice_active() const noexcept;
+    // queued_at must be at or before now. Voice must publish intent before claiming and may
+    // request only DMA or TLS handshake. It bypasses the optional CPU, connected-idle internal
+    // and PSRAM floors. Mixed internal and DMA floors, radio and exclusivity still apply.
     // Retry with fresh capabilities and the original queued_at/deadline. At the earlier of
     // the deadline and max_queue_us, return a terminal expiry even under continuous demand.
     Admission try_claim(const LeaseRequest &request, const Capabilities &capabilities,
@@ -132,6 +149,8 @@ class LeaseOwner {
 
     Admission deny(Denial reason, std::uint32_t retry_us = 0) noexcept;
     Admission claim_slot(LeaseUse use, std::uint32_t retry_us) noexcept;
+
+    const std::uint32_t min_cpu_headroom_us_;
 
     // One holder bit for the shared peak slot. Voice updates only the independent voice bit.
     std::atomic<std::uint32_t> state_{0};

@@ -33,14 +33,16 @@ class BlockPool {
     using Block = std::array<Element, Extent>;
     using Storage = std::array<Block, Capacity>;
     struct Counts {
+        // Free counts unowned slots, including generation-exhausted slots.
         std::size_t free{};
         std::size_t owned{};
-        std::size_t control_free{};
+        std::size_t control_free{}; // Unowned slots in the control reserve.
     };
 
     bool initialize(Storage *storage) noexcept;
     BlockHandle try_claim(BlockUse use) noexcept;
     Block *get(BlockHandle handle) noexcept;
+    const Block *get(BlockHandle handle) const noexcept;
     bool release(BlockHandle handle) noexcept;
 
     // Sample with workers quiescent for an inventory at a single instant.
@@ -86,6 +88,7 @@ class BlockPool {
     }
 
     bool valid(BlockHandle handle) const noexcept;
+    bool owns(BlockHandle handle) const noexcept;
     static bool return_slot(std::atomic<std::uint32_t> &slot, BlockHandle handle) noexcept;
 
     Storage *storage_ = nullptr;
@@ -141,13 +144,21 @@ bool BlockPool<Element, Extent, Capacity, ControlReserve>::valid(
 }
 
 template <typename Element, std::size_t Extent, std::size_t Capacity, std::size_t ControlReserve>
+bool BlockPool<Element, Extent, Capacity, ControlReserve>::owns(BlockHandle handle) const noexcept {
+    return valid(handle) &&
+           states_[handle.index].load(std::memory_order_acquire) == owner_state(handle.generation);
+}
+
+template <typename Element, std::size_t Extent, std::size_t Capacity, std::size_t ControlReserve>
 auto BlockPool<Element, Extent, Capacity, ControlReserve>::get(BlockHandle handle) noexcept
     -> Block * {
-    if (!valid(handle) ||
-        states_[handle.index].load(std::memory_order_acquire) != owner_state(handle.generation)) {
-        return nullptr;
-    }
-    return &(*storage_)[handle.index];
+    return owns(handle) ? &(*storage_)[handle.index] : nullptr;
+}
+
+template <typename Element, std::size_t Extent, std::size_t Capacity, std::size_t ControlReserve>
+auto BlockPool<Element, Extent, Capacity, ControlReserve>::get(BlockHandle handle) const noexcept
+    -> const Block * {
+    return owns(handle) ? &(*storage_)[handle.index] : nullptr;
 }
 
 template <typename Element, std::size_t Extent, std::size_t Capacity, std::size_t ControlReserve>

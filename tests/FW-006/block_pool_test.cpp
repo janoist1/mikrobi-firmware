@@ -68,7 +68,9 @@ TEST_CASE("stale block handles cannot return a reused slot") {
     REQUIRE(current);
     CHECK(current.index == old.index);
     CHECK(current.generation > old.generation);
-    CHECK(pool.get(old) == nullptr);
+    const auto &read_only = pool;
+    CHECK(read_only.get(old) == nullptr);
+    CHECK(read_only.get(current) == pool.get(current));
     CHECK_FALSE(pool.release(old));
     CHECK(pool.counts().owned == 1);
     REQUIRE(pool.release(current));

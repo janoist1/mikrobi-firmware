@@ -13,12 +13,18 @@ constexpr std::uint32_t dma_floor = 32 * kib;
 constexpr std::uint32_t camera_largest = 36 * kib;
 constexpr std::uint32_t psram_floor = 1024 * kib;
 
-Denial check_memory(const LeaseRequest &request, const Capabilities &cap) noexcept {
+std::uint32_t internal_peak(const LeaseRequest &request) noexcept {
+    // Count DMA inside the internal footprint. Use trial minima for late camera and BLE.
+    const auto minimum = request.resource == Resource::ble      ? 45 * kib
+                         : request.resource == Resource::camera ? 30 * kib
+                                                                : 0U;
     const auto &peak = request.peak;
-    if (cap.internal_largest > cap.internal_free || cap.dma_largest > cap.internal_largest ||
-        peak.dma_largest_after > cap.dma_largest || peak.psram_largest_after > cap.psram_largest) {
-        return Denial::invalid;
-    }
+    return std::max({peak.internal_bytes, peak.internal_block, peak.dma_block, minimum});
+}
+
+Denial check_memory(const LeaseRequest &request, const Capabilities &cap,
+                    std::uint32_t internal_after) noexcept {
+    const auto &peak = request.peak;
     if (cap.radio == RadioState::connected && request.use == LeaseUse::optional &&
         cap.internal_free < connected_floor) {
         return Denial::internal_floor;
@@ -31,17 +37,10 @@ Denial check_memory(const LeaseRequest &request, const Capabilities &cap) noexce
     if (cap.dma_largest < dma_needed) {
         return Denial::dma_block;
     }
-    // Count DMA inside the internal footprint. Use trial minima for late camera and BLE.
-    const auto minimum = request.resource == Resource::ble      ? 45 * kib
-                         : request.resource == Resource::camera ? 30 * kib
-                                                                : 0U;
-    const auto internal =
-        std::max({peak.internal_bytes, peak.internal_block, peak.dma_block, minimum});
-    if (cap.internal_free < mixed_floor || internal > cap.internal_free - mixed_floor) {
+    if (internal_after < mixed_floor) {
         return Denial::internal_floor;
     }
-    if (peak.dma_largest_after < dma_floor ||
-        cap.internal_free - internal < peak.dma_largest_after) {
+    if (peak.dma_largest_after < dma_floor) {
         return Denial::dma_floor;
     }
     if (request.use == LeaseUse::optional && peak.psram_largest_after < psram_floor) {
@@ -50,14 +49,26 @@ Denial check_memory(const LeaseRequest &request, const Capabilities &cap) noexce
     return Denial::none;
 }
 
-Denial preflight(const LeaseRequest &request, const Capabilities &cap) noexcept {
+Denial preflight(const LeaseRequest &request, const Capabilities &cap,
+                 std::uint32_t min_cpu_headroom_us) noexcept {
+    const auto internal_after =
+        cap.internal_free - std::min(cap.internal_free, internal_peak(request));
+    const auto &peak = request.peak;
+    if (cap.internal_largest > cap.internal_free || cap.dma_largest > cap.internal_largest ||
+        peak.dma_largest_after > cap.dma_largest || peak.dma_largest_after > internal_after ||
+        peak.psram_largest_after > cap.psram_largest) {
+        return Denial::invalid;
+    }
     if (cap.radio == RadioState::busy) {
         return Denial::radio_busy;
     }
     if (request.resource == Resource::tls_handshake && cap.radio == RadioState::offline) {
         return Denial::radio_offline;
     }
-    return check_memory(request, cap);
+    if (request.use == LeaseUse::optional && cap.cpu_headroom_us < min_cpu_headroom_us) {
+        return Denial::cpu_headroom;
+    }
+    return check_memory(request, cap, internal_after);
 }
 
 } // namespace
@@ -79,9 +90,10 @@ Admission LeaseOwner::deny(Denial reason, std::uint32_t retry_us) noexcept {
 
 Admission LeaseOwner::try_claim(const LeaseRequest &request, const Capabilities &capabilities,
                                 hal::MonotonicTime now) noexcept {
+    const bool voice_resource =
+        request.resource == Resource::dma || request.resource == Resource::tls_handshake;
     if (request.queued_at.us > now.us ||
-        (request.use == LeaseUse::voice && request.resource != Resource::dma &&
-         request.resource != Resource::tls_handshake)) {
+        (request.use == LeaseUse::voice && (!voice_resource || !voice_active()))) {
         return deny(Denial::invalid);
     }
     const auto age = now.us - request.queued_at.us;
@@ -90,7 +102,7 @@ Admission LeaseOwner::try_claim(const LeaseRequest &request, const Capabilities 
     }
     const auto retry = static_cast<std::uint32_t>(std::min<std::uint64_t>(
         {retry_interval_us, request.deadline.at.us - now.us, max_queue_us - age}));
-    const auto reason = preflight(request, capabilities);
+    const auto reason = preflight(request, capabilities, min_cpu_headroom_us_);
     if (reason != Denial::none) {
         return deny(reason, reason == Denial::invalid ? 0U : retry);
     }
@@ -116,10 +128,12 @@ Admission LeaseOwner::claim_slot(LeaseUse use, std::uint32_t retry_us) noexcept 
     }
     const auto next = ((generation + 1U) << generation_shift) | held_bit | (previous & voice_bit);
     if (!state_.compare_exchange_strong(previous, next)) {
-        const auto reason = use == LeaseUse::optional && (previous & voice_bit) != 0
-                                ? Denial::voice_active
-                                : Denial::busy;
-        return deny(reason, retry_us);
+        const bool voice_now = (previous & voice_bit) != 0;
+        if (use == LeaseUse::voice && !voice_now) {
+            return deny(Denial::invalid);
+        }
+        return deny(use == LeaseUse::optional && voice_now ? Denial::voice_active : Denial::busy,
+                    retry_us);
     }
     const Lease lease{generation + 1U};
     ensure_claim(previous, next, lease);
@@ -127,39 +141,44 @@ Admission LeaseOwner::claim_slot(LeaseUse use, std::uint32_t retry_us) noexcept 
 }
 
 bool LeaseOwner::reserve_callback(Lease lease) noexcept {
-    const auto state = state_.load();
-    if (!owns(state, lease) || draining(state) || pending(state) == max_callbacks) {
-        return false;
-    }
-    state_.fetch_add(one_callback);
+    auto state = state_.load();
+    do {
+        if (!owns(state, lease) || draining(state) || pending(state) == max_callbacks) {
+            return false;
+        }
+    } while (!state_.compare_exchange_weak(state, state + one_callback));
     return true;
 }
 
 bool LeaseOwner::callback_drained(Lease lease) noexcept {
-    const auto state = state_.load();
-    if (!owns(state, lease) || pending(state) == 0) {
-        return false;
-    }
-    state_.fetch_sub(one_callback);
+    auto state = state_.load();
+    do {
+        if (!owns(state, lease) || pending(state) == 0) {
+            return false;
+        }
+    } while (!state_.compare_exchange_weak(state, state - one_callback));
     return true;
 }
 
 bool LeaseOwner::stop(Lease lease) noexcept {
-    if (!owns(state_.load(), lease)) {
-        return false;
-    }
-    state_.fetch_or(draining_bit);
+    auto state = state_.load();
+    do {
+        if (!owns(state, lease)) {
+            return false;
+        }
+    } while (!state_.compare_exchange_weak(state, state | draining_bit));
     return true;
 }
 
 bool LeaseOwner::release(Lease lease) noexcept {
-    const auto state = state_.load();
-    if (!owns(state, lease) || !draining(state) || pending(state) != 0) {
-        return false;
-    }
+    auto state = state_.load();
     constexpr auto mask = ~(held_bit | draining_bit);
-    const auto previous = state_.fetch_and(mask);
-    ensure_release(previous, previous & mask, lease);
+    do {
+        if (!owns(state, lease) || !draining(state) || pending(state) != 0) {
+            return false;
+        }
+    } while (!state_.compare_exchange_weak(state, state & mask));
+    ensure_release(state, state & mask, lease);
     return true;
 }
 
