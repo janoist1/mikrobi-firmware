@@ -99,6 +99,8 @@ Define a portable policy for early allocation, packet and PCM ownership, protect
 
 **Own** `components/store/`
 
+**Status** Implemented in W0, see [evidence](evidence/FW-008.md).
+
 Use the storage HAL for versioned typed settings, opaque identity interfaces, prior-reader defaults and atomic app records. FW-046 owns the legacy import and FW-047 owns the transition trial.
 
 - **Accept** Interrupted, invalid or corrupt new records recover previous values. Older supported reader ignores fields it cannot read, shared NVS is never erased and diagnostics contain no private data.

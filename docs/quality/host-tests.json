@@ -37,11 +37,22 @@
     "resources::seeded lease lifecycle matches a reference model",
     "resources::voice progresses while each optional lease holder is paused",
     "resources::racing claims grant one lease and one block",
-    "resources::racing lifecycle calls preserve callback bounds and lease ownership"
+    "resources::racing lifecycle calls preserve callback bounds and lease ownership",
+    "store::record layout matches independent bytes",
+    "store::both readers recover at every write interruption",
+    "store::every bit of a corrupt newest record falls back",
+    "store::invalid settings ranges and name sizes preserve prior values",
+    "store::malformed CRC valid records recover the previous slot",
+    "store::prior reader preserves newer records on attempted rewrite",
+    "store::failed operations keep the prior snapshot and preserve buffer ownership",
+    "store::maximum commit sequence rejects wrap",
+    "store::diagnostics are numeric and settings never access other storage",
+    "store::seeded crash reboot and reads agree with the reference model"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",
-    "tests/FW-006/resources_test": "resources::"
+    "tests/FW-006/resources_test": "resources::",
+    "store_test": "store::"
   },
   "host-debug": [],
   "host-tsan": [],
