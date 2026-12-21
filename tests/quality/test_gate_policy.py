@@ -1,5 +1,6 @@
 """Regression cases for authored inputs, build coverage, and review bypasses."""
 
+import hashlib
 import io
 import os
 import subprocess
@@ -288,6 +289,41 @@ class GatePolicyTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "undeclared CMake dependency"):
                     audit_build_inputs(root, [host], vendor)
             audit_build_inputs(root, [host], vendor)
+
+    def test_vendor_digest_list_is_pinned_and_covers_each_file(self):
+        def sha(data):
+            return hashlib.sha256(data).hexdigest()
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            vendor = root / "third_party/fixture"
+            vendor.mkdir(parents=True)
+            (vendor / "LICENSE").write_bytes(b"terms\n")
+            (vendor / "core.c").write_bytes(b"int core;\n")
+            listing = "third_party/fixture/SHA256SUMS"
+
+            def check(content, pinned=None):
+                (root / listing).write_text(content)
+                files = {listing: pinned or sha(content.encode()),
+                         "third_party/fixture/LICENSE": sha(b"terms\n")}
+                return vendor_files(root, {"vendor": {"fixture": {
+                    "task": "FW-061", "url": "https://example.invalid/", "license": "Apache-2.0",
+                    "notice": "third_party/fixture/LICENSE", "digest_list": listing, "files": files}}})
+
+            record = f"{sha(b'int core;' + bytes([10]))}  core.c\n"
+            self.assertEqual(check(record), {Path(listing), Path("third_party/fixture/LICENSE"),
+                                             Path("third_party/fixture/core.c")})
+            for content, pinned, message in (
+                (record, "0" * 64, "unpinned or modified vendor digest list"),
+                (record + record, None, "digest mismatch or duplicate"),
+                (record.replace("core.c", "../escape.c"), None, "invalid vendor path"),
+                (record.replace("  ", " *"), None, "malformed vendor digest record"),
+            ):
+                with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                    check(content, pinned)
+            (vendor / "core.c").write_bytes(b"int changed;\n")
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                check(record)
 
     def test_notice_declarations_cover_supported_platforms(self):
         entry = load("docs/quality/dependencies.toml")["packages"]["pyyaml"]

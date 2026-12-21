@@ -1493,23 +1493,23 @@ verified = false
 verification_step = "If reconsidered, obtain miniaudio's exact release, licensing options and any backend notices."
 
 [[component]]
-id = "mbedtls-host"
-source = "Mbed TLS 3.6 LTS upstream release mbedtls-3.6.8.tar.bz2 (vendored source planned for FW-061)"
+id = "mbedtls"
+source = "Mbed TLS 3.6 LTS upstream release mbedtls-3.6.8.tar.bz2 (subset vendored by FW-061)"
 version = "3.6.8"
 sha256 = "bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b"
 owner = "The Mbed TLS Contributors"
-license = "Apache-2.0 OR GPL-2.0-or-later"
-host_use = "hold"
+license = "Apache-2.0"
+host_use = "allowed"
 target_use = "not_applicable"
 commercial_distribution = "hold"
-notice = "Select Apache-2.0. Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files. Inventory the built modules and separate dependencies for redistribution."
-disposition = "hold"
+notice = "Upstream offers Apache-2.0 OR GPL-2.0-or-later and Mikrobi uses Apache-2.0. Ship Apache-2.0 text and applicable notices, retain attribution and mark modified files. Inventory the built modules and separate dependencies for redistribution."
+disposition = "use"
 replacement = "Use another reviewed Mbed TLS release compatible with the host transport adapter."
 tasks = ["FW-017","FW-061"]
-evidence = ["archive:mbedtls-3.6.8.tar.bz2!/mbedtls-3.6.8/LICENSE:1-6","archive:mbedtls-3.6.8.tar.bz2!/mbedtls-3.6.8/framework/LICENSE:1-6","archive:mbedtls-3.6.8.tar.bz2!/mbedtls-3.6.8/include/mbedtls/build_info.h:37-38"]
+evidence = ["third_party/mbedtls/SHA256SUMS:1-130","third_party/mbedtls/LICENSE:1-6","archive:mbedtls-3.6.8.tar.bz2!/mbedtls-3.6.8/LICENSE:1-6","archive:mbedtls-3.6.8.tar.bz2!/mbedtls-3.6.8/framework/LICENSE:1-6","archive:mbedtls-3.6.8.tar.bz2!/mbedtls-3.6.8/include/mbedtls/build_info.h:37-38"]
 approval = "pending-owner"
 verified = true
-verification_step = "FW-061 inspects notices for the vendored source and enabled modules before setting host_use to allowed. Verify certificate validation and the WSS integration, and review the redistribution inventory separately."
+verification_step = "All 130 vendored files are unmodified and carry the same SPDX line and copyright holder. Review the redistribution inventory before any commercial distribution."
 
 [[component]]
 id = "mbedtls-esp-idf"

@@ -80,7 +80,7 @@ class ProvenanceTest(unittest.TestCase):
         entries = {entry["id"]: entry for entry in self.entries}
         host_only = (
             "sdl3", "host-sdl3-audio", "sdl2-compat", "sdl2-native", "miniaudio",
-            "mbedtls-host", "libwebsockets-host", "host-posix-sockets", "doctest", "uv", "cpython",
+            "mbedtls", "libwebsockets-host", "host-posix-sockets", "doctest", "uv", "cpython",
         )
         for component in host_only:
             with self.subTest(component=component):

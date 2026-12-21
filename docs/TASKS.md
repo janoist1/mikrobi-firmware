@@ -148,6 +148,8 @@ Render the shared pixel buffer in a desktop window on macOS and Linux using a re
 
 **Own** `host/platform/`
 
+**Status** Implemented in W0, see [evidence](evidence/FW-061.md).
+
 Implement normal sockets with validated TLS, isolated per-robot temporary files and monotonic real or stepped clocks. Inject button, power, wake, BLE and camera events and synthetic frames through the HAL.
 
 - **Accept** A restarted simulated device reads only its own synthetic settings. Host identity is injected separately. Denied leases, delayed callbacks, disconnects, clock jumps and failed storage commits are reproducible.

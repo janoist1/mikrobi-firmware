@@ -105,3 +105,15 @@ task = "FW-060"
 "third_party/sdl3/include/SDL3/SDL_version.h" = "57699fa4dbf6bb1baccdca06b7349968275750180549652c244f954d12d003ac"
 "third_party/sdl3/include/SDL3/SDL_video.h" = "93d9b525e8ae53620da3d6a9ea641a81ee25e2bdcada405540eb0a86ba38cffe"
 "third_party/sdl3/include/SDL3/SDL_vulkan.h" = "a0d1b8c6a2a7982e419dbdb8ea60fce09e99390238634ca117d82442953a4e1c"
+# Subset of the release archive, unmodified. Upstream offers Apache-2.0 OR GPL-2.0-or-later. Mikrobi uses Apache-2.0.
+[vendor.mbedtls]
+version = "3.6.8"
+url = "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2"
+sha256 = "bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b"
+license = "Apache-2.0"
+notice = "third_party/mbedtls/LICENSE"
+task = "FW-061"
+digest_list = "third_party/mbedtls/SHA256SUMS"
+[vendor.mbedtls.files]
+"third_party/mbedtls/LICENSE" = "9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b"
+"third_party/mbedtls/SHA256SUMS" = "fe6cd11bc34c1e695b80b1f34911ee10a1ca44d9fd16997127d4739c46e96eb2"

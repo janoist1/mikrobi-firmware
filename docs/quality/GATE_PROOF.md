@@ -59,6 +59,14 @@ The 15 permanent regressions run through `.venv/bin/python tools/gates/regressio
 
 The pass adds PyYAML 6.0.3 under MIT with its wheel notice and locked artifact inventory. The dependency preflight ran before wheel sync. The workflow check ran after installed-wheel verification. [Wheel approvals](dependencies.toml)
 
+## Vendor digest lists, FW-061
+
+A vendor entry may name a `digest_list`, a `sha256sum` file inside the vendor directory that is itself pinned under the entry's `files`. Mbed TLS uses it so that 130 records stay out of `host.toml`. The license notice stays pinned there directly. Vendored translation units compile in their own target with `EXPORT_COMPILE_COMMANDS OFF`, so the analyzers see authored code only. Hiding an authored unit the same way still fails the compile inventory as a missing source.
+
+| Finding | Negative check and control |
+|---|---|
+| Digest list | `test_vendor_digest_list_is_pinned_and_covers_each_file` accepts a matching list. It rejects a list whose own digest differs, a changed listed file, a duplicate record, a path containing `..` and a malformed record. |
+
 ## Open items
 
 | Deferred finding | Owner | Suggested task |

@@ -23,6 +23,22 @@ def host_policy():
     return tomllib.loads(POLICY.read_text())
 
 
+def vendor_digests(root, entry):
+    """Return reviewed path digests, including those in an optional digest-pinned list."""
+    digests = list(entry["files"].items())
+    if "digest_list" in entry:
+        listing = Path(entry["digest_list"])
+        content = (root / listing).read_bytes()
+        if hashlib.sha256(content).hexdigest() != entry["files"].get(str(listing)):
+            raise ValueError(f"{listing}: unpinned or modified vendor digest list")
+        for line in content.decode().splitlines():
+            record = re.fullmatch(r"([0-9a-f]{64})  ([\w./+-]+)", line)
+            if not record:
+                raise ValueError(f"{listing}: malformed vendor digest record")
+            digests.append((str(listing.parent / record[2]), record[1]))
+    return digests
+
+
 def vendor_files(root=ROOT, policy=None):
     if policy is None:
         policy = host_policy()
@@ -31,7 +47,7 @@ def vendor_files(root=ROOT, policy=None):
         if not (TASK_ID.fullmatch(entry["task"]) and entry["notice"] in entry["files"]
                 and entry["license"] and entry["url"].startswith("https://")):
             raise ValueError("invalid vendor approval")
-        for name, digest in entry["files"].items():
+        for name, digest in vendor_digests(root, entry):
             path = Path(name)
             if path.parts[0] != "third_party" or path.is_absolute() or ".." in path.parts:
                 raise ValueError(f"{name}: invalid vendor path")

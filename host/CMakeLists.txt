@@ -56,6 +56,23 @@ if(BUILD_TESTING)
     target_include_directories(hal_test SYSTEM PRIVATE "${repo}/third_party/doctest")
     target_link_libraries(hal_test PRIVATE mikrobi::hal mikrobi::contract)
     doctest_discover_tests(hal_test TEST_PREFIX "hal::" PROPERTIES TIMEOUT 20)
+
+    set(platform_tests "${repo}/tests/FW-061")
+    add_library(platform_test_main STATIC "${platform_tests}/main.cpp")
+    target_include_directories(platform_test_main SYSTEM PRIVATE "${repo}/third_party/doctest")
+    add_executable(platform_test "${platform_tests}/ble_test.cpp" "${platform_tests}/commit_test.cpp"
+                                 "${platform_tests}/contract_test.cpp" "${platform_tests}/core_test.cpp"
+                                 "${platform_tests}/doubles_test.cpp"
+                                 "${platform_tests}/flash_test.cpp" "${platform_tests}/root_test.cpp")
+    target_include_directories(platform_test SYSTEM PRIVATE "${repo}/third_party/doctest")
+    target_link_libraries(platform_test PRIVATE host_platform platform_test_main Threads::Threads)
+    doctest_discover_tests(platform_test TEST_PREFIX "platform::" PROPERTIES TIMEOUT 60)
+
+    # These cases open loopback sockets, which some sandboxes forbid.
+    add_executable(socket_test "${platform_tests}/network_test.cpp" "${platform_tests}/tls_peer.cpp")
+    target_include_directories(socket_test SYSTEM PRIVATE "${repo}/third_party/doctest")
+    target_link_libraries(socket_test PRIVATE host_platform platform_test_main mbedtls_subset Threads::Threads)
+    doctest_discover_tests(socket_test TEST_PREFIX "socket::" PROPERTIES TIMEOUT 60)
 endif()
 
 option(MIKROBI_HOST_SDL "Enable SDL host drivers" OFF)
@@ -66,4 +83,5 @@ endif()
 if(TARGET mikrobi::hal)
     add_subdirectory(audio)
     add_subdirectory(desktop)
+    add_subdirectory(platform)
 endif()
