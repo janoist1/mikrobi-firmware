@@ -1,0 +1,30 @@
+# Mikrobi firmware
+
+A new client for the current ai-chatbot-t25s prototype. Phase 1 replaces the xiaozhi fork in daily household use with our firmware and [our server](../mikrobi-server/README.md). Success requires Hungarian voice and feature parity, measured reductions in latency and local boot time, more free internal RAM and proven two-slot recovery. Every part must pass its [10/10 scorecard gate](docs/SCORECARD.md). This checkout is a plan. It has no buildable firmware yet.
+
+## Technology
+
+Use one portable C++ core with a thin HAL and two targets. Start with the [macOS/Linux sim robot](docs/ARCHITECTURE.md#sim-robot) using host sound or WAV, desktop eyes, keyboard, normal sockets and file storage. Run N headless clients against the Python service. After a successful Hungarian conversation, bind the same core to ESP-IDF v6.0.2 with direct C drivers, FreeRTOS ownership by core, fixed audio pools and a single authenticated WSS connection. Keep the ES8388 at 24 kHz duplex and the conversation half-duplex. Carry forward both microWakeWord models and the eyes engine after provenance checks. Test 20 ms Opus, visual resume and local-first boot on the ESP32-S3. The existing microphone and speaker stay in place. Voice interruption is deferred.
+
+## Start here
+
+- [Quality](docs/QUALITY.md) defines contract, CI, review and release regression gates.
+- [Architecture](docs/ARCHITECTURE.md) defines shared code, CI, emulation limits, deadlines, memory, A/B and reuse.
+- [Tasks](docs/TASKS.md) and [schedule](docs/SCHEDULE.md) define AI effort, owner time and board windows. The [joint schedule](../mikrobi-server/docs/SCHEDULE.md#start-together) assigns the first four sessions.
+- The server repository owns the [wire contract](../mikrobi-server/docs/PROTOCOL.md), [shared PR tasks](../mikrobi-server/docs/TASKS.md), [measurement rules and rollback](../mikrobi-server/docs/MIGRATION.md).
+- Read [agent rules](AGENTS.md) before work. Keep both repositories as siblings for these links.
+
+## Planned layout
+
+| Path | Responsibility |
+|---|---|
+| `host/` | Sim robot builds, desktop and headless launchers, host drivers and N-client tests |
+| `main/` | T25S composition, HAL bindings and startup |
+| `components/` | Portable core, HAL contracts, board drivers, media, wake, session, UI, jobs and recovery |
+| `profiles/` | Reproducible diagnostic and release build inputs |
+| `assets/` | Approved model and resource manifests |
+| `tests/` | Host vectors, on-device scenarios and fault tests |
+| `tools/` | Build, flash preflight, packaging and trace tooling |
+| `docs/` | Decisions, work orders and device schedule |
+
+The sim robot, T25S and web demo speak Mikrobi v1. Keep the legacy system in production through pre-cutover qualification, restoring the board between approved trials. Cutover installs two Mikrobi images and switches the matching server. Full rollback re-flashes the archived legacy binary and restarts the legacy add-on. Preserve a valid app and readable assets through every write.

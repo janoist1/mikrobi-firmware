@@ -1,0 +1,34 @@
+# Phase 1 firmware schedule
+
+**First run a Hungarian conversation on macOS/Linux.** Budget 12–16 working hours over D1–2 for that joint milestone. Build the T25S target from the same portable core after PR-023. Then reserve the physical robot for baseline capture, qualification and handover.
+
+The [joint schedule](../../mikrobi-server/docs/SCHEDULE.md) books **152 tasks across four AI sessions**. Its 16 robot windows assume one T25S, one operator and one four-hour slot per day, with timely owner approvals. Budget **21–24 calendar days** including a proposed 72-hour real-use soak, or **25–28 days** with the existing seven-day requirement. These estimates include up to three retest days. Slips in approvals, build rights, recovery readiness or test equipment extend the forecast.
+
+The [68 firmware tasks](TASKS.md) account for **42 h 20 min agent effort, 17 h 30 min bench time and 4 h 20 min owner time**. The joint plan counts PR trials separately. All work together takes an estimated 95 h 40 min of AI effort including cleanup, 40 h 30 min of direct bench work and 12 h 35 min of owner attention. A robot slot includes at least an additional hour for setup and safe return. These resources can overlap.
+
+## Firmware waves
+
+Use the [four-session booking](../../mikrobi-server/docs/SCHEDULE.md#parallel-sessions) for precise lane order and the [operator reservations](../../mikrobi-server/docs/SCHEDULE.md#robot-reservations) for task minutes. Windows below include the joint trials. Effort and task counts in this table cover FW IDs only.
+
+| Wave | FW tasks | Agent time | Robot windows | Device evidence required to advance |
+|---|---:|---|---|---|
+| W0 · Portable contracts | 10 | 5 h 40 min | None | Freeze the HAL and single core source list. Build the host skeleton on macOS/Linux. Clear host and target rights separately. Use simulated audio, storage, network and peripheral failures. |
+| W1 · Sim robot | 13 | 8 h 35 min | None | Run the same turn code in a desktop window and headless. Check 32,665 eyes frames, golden audio, v1 framing, clean capture, drain, abort and isolation with N=4. Run FW-068 stack and map fixture checks and join the PR-029 cleanup. Pass PR-017 and PR-023 including a live Hungarian answer and follow-up. |
+| W2 · T25S builds and M0 | 17 | 10 h 55 min | B1–B2, read-only reference | Identify A, rollback support and archived binary. Preserve both historical RAM observations separately. PR-020/PR-003 freeze baseline cohorts. Build both profiles with the shared core, embedded wake models, ≤3.5 MiB package, migration tests and safe preflight. Pass FW-066 with frozen per-profile map ceilings. FW-065 only retains useful emulation checks. |
+| W3 · Device boot and conversation | 6 | 3 h 20 min | B3–B5 | FW-016 requires ≤1.0 s visual and ≤2.5 s model readiness in all ten resets per cohort, ≥25% faster matched median and failed-boot recovery. Verify native esp-nn dispatch, CPU, identity and TLS. PR-019/PR-008 require visible wake ≤50 ms, warm upload and listening resume ≤100 ms medians, upload p95 <200 ms, clean capture ≤100 ms median, acoustic reply ≤1.5 s median and ≤2.5 s p95, and local abort ≤100 ms maximum. |
+| W4 · Household parity | 5 | 2 h 40 min | B6 | FW-029 and PR-009 pass controls, feedback, tuning, battery, admin and household journeys. Connected idle ≥95 KiB free internal, voice ≥40 KiB, largest internal DMA ≥32 KiB and core 1 idle ≥25% in steady voice with eyes. |
+| W5 · Peripheral parity | 10 | 6 h 45 min | B7–B8 | FW-037, FW-052 and PR-010 prove camera, QR, BLE, job and transit failure recovery. In ≥20 real voice/BLE handoffs require ≥40 KiB internal minimum and ≥32 KiB largest DMA, with zero lost capture or unexplained underruns. |
+| W6 · Recovery and release | 6 | 4 h | B9–B14 | Prove archived re-flash before the second native slot. Exercise interrupted updates, both slot directions, at least 100 mixed churn cycles with concurrent conversation, BLE, camera and OTA demand, and power profiles. Repeat on the frozen build with the loaded Pi. Require both scorecards through pre-cutover, all parity journeys and ≤30 min for each timed return. Restore A. |
+| W7 · Cutover and daily use | 1 | 25 min | B15 and B16 around PR-026 | With approval, flash both Mikrobi slots and switch the matching service and single writer. After real use, FW-043 repeats release-critical checks alongside SV-048. PR-014 requires all rows, a known-good turn and owner sign-off. |
+
+The [device scorecard](SCORECARD.md) and [server scorecard](../../mikrobi-server/docs/SCORECARD.md) control every threshold. Host timing and emulation cannot close latency, boot, DMA, per-core CPU, acoustics, radio, camera, update or recovery gates. Record actual denominators, failures, tails, baseline deltas and undo under the [measurement contract](../../mikrobi-server/docs/MIGRATION.md#measurement-contract). Keep unavailable evidence open.
+
+Join the dedicated [joint cleanup sessions](../../mikrobi-server/docs/SCHEDULE.md#quality-cleanup-sessions) at W1, W3, W5 and W7. The [firmware quality gates](QUALITY.md) govern CI and release evidence.
+
+## First sessions and critical path
+
+- Start **FW-058** in `components/hal/`, `host/CMakeLists.txt` and `host/cmake/` alongside **FW-003** in `docs/provenance/`. The server starts PR-001 and SV-003 on [separate paths](../../mikrobi-server/docs/SCHEDULE.md#start-together). Each task owns only its own test namespace in addition to the listed paths. Pin `v1.0-draft3` through PR-005.
+- Join host drivers, portable media and state in FW-062. FW-063 and FW-064 supply CI audio and load evidence. The owner listens in PR-023 before the T25S build. FW-001 verifies actual geometry. FW-004, FW-045, FW-015, FW-066, M0 and isolated Pi staging must pass before FW-016.
+- One operator handles B1–B16. Approve access, acoustic pickup, provider budgets, selected controls, radio trials, recovery procedure and every live change separately. The legacy service stays in production. Return the board to A after every pre-cutover window. If uninterrupted access to the only device is required, pause trials until a second suitable board is available.
+- Follow [slot and data recovery](../../mikrobi-server/docs/MIGRATION.md#slot-and-data-recovery). Never write the active slot. Keep one valid app and readable resources at all times. Full rollback re-flashes the archived legacy binary and restarts the matching legacy add-on after reconciling changes.
+- The [soak length is the owner's choice](../../mikrobi-server/docs/MIGRATION.md#daily-use-rule). Three complete 24-hour periods, ≥50 real turns and ≥10 per period retain repeated overnight coverage after structured fault testing. Keep seven days with ≥50 turns across ≥5 days unless the owner shortens it. Extend for insufficient traffic and restart after material fixes.
