@@ -1,0 +1,7 @@
+get_filename_component(store_test_repository_root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+include("${store_test_repository_root}/third_party/doctest/doctest.cmake")
+add_executable(store_test main.cpp store_test.cpp)
+set_target_properties(store_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+target_include_directories(store_test SYSTEM PRIVATE "${store_test_repository_root}/third_party/doctest")
+target_link_libraries(store_test PRIVATE mikrobi::store)
+doctest_discover_tests(store_test TEST_PREFIX "store::" PROPERTIES TIMEOUT 20)

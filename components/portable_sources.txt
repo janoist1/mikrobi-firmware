@@ -1,3 +1,5 @@
 components/gate_smoke/gate_smoke.cpp
 components/hal/types.cpp
 components/resources/lease_owner.cpp
+components/store/record.cpp
+components/store/store.cpp
