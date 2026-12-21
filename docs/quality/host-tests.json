@@ -52,12 +52,23 @@
     "store::write cancellation respects the publication boundary",
     "store::identity scopes report only presence status",
     "store::diagnostics are numeric and settings never access other storage",
-    "store::seeded crash reboot and reads agree with the reference model"
+    "store::seeded crash reboot and reads agree with the reference model",
+    "desktop::fixed ticks match headless and window RGB565 digests",
+    "desktop::expiry during transfer preserves the last good frame",
+    "desktop::invalid strip bounds and unavailable slots never take a loan",
+    "desktop::poll returns each cancelled or expired strip exactly once",
+    "desktop::script and window agree on start stop abort and volume holds",
+    "desktop::repeat noise and overlapping primary keys preserve physical edges",
+    "desktop::button reads fence old edges and report overruns",
+    "desktop::a stalled draw drops intermediate snapshots and preserves the newest",
+    "desktop::close during presentation drains loans before one shutdown",
+    "desktop::window close quit and failed draw each release video once"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",
     "tests/FW-006/resources_test": "resources::",
-    "store_test": "store::"
+    "store_test": "store::",
+    "desktop/desktop_test": "desktop::"
   },
   "host-debug": [],
   "host-tsan": [],

@@ -57,3 +57,7 @@ if(BUILD_TESTING)
     target_link_libraries(hal_test PRIVATE mikrobi::hal mikrobi::contract)
     doctest_discover_tests(hal_test TEST_PREFIX "hal::" PROPERTIES TIMEOUT 20)
 endif()
+
+if(TARGET mikrobi::hal)
+    add_subdirectory(desktop)
+endif()

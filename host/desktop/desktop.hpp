@@ -1,0 +1,179 @@
+#ifndef MIKROBI_DESKTOP_HPP
+#define MIKROBI_DESKTOP_HPP
+
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+
+#include "mikrobi/contract/contract.hpp"
+#include "mikrobi/hal/buttons.hpp"
+#include "mikrobi/hal/display.hpp"
+#include "mikrobi/hal/monotonic_clock.hpp"
+
+union SDL_Event;
+
+namespace mikrobi::desktop {
+
+struct Frame {
+    static constexpr int width = 296;
+    static constexpr int height = 240;
+    std::array<std::uint16_t, width * height> pixels{};
+    hal::MonotonicTime at{};
+
+    // FNV-1a 32 over the whole raster in row order, low byte first per RGB565 word.
+    // Time is metadata. Compute on demand, outside the transfer path.
+    std::uint32_t digest() const noexcept;
+};
+
+// Composition keeps this contiguous pool live until drain. Slot n starts at n * slot_bytes.
+// Only the accepted strip is loaned. Callers must leave that slot untouched until notify.
+struct PixelPool {
+    const std::byte *data;
+    std::uint16_t id;
+    std::uint16_t slots;
+    std::uint32_t slot_bytes;
+};
+
+// Main thread only. Draw borrows a stable snapshot until return. Release may run only
+// after draw returns, even if close was requested during the call.
+class Video {
+  public:
+    virtual ~Video() = default;
+    virtual bool draw(const Frame &frame) noexcept = 0;
+    virtual void release() noexcept = 0;
+};
+
+// One writer, one main-thread reader and one exchange slot. Only exchange transfers
+// ownership. A new complete snapshot supersedes an unread one, never the active draw.
+class Window {
+  public:
+    explicit Window(Video &video) noexcept : video_(video) {}
+    std::uint64_t dropped() const noexcept { return dropped_.load(); }
+
+  private:
+    friend class Desktop;
+    friend class Screen;
+    void publish(const Frame &frame) noexcept;
+    bool draw() noexcept;
+    void release() noexcept;
+    // Owner after main-thread release. Account for the last unread publication.
+    void discard() noexcept;
+
+    Video &video_;
+    std::array<Frame, 3> frames_{};
+    static constexpr unsigned ready = 4;
+    unsigned writer_ = 0;
+    unsigned reader_ = 1;
+    std::atomic<unsigned> middle_{2};
+    std::atomic<std::uint64_t> dropped_{0};
+};
+
+namespace detail {
+// Owner only. One accepted request per port. Rejection changes nothing. Cancellation
+// commits the first terminal status and poll alone releases the receiver.
+template <class Event> class Pending {
+  public:
+    Pending(const hal::MonotonicClock &clock, const std::atomic<bool> &closing) noexcept
+        : clock_(clock), closing_(closing) {}
+    Pending(const Pending &) = delete;
+    Pending &operator=(const Pending &) = delete;
+    ~Pending() { MIKROBI_INVARIANT(!active()); }
+
+    hal::Status admit(const hal::Request &request, hal::Receiver<Event> receiver) noexcept;
+    void cancel(hal::Generation through) noexcept;
+    bool active() const noexcept { return receiver_.notify != nullptr; }
+    hal::Status status() const noexcept;
+    void finish(hal::Status result, Event event) noexcept;
+
+  private:
+    const hal::MonotonicClock &clock_;
+    const std::atomic<bool> &closing_;
+    hal::Request last_{};
+    hal::Receiver<Event> receiver_{};
+    std::uint64_t retired_ = 0;
+    hal::Status terminal_ = hal::Status::ok;
+};
+} // namespace detail
+
+class Screen final : public hal::Display {
+  public:
+    Screen(const hal::MonotonicClock &clock, const std::atomic<bool> &closing, PixelPool pool,
+           Window *window) noexcept
+        : pending_(clock, closing), clock_(clock), pool_(pool), window_(window) {
+        MIKROBI_REQUIRE(pool.data && pool.slots && pool.slot_bytes);
+    }
+    hal::Status present(hal::Request request, hal::DisplayStrip strip,
+                        hal::Receiver<hal::BufferCompletion> receiver) noexcept override;
+    void poll() noexcept override;
+    void cancel(hal::Generation through) noexcept override;
+    // Owner view. Each completed strip updates a persistent, initially black raster.
+    const Frame &frame() const noexcept { return frames_[current_]; }
+
+  private:
+    detail::Pending<hal::BufferCompletion> pending_;
+    const hal::MonotonicClock &clock_;
+    PixelPool pool_;
+    Window *window_;
+    hal::DisplayStrip strip_{};
+    std::array<Frame, 2> frames_{};
+    unsigned current_ = 0;
+    void copy_strip(Frame &target) const noexcept;
+};
+
+// Space (start), Return (stop) and Escape (abort) operate the same physical primary
+// switch. FW-020 interprets its edges in session context. Hold duration is the interval
+// between press and release. Arrows are independent volume switches.
+enum class Key { space, enter, escape, up, down };
+
+class Keyboard final : public hal::Buttons {
+  public:
+    Keyboard(const hal::MonotonicClock &clock, const std::atomic<bool> &closing) noexcept
+        : pending_(clock, closing), clock_(clock) {}
+    hal::Status next(hal::Request request,
+                     hal::Receiver<hal::ButtonEvent> receiver) noexcept override;
+    void poll() noexcept override;
+    void cancel(hal::Generation through) noexcept override;
+
+    // One producer (script OR window). Repeats and duplicate transitions have no effect.
+    // Only edges after next count. Two edges before poll signal HAL input overrun.
+    void key(Key code, bool down, bool repeat = false) noexcept;
+    void release_all() noexcept;
+
+  private:
+    detail::Pending<hal::ButtonEvent> pending_;
+    const hal::MonotonicClock &clock_;
+    bool primary_held() const noexcept;
+    std::array<bool, 5> held_{};
+    std::array<hal::ButtonEvent, 2> edges_{};
+    std::atomic<unsigned> written_{0};
+    std::atomic<unsigned> consumed_{0};
+};
+
+// Provision before starting either context. The shared clock must support concurrent
+// reads in window mode. Only the owner calls HAL methods and poll. Main thread calls
+// event and pump. Either may request close. Join both before destroying dependencies.
+class Desktop {
+  private:
+    std::atomic<bool> closing_{false};
+    std::atomic<bool> released_{false};
+    bool shutdown_ = false;
+    Window *window_;
+
+  public:
+    Desktop(const hal::MonotonicClock &clock, PixelPool pool, Window *window = nullptr) noexcept
+        : window_(window), screen(clock, closing_, pool, window), buttons(clock, closing_) {}
+    Screen screen;
+    Keyboard buttons;
+
+    void event(const SDL_Event &input) noexcept;
+    void request_close() noexcept { closing_.store(true); }
+    // Pump through false. Main-thread resources are then released exactly once.
+    bool pump() noexcept;
+    // Poll through true. This one-shot shutdown event follows all terminal callbacks
+    // and video release. The owner never waits for a stalled presenter.
+    bool poll() noexcept;
+};
+
+} // namespace mikrobi::desktop
+#endif

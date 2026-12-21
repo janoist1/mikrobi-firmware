@@ -130,6 +130,8 @@ Feed the audio HAL from a host sound card or deterministic synthetic WAV source.
 
 **Own** `host/desktop/`
 
+**Status** Implemented in W0, see [evidence](evidence/FW-060.md).
+
 Render the shared pixel buffer in a desktop window on macOS and Linux using a reviewed SDL backend. Map keyboard press, hold and release to physical button events. Provide a headless framebuffer sink.
 
 - **Accept** Start, stop, abort and volume produce the same events in a script and the window. Closing the window drains resources. Presentation stalls never block audio.

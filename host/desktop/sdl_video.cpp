@@ -1,0 +1,64 @@
+#include "sdl_video.hpp"
+
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_init.h>
+#include <SDL3/SDL_render.h>
+
+namespace mikrobi::desktop {
+
+bool SdlVideo::open() noexcept {
+    MIKROBI_REQUIRE(!initialized_);
+    if (initialized_ || !SDL_InitSubSystem(SDL_INIT_VIDEO)) {
+        return false;
+    }
+    initialized_ = true;
+    if (SDL_CreateWindowAndRenderer("Mikrobi", Frame::width, Frame::height, 0, &window_,
+                                    &renderer_)) {
+        texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING,
+                                     Frame::width, Frame::height);
+    }
+    if (!texture_) {
+        release();
+        return false;
+    }
+    MIKROBI_ENSURE(window_ && renderer_ && texture_);
+    return true;
+}
+
+bool SdlVideo::step(Desktop &desktop) noexcept {
+    MIKROBI_REQUIRE(initialized_);
+    SDL_Event event{};
+    for (unsigned i = 0; i < 64 && SDL_PollEvent(&event); ++i) {
+        desktop.event(event);
+    }
+    return desktop.pump();
+}
+
+bool SdlVideo::draw(const Frame &frame) noexcept {
+    MIKROBI_REQUIRE(texture_ && renderer_);
+    return SDL_UpdateTexture(texture_, nullptr, frame.pixels.data(), Frame::width * 2) &&
+           SDL_RenderClear(renderer_) && SDL_RenderTexture(renderer_, texture_, nullptr, nullptr) &&
+           SDL_RenderPresent(renderer_);
+}
+
+void SdlVideo::release() noexcept {
+    if (texture_) {
+        SDL_DestroyTexture(texture_);
+        texture_ = nullptr;
+    }
+    if (renderer_) {
+        SDL_DestroyRenderer(renderer_);
+        renderer_ = nullptr;
+    }
+    if (window_) {
+        SDL_DestroyWindow(window_);
+        window_ = nullptr;
+    }
+    if (initialized_) {
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        initialized_ = false;
+    }
+    MIKROBI_ENSURE(!window_ && !renderer_ && !texture_ && !initialized_);
+}
+
+} // namespace mikrobi::desktop

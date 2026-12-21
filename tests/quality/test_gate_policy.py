@@ -216,6 +216,30 @@ class GatePolicyTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid vendor approval"):
             vendor_files(policy={"vendor": {"doctest": {**entry, "task": "other"}}})
 
+    def test_desktop_sdl_lookup_requires_guard_pin_and_vendor(self):
+        desktop = Path("host/desktop/CMakeLists.txt")
+        vendor = {Path("third_party/sdl3/include/SDL3/SDL.h")}
+        lookup = "find_package(SDL3 3.4.22 EXACT CONFIG REQUIRED)"
+        guarded = f"if(MIKROBI_HOST_SDL)\n    {lookup}\nendif()\n"
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / desktop.parent).mkdir(parents=True)
+            (root / desktop).write_text(guarded)
+            audit_build_inputs(root, [desktop], vendor)
+            for path, text, approved in (
+                (desktop, guarded, set()),
+                (Path("CMakeLists.txt"), guarded, vendor),
+                (desktop, lookup, vendor),
+                (desktop, guarded.replace("3.4.22", "3.4.21"), vendor),
+                (desktop, guarded.replace("EXACT ", ""), vendor),
+                (desktop, guarded + "find_package(Other)", vendor),
+                (desktop, guarded.replace("find_package", "find_library"), vendor),
+            ):
+                with self.subTest(path=path, text=text):
+                    (root / path).write_text(text)
+                    with self.assertRaisesRegex(ValueError, "undeclared CMake dependency"):
+                        audit_build_inputs(root, [path], approved)
+
     def test_notice_declarations_cover_supported_platforms(self):
         entry = load("docs/quality/dependencies.toml")["packages"]["pyyaml"]
         checksums = entry["notices"]["licenses/LICENSE"]
