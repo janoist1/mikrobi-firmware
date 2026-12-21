@@ -8,16 +8,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 RIGHTS = {"allowed", "hold", "forbidden"}
-RIGHTS_FIELDS = ("host_use", "target_use", "commercial_distribution")
+PLATFORM_FIELDS = ("host_use", "target_use")
+RIGHTS_FIELDS = (*PLATFORM_FIELDS, "commercial_distribution")
 DISPOSITIONS = {"port", "rewrite", "use", "replace", "hold", "drop"}
+APPROVALS = {"pending-owner", "existing-host-policy"}
 TEXT_FIELDS = (
     "id", "source", "version", "owner", "license", "notice", "disposition",
     "approval", *RIGHTS_FIELDS,
 )
-ESPRESSIF_TERMS = {"ESPRESSIF MIT License", "LicenseRef-Espressif-Modified-MIT"}
-ESPRESSIF_ONLY = {
+ESPRESSIF_TERMS = re.compile(
+    r"\b(?:Espressif (?:Modified )?MIT License|LicenseRef-Espressif-Modified-MIT)\b",
+    re.IGNORECASE,
+)
+ESPRESSIF_HOST_EXCLUSIONS = {
     "esp-sr", "esp-audio-codec", "esp-audio-effects", "gmf-fft", "esp-video",
     "esp-image-effects", "esp-new-jpeg", "webrtc-ns-esp-sr",
+    "esp-idf", "esp-idf-wifi-binaries", "esp-idf-phy-binaries", "esp-idf-bt-binaries",
 }
 
 
@@ -27,8 +33,8 @@ def load_toml(path):
 
 
 class ProvenanceTest(unittest.TestCase):
-    # Each candidate has one record. Permission requires verified terms.
-    # A hold records both the next verification step (if unverified) and a fallback.
+    # Permission requires verified terms for the scoped artifact and platform.
+    # Every hold records a verification step and a replacement.
     @classmethod
     def setUpClass(cls):
         ledger = load_toml("docs/provenance/firmware.toml")
@@ -62,8 +68,28 @@ class ProvenanceTest(unittest.TestCase):
         for entry in self.entries:
             with self.subTest(component=entry["id"]):
                 self.assertIn(entry["disposition"], DISPOSITIONS)
-                for field in RIGHTS_FIELDS:
-                    self.assertIn(entry[field], RIGHTS, field)
+                self.assertIn(entry["approval"], APPROVALS, "Unknown approval")
+                for field in PLATFORM_FIELDS:
+                    self.assertIn(entry[field], RIGHTS | {"not_applicable"}, field)
+                self.assertIn(entry["commercial_distribution"], RIGHTS)
+                if entry["disposition"] in {"use", "port"}:
+                    self.assertIn("allowed", [entry[field] for field in PLATFORM_FIELDS],
+                                  "Use and port require an allowed platform")
+
+    def test_platform_rights_match_scopes(self):
+        entries = {entry["id"]: entry for entry in self.entries}
+        host_only = (
+            "sdl3", "host-sdl3-audio", "sdl2-compat", "sdl2-native", "miniaudio",
+            "mbedtls-host", "libwebsockets-host", "host-posix-sockets", "doctest", "uv", "cpython",
+        )
+        for component in host_only:
+            with self.subTest(component=component):
+                self.assertEqual(entries[component]["target_use"], "not_applicable")
+        for component in ("esp-codec-dev", "esp-cam-sensor", "esp-tflite-micro",
+                          "mbedtls-esp-idf", "lwip-esp-idf", "nimble-esp-idf"):
+            with self.subTest(component=component):
+                self.assertEqual(entries[component]["host_use"], "not_applicable")
+        self.assertEqual(entries["host-posix-sockets"]["commercial_distribution"], "forbidden")
 
     def test_held_items_have_replacements(self):
         for entry in self.entries:
@@ -71,21 +97,39 @@ class ProvenanceTest(unittest.TestCase):
                 with self.subTest(component=entry["id"]):
                     self.assertTrue(entry["replacement"].strip(), "Held item needs a replacement")
 
-    def test_unverified_items_have_verification_steps_and_no_allowed_use(self):
+    def test_holds_require_steps_and_allowed_use_requires_verification(self):
         for entry in self.entries:
-            if not entry["verified"]:
-                with self.subTest(component=entry["id"]):
+            with self.subTest(component=entry["id"]):
+                rights = [entry[field] for field in RIGHTS_FIELDS]
+                if not entry["verified"] or "hold" in rights or entry["disposition"] == "hold":
                     step = entry.get("verification_step")
-                    self.assertIsInstance(step, str, "Unverified item needs a verification step")
-                    self.assertTrue(step.strip(), "Unverified item needs a verification step")
-                    self.assertNotIn("allowed", [entry[field] for field in RIGHTS_FIELDS])
+                    self.assertIsInstance(step, str, "Held or unverified item needs a verification step")
+                    self.assertTrue(step.strip(), "Held or unverified item needs a verification step")
+                if not entry["verified"]:
+                    self.assertNotIn("allowed", rights)
+
+    def test_reviewed_snapshots_remain_held(self):
+        entries = {entry["id"]: entry for entry in self.entries}
+        for component in ("esp-idf", "quirc", "webrtc-ns-esp-sr"):
+            with self.subTest(component=component):
+                entry = entries[component]
+                self.assertFalse(entry["verified"])
+                self.assertEqual(entry["target_use"], "hold")
+                self.assertEqual(entry["commercial_distribution"], "hold")
+        self.assertEqual(entries["quirc"]["host_use"], "hold")
 
     def test_espressif_only_libraries_are_forbidden_on_host(self):
-        self.assertLessEqual(ESPRESSIF_ONLY, {entry["id"] for entry in self.entries})
+        self.assertLessEqual(ESPRESSIF_HOST_EXCLUSIONS, {entry["id"] for entry in self.entries})
         for entry in self.entries:
-            if entry["id"] in ESPRESSIF_ONLY or entry["license"] in ESPRESSIF_TERMS:
+            if entry["id"] in ESPRESSIF_HOST_EXCLUSIONS or ESPRESSIF_TERMS.search(entry["license"]):
                 with self.subTest(component=entry["id"]):
                     self.assertEqual(entry["host_use"], "forbidden")
+
+    def test_libwebsockets_is_dropped(self):
+        entry = next(entry for entry in self.entries if entry["id"] == "libwebsockets-host")
+        self.assertEqual(entry["disposition"], "drop")
+        self.assertEqual(entry["host_use"], "hold")
+        self.assertFalse(entry["verified"])
 
     def test_host_vendors_match_allowed_ledger_entries(self):
         entries = {entry["id"]: entry for entry in self.entries}
@@ -95,5 +139,13 @@ class ProvenanceTest(unittest.TestCase):
                 self.assertIn(vendor, entries, "Host vendor is missing from the ledger")
                 entry = entries[vendor]
                 self.assertEqual(entry["host_use"], "allowed")
+                self.assertEqual(entry["disposition"], "use")
                 self.assertEqual(entry["version"], policy["version"])
                 self.assertEqual(entry["license"], policy["license"])
+
+    def test_bootstrap_versions_match_existing_host_policy(self):
+        entries = {entry["id"]: entry for entry in self.entries}
+        uv_requirement = (ROOT / "docs/quality/uv-bootstrap.txt").read_text().split()[0]
+        self.assertEqual(f"uv=={entries['uv']['version']}", uv_requirement)
+        python_version = (ROOT / ".python-version").read_text().strip()
+        self.assertEqual(entries["cpython"]["version"], python_version)
