@@ -63,12 +63,13 @@
   "host-tsan": [],
   "host-release": [],
   "python": {
-    "minimum": 32,
+    "minimum": 50,
     "suites": [
       "test_gate_policy.GatePolicyTest",
       "test_map_budget.MapBudgetTest",
       "test_provenance.ProvenanceTest",
-      "test_nested_components.NestedComponentTest"
+      "test_nested_components.NestedComponentTest",
+      "test_trace.TraceTest"
     ]
   }
 }

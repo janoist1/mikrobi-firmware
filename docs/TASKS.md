@@ -69,6 +69,7 @@ Record file origin, revision, owner, license, permitted use, notices and replace
 
 **Own** `tools/trace/`
 
+**Status** Implemented in W0, see [evidence](evidence/FW-002.md).
 Implement the device half of the proposed measurement contract. Filter LATENCY and heap lines at capture. Treat absent legacy runtime and boot markers as unknown. Leave the reference unchanged.
 
 - **Accept** One turn, abort, core counter wrap, new task, missing end and allocator peak produce correct numeric results. No raw serial output or hot-path printing.
