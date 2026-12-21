@@ -115,9 +115,10 @@ class TraceTest(unittest.TestCase):
         self.assertEqual(result["markers"]["device"]["device_first_uplink_write"], 12001)
 
     def test_report_lower_bound(self):
-        old = b"I (999) LatencyTrace: " + WAKE
-        current = b"I (1000) LatencyTrace: " + WAKE.replace(b"up1=60", b"up1=70")
-        self.assertEqual(capture(BytesIO(old)).turns[0].log_ms, 999)
+        # WAKE spans 300 ms, so its turn began at or before the report time less 300 ms.
+        old = b"I (1299) LatencyTrace: " + WAKE
+        current = b"I (1300) LatencyTrace: " + WAKE.replace(b"up1=60", b"up1=70")
+        self.assertEqual(capture(BytesIO(old)).turns[0].log_ms, 1299)
         for data in (old, WAKE):
             result = record(data, min_device_ms=1000)
             self.assertEqual(result["outcome"], "failed")

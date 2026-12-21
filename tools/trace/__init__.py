@@ -54,6 +54,13 @@ class Turn:
     log_ms: int | None
 
     @property
+    def latest_start_ms(self):
+        """The turn began no later than its report time less its longest elapsed stamp."""
+        if self.log_ms is None:
+            return None
+        return self.log_ms - max(ms for ms in self.legacy_ms.values() if ms is not None)
+
+    @property
     def marks(self):
         names = {_ORIGINS[self.origin]: 1}
         for key, name in _MARKS.items():
@@ -141,7 +148,7 @@ class Trace:
         if min_device_ms is not None:
             if type(min_device_ms) is not int or min_device_ms < 0:
                 raise ValueError("invalid device time bound")
-            turns = [t for t in turns if t.log_ms is not None and t.log_ms >= min_device_ms]
+            turns = [t for t in turns if t.log_ms is not None and t.latest_start_ms >= min_device_ms]
         # The next wake or button can flush the previous turn's abort.
         turn = turns[0] if len(turns) == 1 else None
         if turn is None or turn.origin != origin or (turn.aborted and cohort != "abort"):
