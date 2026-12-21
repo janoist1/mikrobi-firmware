@@ -64,5 +64,6 @@ if(MIKROBI_HOST_SDL)
 endif()
 
 if(TARGET mikrobi::hal)
+    add_subdirectory(audio)
     add_subdirectory(desktop)
 endif()
