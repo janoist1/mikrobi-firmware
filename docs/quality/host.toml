@@ -18,6 +18,7 @@ sdk = []
 "components/hal" = []
 "components/resources" = ["components/contract", "components/hal"]
 "components/store" = ["components/contract", "components/hal"]
+"components/ui/boot" = ["components/contract", "components/hal"]
 
 [vendor.doctest]
 version = "2.4.12"

@@ -213,6 +213,7 @@ In the portable core implement one 24-to-16 kHz conversion, static gain, clippin
 
 **Own** `components/ui/boot/`
 
+**Status** Implemented in W1, see [evidence](evidence/FW-014.md).
 Draw local eyes and status through the display HAL with bounded flush requests. Distinguish frame presentation from actual panel visibility.
 
 - **Accept** Offline boot, wake and failure are distinct. A delayed fake flush drops a visual frame without blocking the audio owner.
