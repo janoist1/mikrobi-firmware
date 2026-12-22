@@ -10,6 +10,8 @@ TEST_CASE("seeded device models agree after every step") {
         run_model<Turn>(seed, 200);
         run_model<Resume>(seed, 200);
         run_model<Release>(seed, 200);
+        run_model<Turn, LedgerTurn>(seed, 200);
+        run_model<Release, Slots>(seed, 200);
     }
 }
 
@@ -50,24 +52,26 @@ TEST_CASE("turn fence rejects stale streams and callbacks through settlement") {
                                                 {A::callback, 1, 1, 1, 1},
                                                 {A::callback, 1, 1, 1, 2},
                                                 {A::close_input},
-                                                {A::reply},
-                                                {A::filler},
-                                                {A::end_media},
+                                                {A::reply, 1, 1},
+                                                {A::filler, 1, 1, 2},
+                                                {A::end_media, 1, 1, 2},
                                                 {A::drain},
-                                                {A::answer},
+                                                {A::answer, 1, 1, 4},
                                                 {A::callback, 1, 1, 2},
                                                 {A::callback, 1, 1, 4},
                                                 {A::abort},
-                                                {A::peer_cancel},
-                                                {A::peer_cancel},
+                                                {A::peer_cancel, 1, 1},
+                                                {A::peer_cancel, 1, 1},
                                                 {A::start},
                                                 {A::callback, 1, 1, 4},
                                                 {A::pump},
-                                                {A::ack},
+                                                {A::ack, 1, 1},
                                                 {A::start},
                                                 {A::commit}});
     CHECK(trace.attempts() == std::vector<Attempt>{{Effect::open, 1, 1},
                                                    {Effect::upload, 1, 1},
+                                                   {Effect::listen_close, 1, 1},
+                                                   {Effect::playout, 1, 2},
                                                    {Effect::play, 1, 4},
                                                    {Effect::fence, 1},
                                                    {Effect::cancel, 1},
@@ -83,11 +87,12 @@ TEST_CASE("crossed opener retires its stream and missing ack closes") {
                              {A::commit},
                              {A::close_input},
                              {A::abort},
-                             {A::reply},
-                             {A::answer},
+                             {A::reply, 1, 1},
+                             {A::answer, 1, 1, 2},
                              {A::callback, 1, 1, 2}});
     CHECK(turn.state.playback == 2);
-    const auto trace = play<Turn, Input>(turn, {{A::timeout}, {A::ack}, {A::start}, {A::commit}});
+    const auto trace =
+        play<Turn, Input>(turn, {{A::timeout}, {A::ack, 1, 1}, {A::start}, {A::commit}});
     CHECK(trace.attempts() == std::vector<Attempt>{{Effect::close}});
     CHECK(turn.state.phase == Phase::closed);
 }
@@ -121,14 +126,14 @@ TEST_CASE("attempt limit and withdrawal survive resets") {
     Release ota;
     play<Release, Request>(ota, {{U::offer, 2},
                                  {U::download},
-                                 {U::bad},
+                                 {U::finish, 0, 0, CheckResult::bad},
                                  {U::withdraw},
                                  {U::reset},
                                  {U::offer, 1},
                                  {U::download},
                                  {U::offer, 2},
                                  {U::download},
-                                 {U::bad},
+                                 {U::finish, 0, 0, CheckResult::bad},
                                  {U::download},
                                  {U::reset}});
     CHECK(ota.state.attempts == 3);
@@ -140,27 +145,28 @@ TEST_CASE("attempt limit and withdrawal survive resets") {
 
 TEST_CASE("trial death and reset after validity choose opposite slots") {
     using U = Update;
-    for (auto decision : {U::previous, U::reset, U::timeout, U::healthy, U::mark_valid}) {
+    for (auto decision : {U::boot_previous, U::reset, U::timeout, U::healthy, U::mark_valid}) {
         Release ota;
         const auto trace = play<Release, Request>(ota, {{U::offer, 1},
                                                         {U::unsafe},
                                                         {U::download},
                                                         {U::select},
-                                                        {U::verified},
+                                                        {U::finish},
                                                         {U::reset},
                                                         {U::busy},
                                                         {U::select},
                                                         {U::withdraw},
                                                         {U::select},
                                                         {U::reset},
-                                                        {U::offline},
+                                                        {U::server_down},
                                                         {decision},
                                                         {U::reset},
                                                         {U::offer, 1}});
         const bool ok = decision == U::mark_valid || decision == U::healthy;
         CHECK(ota.state.outcome == (ok ? Outcome::confirmed : Outcome::rolled_back));
         CHECK(ota.state.running == (ok ? 1 : 0));
-        std::vector<Attempt> expected{{Effect::stage, 1}, {Effect::select, 1}};
+        std::vector<Attempt> expected{
+            {Effect::stage, 1}, {Effect::persist, 1, selected_mark}, {Effect::select, 1}};
         if (ok) {
             expected.push_back({Effect::valid, 1});
         }
@@ -170,6 +176,9 @@ TEST_CASE("trial death and reset after validity choose opposite slots") {
 }
 
 TEST_CASE("prefix oracle detects skipped fences stale output and late retries") {
+    reject<Turn>(TurnDevice{Fault::upload_closed});
+    reject<Turn>(TurnDevice{Fault::old_token});
+    reject<Turn>(TurnDevice{Fault::ignore_ids});
     reject<Turn>(TurnDevice{Fault::skip_fence});
     reject<Turn>(TurnDevice{Fault::stale_stream});
     reject<Turn>(TurnDevice{Fault::late_write});
@@ -177,6 +186,10 @@ TEST_CASE("prefix oracle detects skipped fences stale output and late retries") 
 }
 
 TEST_CASE("prefix oracle detects replay and unsafe release decisions") {
+    reject<Resume>(ResumeDevice{Fault::ignore_ack});
+    reject<Resume>(ResumeDevice{Fault::late_deadline});
+    reject<Release>(ReleaseDevice{Fault::select_first});
+    reject<Release>(ReleaseDevice{Fault::free_timeout});
     reject<Resume>(ResumeDevice{Fault::replay});
     reject<Release>(ReleaseDevice{Fault::keep_trial});
     reject<Release>(ReleaseDevice{Fault::retry_selection});
@@ -188,16 +201,18 @@ TEST_CASE("release preserves zero and incompatible selection high water") {
     Release ota;
     play<Release, Request>(ota, {{U::offer, 0}});
     CHECK(ota.state.phase == Stage::offered);
-    play<Release, Request>(ota, {{U::withdraw}, {U::incompatible, 9}, {U::reset}, {U::offer, 8}});
+    play<Release, Request>(
+        ota,
+        {{U::withdraw}, {U::offer, 9, 0, CheckResult::incompatible}, {U::reset}, {U::offer, 8}});
     CHECK(ota.state.high == 9);
     CHECK(ota.state.last == -1);
     CHECK(ota.state.phase == Stage::idle);
-    play<Release, Request>(ota, {{U::installed, 10}, {U::offer, 9}});
+    play<Release, Request>(ota, {{U::offer, 10, 0, CheckResult::installed}, {U::offer, 9}});
     CHECK(ota.state.last == 10);
     CHECK(ota.state.outcome == Outcome::confirmed);
     play<Release, Request>(ota, {{U::offer, 11},
                                  {U::download},
-                                 {U::verified},
+                                 {U::finish},
                                  {U::select},
                                  {U::reset},
                                  {U::mark_valid, 0, 30001}});
@@ -208,9 +223,12 @@ TEST_CASE("release preserves zero and incompatible selection high water") {
 TEST_CASE("blocked cancellation and unsolicited acknowledgement end the socket") {
     for (auto action : {Action::blocked_abort, Action::ack}) {
         Turn turn;
-        const auto trace = play<Turn, Input>(turn, {{Action::start}, {Action::commit}, {action}});
+        const auto trace =
+            play<Turn, Input>(turn, {{Action::start}, {Action::commit}, {action, 1, 1}});
         CHECK(trace.attempts() ==
-              std::vector<Attempt>{{Effect::open, 1, 1}, {Effect::fence, 1}, {Effect::close}});
+              std::vector<Attempt>{{Effect::open, 1, 1},
+                                   {Effect::fence, 1},
+                                   {Effect::close, action == Action::ack ? 1002U : 0U}});
         CHECK(turn.state.phase == Phase::closed);
     }
 }
@@ -237,4 +255,164 @@ TEST_CASE("new session restarts wire ids but never reuses a capture token") {
                                                 {A::callback, 2, 1, 1, 2}});
     CHECK(trace.attempts() == std::vector<Attempt>{{Effect::open, 1, 1}, {Effect::upload, 1, 1}});
     CHECK(turn.state.sid == 2);
+}
+
+TEST_CASE("invalid order fences and closes an active turn") {
+    using A = Action;
+    for (auto action : {A::reply, A::filler, A::answer, A::finish}) {
+        Turn turn;
+        auto trace = play<Turn, Input>(
+            turn, {{A::start},
+                   {A::commit},
+                   {action, 1, 1, action == A::answer || action == A::filler ? 2U : 0U}});
+        CHECK(turn.state.phase == Phase::closed);
+        CHECK(trace.attempts() == std::vector<Attempt>{{Effect::open, 1, 1},
+                                                       {Effect::fence, 1},
+                                                       {Effect::close, 1002}});
+    }
+}
+
+TEST_CASE("retired peer controls cannot settle a new turn") {
+    using A = Action;
+    Turn turn;
+    play<Turn, Input>(turn, {{A::start},
+                             {A::commit},
+                             {A::close_input},
+                             {A::finish, 1, 1},
+                             {A::start},
+                             {A::commit},
+                             {A::close_input},
+                             {A::finish, 1, 1}});
+    CHECK(turn.state.phase == Phase::thinking);
+    Turn wrong = turn;
+    const auto rejected = play<Turn, Input>(wrong, {{A::peer_close, 1, 2, 1}});
+    CHECK(rejected.attempts() == std::vector<Attempt>{{Effect::fence, 2}, {Effect::close, 1002}});
+    auto reopened = play<Turn, Input>(wrong, {{A::reconnect}, {A::greeting}, {A::finish, 1, 1}});
+    CHECK(reopened.attempts() == std::vector<Attempt>{{Effect::greeting, 1}});
+    CHECK(wrong.state.phase == Phase::thinking);
+    play<Turn, Input>(turn, {{A::reply, 1, 2}, {A::answer, 1, 2, 4}});
+    CHECK(turn.state.phase == Phase::closed);
+}
+
+TEST_CASE("active ack is fatal and cancel has a one second deadline") {
+    using L = Link;
+    Resume resume;
+    const auto trace = play(resume, {L::connect, L::accept, L::open, L::ack});
+    CHECK(resume.state.phase == Connection::closed);
+    CHECK(trace.attempts() ==
+          std::vector<Attempt>{
+              {Effect::hello}, {Effect::open, 1, 1}, {Effect::fence, 1}, {Effect::close, 1002}});
+    for (auto time : {L::boundary, L::expire}) {
+        Resume timed;
+        play(timed, {L::connect, L::accept, L::open, L::cancel, time});
+        CHECK(timed.state.phase == Connection::closed);
+        CHECK(timed.state.settled == 0);
+    }
+}
+
+TEST_CASE("download timeout consumes an attempt and selection persists first") {
+    using U = Update;
+    Release ota;
+    play<Release, Request>(ota, {{U::offer, 1}, {U::download}, {U::mark_valid, 0, 30001}});
+    CHECK(ota.state.phase == Stage::downloading);
+    play<Release, Request>(ota, {{U::timeout}});
+    CHECK(ota.state.attempts == 1);
+    CHECK(ota.state.phase == Stage::offered);
+    const auto trace = play<Release, Request>(ota, {{U::download}, {U::finish}, {U::select}});
+    CHECK(trace.attempts() == std::vector<Attempt>{{Effect::stage, 1},
+                                                   {Effect::persist, 1, selected_mark},
+                                                   {Effect::select, 1}});
+}
+
+TEST_CASE("reserved capture greeting and notice allocate independent ids") {
+    using A = Action;
+    Turn turn;
+    const auto trace = play<Turn, Input>(turn, {{A::greeting},
+                                                {A::reply, 1, 1, 0, 0, Kind::greeting},
+                                                {A::answer, 1, 1, 2, 0, Kind::greeting},
+                                                {A::end_media, 1, 1, 2},
+                                                {A::drain},
+                                                {A::finish, 1, 1},
+                                                {A::notify},
+                                                {A::finish, 1, 2},
+                                                {A::reserve},
+                                                {A::commit},
+                                                {A::close_input},
+                                                {A::close_input},
+                                                {A::callback, 1, 3, 1, 1},
+                                                {A::reply, 1, 3},
+                                                {A::answer, 1, 3, 4},
+                                                {A::end_media, 1, 3, 4},
+                                                {A::callback, 1, 3, 1, 1},
+                                                {A::drain},
+                                                {A::drain},
+                                                {A::abort},
+                                                {A::drain}});
+    CHECK(trace.attempts() == std::vector<Attempt>{{Effect::greeting, 1},
+                                                   {Effect::playout, 1, 2},
+                                                   {Effect::notify, 2},
+                                                   {Effect::reserve, 3},
+                                                   {Effect::open, 3, 1},
+                                                   {Effect::listen_close, 3, 1},
+                                                   {Effect::playout, 3, 4},
+                                                   {Effect::fence, 3},
+                                                   {Effect::cancel, 3}});
+}
+
+TEST_CASE("correctly tagged late upload and withdrawn token stay silent") {
+    using A = Action;
+    TurnDevice device;
+    auto trace = play<TurnDevice, Input>(device, {{A::start},
+                                                  {A::abort},
+                                                  {A::start},
+                                                  {A::commit},
+                                                  {A::callback, 1, 1, 1, 1},
+                                                  {A::peer_close, 1, 1, 1},
+                                                  {A::callback, 1, 1, 1, 2},
+                                                  {A::reply, 1, 1},
+                                                  {A::callback, 1, 1, 1, 2},
+                                                  {A::answer, 1, 1, 2},
+                                                  {A::callback, 1, 1, 1, 2}});
+    CHECK(trace.attempts() == std::vector<Attempt>{{Effect::open, 1, 1}});
+    CHECK(device.view.phase == Phase::playing);
+}
+
+TEST_CASE("cancel deadline charges only excess time to resume") {
+    using L = Link;
+    Resume resume;
+    play(resume, {L::connect, L::accept, L::open, L::cancel, L::almost});
+    CHECK(resume.state.phase == Connection::cancelling);
+    CHECK(play(resume, {L::tick}).attempts() == std::vector<Attempt>{{Effect::close}});
+    play(resume, {L::boundary, L::connect, L::accept});
+    CHECK(resume.state.context == Context::resumed);
+}
+
+TEST_CASE("reset between selected record and slot request cannot retry") {
+    using U = Update;
+    Release ota;
+    auto trace = play<Release, Request>(ota, {{U::offer, 9},
+                                              {U::download},
+                                              {U::finish},
+                                              {U::select, 0, 0, CheckResult::good, true},
+                                              {U::reset},
+                                              {U::offer, 9},
+                                              {U::select}});
+    CHECK(ota.state.outcome == Outcome::rolled_back);
+    CHECK(trace.attempts() ==
+          std::vector<Attempt>{{Effect::stage, 1},
+                               {Effect::persist, 9, selected_mark},
+                               {Effect::persist, 9, static_cast<unsigned>(Outcome::rolled_back)}});
+}
+
+TEST_CASE("failure identifies event states and complete traces") {
+    TurnDevice mutant{Fault::duplicate_ack};
+    std::ostringstream report;
+    REQUIRE(first_failure<Turn>(0, 200, mutant, &report) > 0);
+    const auto text = report.str();
+    CHECK(text.find("trace=[") != text.rfind("trace=["));
+    CHECK(text.find("cancelled(") != text.rfind("cancelled("));
+    for (const auto *label : {"seed=0", "step=", "event=peer_cancel",
+                              "expected state=", "actual state=", "trace=[", "cancelled("}) {
+        CHECK(text.find(label) != std::string::npos);
+    }
 }

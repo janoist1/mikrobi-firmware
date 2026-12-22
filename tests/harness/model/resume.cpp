@@ -4,6 +4,38 @@
 
 namespace harness {
 
+std::ostream &operator<<(std::ostream &out, Link e) {
+    constexpr const char *names[] = {"connect",  "accept", "fresh",    "foreign",  "lose_ack",
+                                     "open",     "finish", "cancel",   "ack",      "loss",
+                                     "tick",     "almost", "deadline", "boundary", "expire",
+                                     "callback", "pump"};
+    return out << names[static_cast<unsigned>(e)];
+}
+
+std::ostream &operator<<(std::ostream &out, const ResumeState &s) {
+    constexpr const char *names[] = {"closed", "negotiating", "ready", "active", "cancelling"};
+    return out << names[static_cast<unsigned>(s.phase)] << "(sid=" << s.sid
+               << " settled=" << s.settled << " context=" << static_cast<unsigned>(s.context)
+               << ")";
+}
+
+unsigned advance_ms(Link e) {
+    switch (e) {
+    case Link::tick:
+        return 1;
+    case Link::almost:
+        return 999;
+    case Link::deadline:
+        return 1000;
+    case Link::boundary:
+        return 60000;
+    case Link::expire:
+        return 60001;
+    default:
+        return 0;
+    }
+}
+
 bool ResumeState::operator==(const ResumeState &other) const {
     return std::tie(phase, context, sid, settled) ==
            std::tie(other.phase, other.context, other.sid, other.settled);
@@ -27,6 +59,19 @@ ResumeState Resume::step(Link event, Port &port) {
     using L = Link;
     auto &s = state;
     auto &p = s.phase;
+    if (const auto delta = advance_ms(event)) {
+        if (p == C::cancelling) {
+            wait_ms += delta;
+            if (wait_ms >= 1000) {
+                port({Effect::close});
+                p = C::closed;
+                age_ms = wait_ms - 1000;
+            }
+        } else if (p == C::closed || p == C::negotiating) {
+            age_ms += delta;
+        }
+        return s;
+    }
     if (p == C::closed && event == L::connect) {
         port({Effect::hello, s.sid, s.settled});
         p = C::negotiating;
@@ -46,6 +91,14 @@ ResumeState Resume::step(Link event, Port &port) {
         port({Effect::fence, s.settled + 1});
         port({Effect::cancel, s.settled + 1});
         p = C::cancelling;
+        wait_ms = 0;
+    } else if (event == L::ack && (p == C::active || (p == C::ready && !s.settled))) {
+        if (p == C::active) {
+            port({Effect::fence, s.settled + 1});
+        }
+        port({Effect::close, 1002});
+        p = C::closed;
+        age_ms = 0;
     } else if ((p == C::active && event == L::finish) || (p == C::cancelling && event == L::ack)) {
         ++s.settled;
         p = C::ready;
@@ -57,12 +110,6 @@ ResumeState Resume::step(Link event, Port &port) {
             age_ms = 0;
         }
         p = C::closed;
-    }
-    if (event == L::boundary) {
-        age_ms += 60000;
-    }
-    if (event == L::expire) {
-        age_ms += 60001;
     }
     return s;
 }

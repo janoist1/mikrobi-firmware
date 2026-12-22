@@ -16,7 +16,7 @@
     "voice_digest": "5da8255984d1b8958cba6cad7c2756659f00225efa37668fb795c3a41858f7f0",
     "digest": "9e31d51a27a6d7c547c807f6cfcab8932a9ac462523df5397826f4cd0d232adc"
   },
-  "voice_digest": "0dece249a408a9c69dda073cdedbc7f13d728fbb31d221aa88bdc3f816c6b983",
+  "v1_manifest_digest": "0dece249a408a9c69dda073cdedbc7f13d728fbb31d221aa88bdc3f816c6b983",
   "metric_revision": "metrics-v1.0",
   "files": {
     "tests/harness/contract/v1/vectors/fencing.json": "d73914829e9dbe786023e075bbb6020762e34fb549584c3491be5c9f3de10c5f",

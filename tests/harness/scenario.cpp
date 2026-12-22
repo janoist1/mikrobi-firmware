@@ -37,7 +37,9 @@ struct Scratch {
 
 struct Boot {
     host::SteppedClock clock;
-    test::AudioFixture audio;
+    test::Pool pcm;
+    test::CaptureFake capture{pcm, clock};
+    test::Events<hal::CapturedAudio> captured;
     host::BufferPool pool{2, 1, 1};
     host::ScriptedBle radio{pool, clock, peer};
     std::optional<host::RobotRoot> root;
@@ -65,21 +67,20 @@ struct Boot {
             position += delta.value;
         }
         previous = counter;
-        audio.clock.set(clock.now().us);
         const auto request = test::make_request(1, ++sequence, clock.now().us + 501);
-        REQUIRE(audio.submit(request, 0) == Status::ok);
+        REQUIRE(capture.capture(request, pcm.buffer(0), {16'000}, captured.receiver()) ==
+                Status::ok);
         clock.advance(500);
-        audio.clock.set(clock.now().us);
-        audio.capture.complete(request.operation, {position});
-        audio.capture.poll();
-        audio.capture.late_completion(request.operation);
-        audio.capture.poll();
-        REQUIRE(audio.events.count == 1);
-        REQUIRE(audio.pool.owned_by_core(0));
-        const auto &event = audio.events.values.front();
+        capture.complete(request.operation, {position});
+        capture.poll();
+        capture.late_completion(request.operation);
+        capture.poll();
+        REQUIRE(captured.count == 1);
+        REQUIRE(pcm.owned_by_core(0));
+        const auto &event = captured.values.front();
         out.completions.push_back(event.transfer.result.status);
         out.positions.push_back(event.first.value);
-        audio.events.count = 0;
+        captured.count = 0;
     }
 
     void connect() {
@@ -109,7 +110,15 @@ struct Boot {
         REQUIRE(radio.write(test::make_request(generation, ++sequence, clock.now().us + 100), data,
                             buffer, events.receiver()) == Status::ok);
         REQUIRE(pool.loaned(buffer.handle));
-        clock.advance(std::min(step.value, 100U));
+        // Observe the last instant before readiness or expiry, whichever comes first.
+        const auto due = std::min(step.value, 100U);
+        if (due != 0) {
+            clock.advance(due - 1);
+            radio.poll();
+            REQUIRE(events.count == 0);
+            REQUIRE(pool.loaned(buffer.handle));
+            clock.advance(1);
+        }
         radio.poll();
         REQUIRE(events.count == 1);
         if (step.value > 100) {

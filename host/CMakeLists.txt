@@ -74,17 +74,21 @@ if(BUILD_TESTING)
 
     set(harness "${repo}/tests/harness")
     set(release_cases "${harness}/contract/services/vectors/release.json")
+    set(fencing_cases "${harness}/contract/v1/vectors/fencing.json")
+    set(fencing_vectors "${CMAKE_CURRENT_BINARY_DIR}/fencing-vectors.txt")
     set(projection "${repo}/tests/FW-050/vectors.py")
     set(release_vectors "${CMAKE_CURRENT_BINARY_DIR}/release-vectors.txt")
-    add_custom_command(OUTPUT "${release_vectors}"
+    add_custom_command(OUTPUT "${release_vectors}" "${fencing_vectors}"
         COMMAND "${repo}/.venv/bin/python" -I "${projection}" "${release_cases}" "${release_vectors}"
-        DEPENDS "${projection}" "${release_cases}" VERBATIM)
-    add_executable(harness_test "${release_vectors}" "${repo}/tests/FW-050/vector_test.cpp"
-        "${repo}/tests/FW-050/model_test.cpp"
+            "${fencing_cases}" "${fencing_vectors}"
+        DEPENDS "${projection}" "${release_cases}" "${fencing_cases}" VERBATIM)
+    add_executable(harness_test "${release_vectors}" "${fencing_vectors}" "${repo}/tests/FW-050/vector_test.cpp"
+        "${repo}/tests/FW-050/model_test.cpp" "${repo}/tests/FW-050/turn_devices.cpp"
         "${repo}/tests/FW-050/scenario_test.cpp" "${repo}/tests/FW-050/subjects.cpp"
         "${harness}/scenario.cpp" "${harness}/model/turn.cpp"
         "${harness}/model/resume.cpp" "${harness}/model/release.cpp")
-    target_compile_definitions(harness_test PRIVATE RELEASE_VECTORS="${release_vectors}")
+    target_compile_definitions(harness_test PRIVATE FENCING_VECTORS="${fencing_vectors}"
+        RELEASE_VECTORS="${release_vectors}")
     target_include_directories(harness_test PRIVATE "${repo}/tests" "${harness}")
     target_include_directories(harness_test SYSTEM PRIVATE "${repo}/third_party/doctest")
     target_link_libraries(harness_test PRIVATE host_platform platform_test_main Threads::Threads)

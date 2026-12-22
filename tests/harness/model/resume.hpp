@@ -21,6 +21,9 @@ enum class Link {
     cancel,
     ack,
     loss,
+    tick,     // 1 ms
+    almost,   // 999 ms
+    deadline, // 1000 ms
     boundary,
     expire,
     callback,
@@ -37,11 +40,18 @@ struct ResumeState {
     bool invariant() const;
 };
 
+std::ostream &operator<<(std::ostream &out, Link event);
+std::ostream &operator<<(std::ostream &out, const ResumeState &state);
+
+// FEN-3/8: an unsolicited ack fences and closes. A written cancel must
+// settle before 1000 ms. Charge any remaining clock advance to RES-1.
+unsigned advance_ms(Link event);
 struct ResumeDevice;
 struct Resume {
     using Subject = ResumeDevice;
     ResumeState state;
-    unsigned issued = 0, age_ms = 0;
+    unsigned issued = 0, wait_ms = 0;
+    std::uint64_t age_ms = 0;
     Link generate(Draws &random) const;
     ResumeState step(Link event, Port &port);
 };

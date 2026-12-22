@@ -118,7 +118,8 @@ class Pool {
 
 template <typename Event, std::size_t Capacity> class AudioQueue {
   public:
-    AudioQueue(Pool &pool, const SteppedClock &clock) noexcept : pool_(pool), clock_(clock) {}
+    AudioQueue(Pool &pool, const hal::MonotonicClock &clock) noexcept
+        : pool_(pool), clock_(clock) {}
     ~AudioQueue() {
         for (const auto &slot : slots_) {
             MIKROBI_INVARIANT(!slot.has_value());
@@ -276,7 +277,7 @@ template <typename Event, std::size_t Capacity> class AudioQueue {
     }
 
     Pool &pool_;
-    const SteppedClock &clock_;
+    const hal::MonotonicClock &clock_;
     std::array<std::optional<Entry>, Capacity> slots_{};
     std::size_t head_ = 0;
     std::size_t count_ = 0;
@@ -286,7 +287,7 @@ template <typename Event, std::size_t Capacity> class AudioQueue {
 
 class CaptureFake final : public hal::AudioCapture {
   public:
-    CaptureFake(Pool &pool, const SteppedClock &clock) noexcept : queue_(pool, clock) {}
+    CaptureFake(Pool &pool, const hal::MonotonicClock &clock) noexcept : queue_(pool, clock) {}
 
     Status capture(Request request, Buffer buffer, hal::SampleRate rate,
                    Receiver<CapturedAudio> receiver) noexcept override {
@@ -312,7 +313,7 @@ class CaptureFake final : public hal::AudioCapture {
 
 class PlaybackFake final : public hal::AudioPlayback {
   public:
-    PlaybackFake(Pool &pool, const SteppedClock &clock) noexcept : queue_(pool, clock) {}
+    PlaybackFake(Pool &pool, const hal::MonotonicClock &clock) noexcept : queue_(pool, clock) {}
 
     Status play(Request request, hal::AudioBlock block,
                 Receiver<PlayedAudio> receiver) noexcept override {

@@ -1,5 +1,7 @@
+#include "FW-058/fakes/audio.hpp"
 #include "scenario.hpp"
 #include <doctest.h>
+#include <type_traits>
 
 using namespace harness;
 using mikrobi::hal::Status;
@@ -44,4 +46,10 @@ TEST_CASE("power interruption persists only a torn prefix across reset") {
     CHECK(result.completions ==
           std::vector<Status>{Status::ok, Status::ok, Status::unavailable, Status::ok, Status::ok});
     CHECK(result.programmed == std::vector<unsigned>{256, 384, 384});
+}
+
+TEST_CASE("both audio fakes accept the shared monotonic clock") {
+    using namespace mikrobi;
+    CHECK(std::is_constructible_v<test::CaptureFake, test::Pool &, const hal::MonotonicClock &>);
+    CHECK(std::is_constructible_v<test::PlaybackFake, test::Pool &, const hal::MonotonicClock &>);
 }

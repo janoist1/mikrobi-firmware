@@ -4,7 +4,14 @@ Build the host preset, then run `.venv/bin/ctest --test-dir build/host-debug -R 
 The [scenario tests](../FW-050/scenario_test.cpp) show the script vocabulary. Each script owns
 one synthetic robot. Time advances only on explicit advances and scripted I/O. The radio
 uses the FW-061 BLE peer. The seed picks the side of the peer effect on which the link drops.
-The slow writer is a delayed GATT write. No network listener or hardware is needed.
+The slow writer is a delayed GATT write. A poll one microsecond before readiness or
+expiry checks that the buffer is still on loan. No network listener or hardware is needed.
+
+Capture and BLE share one stepped monotonic clock per boot. `wraps` counts decreases
+between scripted 32-bit sample counters. `missed` counts whole eight-frame blocks
+between those inputs using `hal::counter_delta`. These check the harness's unwrapping
+and gap arithmetic. The capture fake receives the resulting positions and checks buffer
+ownership. Neither counter measures actual I2S loss.
 
 ## Run a device adapter
 
@@ -13,20 +20,27 @@ are `Resume` and `Release`. Implement one synchronous `step(input, Port&)` retur
 machine's observable state. Bind the real outbound ports to the supplied observer during
 each step. Report every attempted handoff in order, even a failed or repeated handoff.
 Drain ready callbacks before returning. Keep no references to the observer. The adapter
-owns its clock and any deferred work. See the [two reconnect subjects](../FW-050/subjects.cpp).
+owns its clock and any deferred work. See the [turn subjects](../FW-050/turn_devices.cpp)
+and the [reconnect and release subjects](../FW-050/subjects.cpp).
 
 The attempt fields following the effect are turn and stream for media, turn for a fence
 or cancel, turn and latest accepted playout stream for an acknowledgement, previous
 session and settled turn for hello, slot for stage/select/valid and selection and outcome
-for persistence. Zero indicates an absent optional ID. The models consume local intents,
-callbacks and peer events at the lifecycle boundary. Codec bytes, authentication and
-manifest validation belong to their respective components.
+for persistence (`selected_mark` precedes the slot request). The last field records
+played samples. `progress` reports partial playout and `playout` reports a drain.
+Zero indicates an absent optional ID. Turn compares phase, IDs (including the local
+capture token) and attempts. Each direction has its own stream high-water mark.
+The models consume local intents, callbacks and peer events at the lifecycle boundary.
+Codec bytes, authentication and manifest validation belong to their respective components.
 
-A failure gives the seed and first failing one-based step. Replay with that step as the
-length. Extra pump and callback probes after a cancel belong to the triggering step.
+A failure prints the seed, first failing one-based step, input, both states and both
+attempt traces. Replay with that step as the length. Extra pump and callback probes
+after a cancel belong to the triggering step.
 The register of [first-party fixtures](contract/lock.json) pins the two unchanged FW-002
-registry files in place. The build projects PR-016 release cases to text in the preset
-directory. Expected phases and outcomes come directly from the server vectors.
+registry files in place. The build projects the device-side fencing and release
+cases into the preset directory. Fencing replay checks dispositions, close codes,
+withdrawals and committed output. Release replay preserves the server actions and
+passes local image and compatibility checks separately.
 
 ## Offline diagnostics
 

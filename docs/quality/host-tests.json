@@ -190,11 +190,22 @@
     "harness::blocked cancellation and unsolicited acknowledgement end the socket",
     "harness::reconnect adapter drives a separate turn owner",
     "harness::new session restarts wire ids but never reuses a capture token",
+    "harness::invalid order fences and closes an active turn",
+    "harness::retired peer controls cannot settle a new turn",
+    "harness::active ack is fatal and cancel has a one second deadline",
+    "harness::download timeout consumes an attempt and selection persists first",
+    "harness::reserved capture greeting and notice allocate independent ids",
+    "harness::correctly tagged late upload and withdrawn token stay silent",
+    "harness::cancel deadline charges only excess time to resume",
+    "harness::reset between selected record and slot request cannot retry",
+    "harness::failure identifies event states and complete traces",
     "harness::capture unwraps counters and reports missing blocks per boot",
     "harness::radio deadline wins at equality and late writes have no effect",
     "harness::peer loss distinguishes request and response loss",
     "harness::power interruption persists only a torn prefix across reset",
-    "harness::release follows every pinned server crash boundary"
+    "harness::both audio fakes accept the shared monotonic clock",
+    "harness::release follows every pinned server crash boundary",
+    "harness::device fencing vectors check disposition close code and committed output"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",

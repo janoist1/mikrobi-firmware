@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <random>
+#include <sstream>
 #include <vector>
 
 #include <doctest.h>
@@ -26,14 +27,24 @@ enum class Effect {
     stage,
     select,
     valid,
-    persist
+    persist,
+    reserve,
+    greeting,
+    notify,
+    listen_close,
+    playout,
+    tool,
+    receive,
+    progress
 };
 struct Attempt {
     Effect effect{};
     unsigned id = 0;
     unsigned detail = 0;
+    unsigned played = 0;
     bool operator==(const Attempt &other) const {
-        return effect == other.effect && id == other.id && detail == other.detail;
+        return effect == other.effect && id == other.id && detail == other.detail &&
+               played == other.played;
     }
 };
 
@@ -46,6 +57,19 @@ class Port {
     std::vector<Attempt> entries_;
 };
 
+inline std::ostream &operator<<(std::ostream &out, const Port &port) {
+    constexpr const char *names[] = {"open",         "upload",  "play",    "fence",    "cancel",
+                                     "cancelled",    "close",   "hello",   "stage",    "select",
+                                     "valid",        "persist", "reserve", "greeting", "notify",
+                                     "listen_close", "playout", "tool",    "receive",  "progress"};
+    out << "[";
+    for (const auto &a : port.attempts()) {
+        out << names[static_cast<unsigned>(a.effect)] << "(" << a.id << "," << a.detail << ","
+            << a.played << ") ";
+    }
+    return out << "]";
+}
+
 // Explicit modulo keeps the sequence identical on libc++ and libstdc++.
 struct Draws {
     std::mt19937 engine;
@@ -56,16 +80,25 @@ struct Draws {
 // Only event generation draws from random. A shorter replay consumes the same prefix.
 // Each generated abort includes subsequent pump steps, including at the end of a run.
 template <class Machine, class Subject>
-unsigned first_failure(unsigned seed, unsigned steps, Subject &subject) {
+unsigned first_failure(unsigned seed, unsigned steps, Subject &subject,
+                       std::ostream *failure = nullptr) {
     Machine oracle;
     Draws random{std::mt19937(seed)};
-    auto matches = [&](auto event) {
+    unsigned index = 0;
+    auto matches = [&](const auto &event) {
         Port expected, observed;
         const auto next = oracle.step(event, expected);
         const auto actual = subject.step(event, observed);
-        return next.invariant() && actual == next && expected.attempts() == observed.attempts();
+        const bool ok =
+            next.invariant() && actual == next && expected.attempts() == observed.attempts();
+        if (!ok && failure) {
+            *failure << "seed=" << seed << " step=" << index + 1 << " event=" << event
+                     << " expected state=" << next << " trace=" << expected
+                     << " actual state=" << actual << " trace=" << observed;
+        }
+        return ok;
     };
-    for (unsigned index = 0; index < steps; ++index) {
+    for (; index < steps; ++index) {
         const auto event = oracle.generate(random);
         if (!matches(event) || !follow_up(event, matches)) {
             return index + 1;
@@ -77,8 +110,9 @@ unsigned first_failure(unsigned seed, unsigned steps, Subject &subject) {
 template <class Machine, class Subject = typename Machine::Subject>
 void run_model(unsigned seed, unsigned steps) {
     Subject subject;
-    const auto prefix = first_failure<Machine>(seed, steps, subject);
-    INFO("seed=" << seed << " first failing step (1-based)=" << prefix);
+    std::ostringstream failure;
+    const auto prefix = first_failure<Machine>(seed, steps, subject, &failure);
+    INFO(failure.str());
     REQUIRE(prefix == 0);
 }
 

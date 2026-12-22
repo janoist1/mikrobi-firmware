@@ -22,8 +22,10 @@ TARGET = dict(target="host_sim", previous=1, recovery=True, exclusive=True, appr
 class BenchTest(unittest.TestCase):
     def test_contract_digests(self):
         lock = FIXTURES / "lock.json"
-        self.assertEqual(sha256(lock.read_bytes()).hexdigest(), "52a26860c667aad401c3c85f61333e6a30d6e34e9a6fa08a19fd01e1e6a61227")
+        self.assertEqual(sha256(lock.read_bytes()).hexdigest(), "f50a74d1c9bbb59b6c683cafe29dc478f0bfb75afbc376926c5f63f6f50da5f8")
         metadata = json.loads(lock.read_bytes())
+        self.assertIn("v1_manifest_digest", metadata.keys())
+        self.assertNotIn("voice_digest", metadata.keys())
         self.assertEqual(metadata["source"], "mikrobi-server")
         self.assertEqual(metadata["metric_revision"], contract.REVISION)
         inventory = {str(p.relative_to(ROOT)) for p in FIXTURES.rglob("*")
