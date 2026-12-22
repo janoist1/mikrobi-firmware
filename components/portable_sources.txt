@@ -1,3 +1,4 @@
+components/audio/history/history.cpp
 components/dsp/front_end.cpp
 components/gate_smoke/gate_smoke.cpp
 components/hal/types.cpp

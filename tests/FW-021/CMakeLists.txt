@@ -1,0 +1,6 @@
+add_executable(history_test history_test.cpp)
+target_include_directories(history_test SYSTEM PRIVATE "${repo}/third_party/doctest")
+target_include_directories(history_test PRIVATE "${repo}/tests/FW-061")
+target_link_libraries(history_test PRIVATE mikrobi::audio_history mikrobi::dsp platform_test_main)
+include("${repo}/third_party/doctest/doctest.cmake")
+doctest_discover_tests(history_test TEST_PREFIX "history::" PROPERTIES TIMEOUT 20)

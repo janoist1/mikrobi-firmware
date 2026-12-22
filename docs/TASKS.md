@@ -286,6 +286,8 @@ Implement event transitions, greeting vs ordinary capture, turn/stream fencing, 
 
 **Own** `components/audio/history/`
 
+**Status** Implemented in W1, see [evidence](evidence/FW-021.md).
+
 Use a 500 ms ring with explicit playback contamination, acoustic tail cutoff and one ordered pre-roll cursor. Use injected wake events and visual-only automatic resume. FW-013 later supplies detector events on target.
 
 - **Accept** Ring ≤16,000 B, no duplicate or dirty samples. A prefix that expires gives an explicit retry. In PR-008 meet listen-resume → first ordinary write and tail → clean capture ≤100 ms medians, with no clipped prefix.
