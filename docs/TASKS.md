@@ -197,6 +197,8 @@ Run the locked [host quality commands](QUALITY.md#required-ci-on-every-commit), 
 
 **Own** `components/dsp/`
 
+**Status** Implemented in W1, see [evidence](evidence/FW-012.md).
+
 In the portable core implement one 24-to-16 kHz conversion, static gain, clipping meter, a VAD interface and a selectable reference front end for quality comparison.
 
 - **Accept** Ten seconds of steady input yields 160,000 mono samples after accounted delay. Pauses, clipping and dropped blocks are observable.

@@ -13,6 +13,7 @@ sdk = []
 
 [portable]
 "components/contract" = []
+"components/dsp" = ["components/contract", "components/hal"]
 "components/gate_smoke" = []
 "components/hal" = []
 "components/resources" = ["components/contract", "components/hal"]

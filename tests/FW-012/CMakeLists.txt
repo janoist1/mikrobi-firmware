@@ -1,0 +1,7 @@
+get_filename_component(dsp_repo "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+add_executable(dsp_test front_end_test.cpp)
+target_include_directories(dsp_test SYSTEM PRIVATE "${dsp_repo}/third_party/doctest")
+target_include_directories(dsp_test PRIVATE "${dsp_repo}/tests/FW-061")
+target_link_libraries(dsp_test PRIVATE mikrobi::dsp platform_test_main)
+include("${dsp_repo}/third_party/doctest/doctest.cmake")
+doctest_discover_tests(dsp_test TEST_PREFIX "dsp::" PROPERTIES TIMEOUT 20)
