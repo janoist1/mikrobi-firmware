@@ -10,6 +10,10 @@ using mikrobi::hal::Status;
 using namespace mikrobi::test;
 
 TEST_CASE("polling the scripted BLE peer and buttons allocates nothing") {
+    if (!kReplacesNew) {
+        MESSAGE("not measured with this sanitizer runtime");
+        return;
+    }
     mikrobi::host::SteppedClock clock;
     mikrobi::host::BufferPool pool(1, 2, 512);
     const mikrobi::hal::BleCharacteristic data{{1}, {2}};
