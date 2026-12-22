@@ -26,11 +26,17 @@ enum class Phase {
 enum class Origin { button, resume };
 enum class Detector { model_a, model_b, button };
 enum class Next { idle, listen, sleep };
-enum class Result { accept, discard, queued, close };
+enum class Result { accept, discard, queued, close, retry };
 struct Tag {
     Clock generation{};
     Count turn{}, stream{};
     Clock token{};
+};
+// Outlives Turn. Synchronously mute the tagged output, returning the final
+// sample count at silence (at least reported). Bounded and non-reentrant.
+struct Speaker {
+    virtual ~Speaker() = default;
+    virtual Count mute(Tag playback, Count reported) noexcept = 0;
 };
 struct State {
     Phase phase{};
@@ -42,14 +48,19 @@ struct State {
 };
 
 // Connected.sid is stable until disconnect. All other views expire at step
-// return. Peer is decoded S->D, Packet follows header validation. Feed codec
-// rejection through Rejected. FW-018 Streams owns sample and packet validation.
+// return. Peer carries S->D lifecycle events. Packet follows header validation.
+// For media_end, check socket and turn first, then call FW-018 Streams::end.
+// Only accept becomes Peer. Pass discard and errors through Rejected with
+// the original observation time. Streams owns sample and packet validation.
 // A call without a turn keeps session scope even during a live turn. Only
 // live turns may authorize correlated calls. Jobs and job acknowledgements
 // may refer to retired turns and leave turn state unchanged (SES-4).
-// Writer{generation,false} grants synchronous commit for the entire batch.
-// The owner must report blockage before handing us work. While blocked,
-// the machine holds only indexes and small descriptors, never media bytes.
+// Writer grants ordinary synchronous commits when unblocked. Cancellation
+// controls stay outstanding through partial writes. Feed Written in order
+// at final-byte completion, with the original action tag and effect.
+// Use one monotonic clock. Omit timestamps only for immediate dispatch.
+// Dispatch completed writes and observed frames in timestamp order (wire
+// order for frames, write before its answer) before other work or timeout.
 struct Connected {
     Clock generation{};
     wire::Text sid;
@@ -63,19 +74,19 @@ struct Writer {
     bool blocked{};
 };
 struct Rejected {
-    Clock generation{};
+    Tag tag; // Snapshot of the failing stream, never the current tag at delivery.
     wire::Status status{};
+    std::optional<Clock> detected_us{};
 };
 struct Peer {
     Clock generation{};
     const wire::Event &event;
-    // Local monotonic observation of cancelled, defaulting to step time.
-    // Deliver observed answers in order before a late timeout poll.
     std::optional<Clock> observed_us{};
 };
 struct Packet {
     Clock generation{};
     wire::Header header;
+    std::optional<Clock> observed_us{};
 };
 struct Tick {};
 struct Start {
@@ -102,6 +113,7 @@ enum class Cause { button, superseded, timeout, backpressure, media_gap, shutdow
 struct Abort {
     Tag tag;
     Cause cause{};
+    std::optional<Clock> detected_us{};
 };
 struct Vad {
     Tag tag;
@@ -123,9 +135,6 @@ struct Report {
     Tag tag;
     wire::Playout report;
 };
-using Input = std::variant<Connected, Disconnected, Writer, Rejected, Peer, Packet, Tick, Start,
-                           Wake, Notice, Commit, Stop, Abort, Vad, Upload, Play, Rendered, Report>;
-
 enum class Effect {
     reserve,
     greeting,
@@ -151,6 +160,15 @@ enum class Effect {
     disconnect,
     close
 };
+struct Written {
+    Tag tag;
+    Effect effect{};
+    Clock completed_us{};
+};
+using Input =
+    std::variant<Connected, Disconnected, Writer, Written, Rejected, Peer, Packet, Tick, Start,
+                 Wake, Notice, Commit, Stop, Abort, Vad, Upload, Play, Rendered, Report>;
+
 using Detail =
     std::variant<std::monostate, Count, wire::WakeEvent, wire::ListenOpen, wire::ListenClose,
                  wire::SpeechProgress, wire::Playout, wire::Cancel, wire::Cancelled>;
@@ -162,8 +180,8 @@ struct Action {
 // Consume in order before another step. A slot stays with its pool owner
 // until handoff, withdraw (all unsent upload), fence or disconnect (all).
 // Peer effects authorize use of the current event only. Retire burns a
-// crossed open in Streams without delivering it. Fence MUST synchronously
-// mute, purge, invalidate callbacks and stop owned work before any write.
+// crossed open in Streams without delivering it. Speaker is muted inside the fence.
+// On fence, purge, invalidate callbacks and stop owned work before any write.
 // Close carries the transport code (zero for immediate abort).
 struct Actions {
     Result result = Result::accept;
@@ -178,13 +196,16 @@ struct Actions {
 // only on a clean commit. Greeting and notice go straight to thinking.
 // capture -> thinking on committed stop or authoritative close, never VAD.
 // thinking -> reply -> buffering -> playing -> draining -> reply. End may
-// precede first play. Only committed drain permits another stream. Only
-// fillers may precede the single answer. thinking/reply -> idle on turn_end.
-// No capture while output is live. Advice never opens a turn.
+// precede first play. Wire repeats are discarded on retirement (IDS-3).
+// A second accepted end for the draining stream violates TRN-4.
+// Only committed drain permits another stream. Only fillers may precede the single answer.
+// thinking/reply -> idle on turn_end. No capture while output is live. Advice never opens a turn.
 // IDs advance only on commit (turn +1, odd up/even down +2), except FEN-5.
 // Withdrawing a queued start consumes only its unique capture token.
 // Abort fences once -> waiting for our ack, peer-only cancel -> idle.
 // Repeats do nothing. Crossed cancels require both answers before reuse.
+// A valid Commit blocked by the writer or an unfinished answer returns
+// retry. Recheck tail clearance with the same tag after writer progress.
 // An ack before cancel commit is discarded and leaves its write pending.
 // After every step arm the owner timer at next_deadline(), even when blocked.
 // The local trigger reserves time for wake lag and transport abort.
@@ -192,6 +213,7 @@ struct Actions {
 // even on a later poll. It never extends a pending local write deadline.
 class Turn {
   public:
+    explicit Turn(Speaker &speaker) noexcept : speaker_(&speaker) {}
     static constexpr Clock local_limit_us = 100'000, ack_limit_us = 1'000'000;
     static constexpr Clock local_margin_us = 25'000;
     static constexpr Clock local_trigger_us = local_limit_us - local_margin_us;
@@ -213,22 +235,33 @@ class Turn {
         std::optional<wire::ListenClose> endpoint;
         Phase crossing{};
     };
+    Speaker *speaker_;
     State state_;
     Current turn_;
     wire::Text sid_;
-    Clock now_{}, abort_at_{}, written_at_{};
+    struct Control {
+        Tag tag;
+        Clock trigger;
+        std::optional<Clock> published{};
+    };
+    // Each direction can have one outstanding control for the latest turn.
+    std::optional<Control> cancel_write_, answer_write_;
+    Clock now_{}, written_at_{};
     bool blocked_{}, awaiting_{};
     Count capacity_{};
     Origin origin_{};
     std::array<Action, Actions::capacity> pending_{};
     std::size_t count_{};
     std::optional<Clock> write_deadline() const noexcept;
-    Clock answer_time(const Input &input) const noexcept;
+    Clock observation(const Input &input) const noexcept;
+    void written(const Written &event, Actions &out) noexcept;
+    void urgent(Action action, Clock received, Actions &out) noexcept;
     bool active() const noexcept;
     bool output() const noexcept;
     bool matches(Tag key) const noexcept;
     bool owns(Count stream) const noexcept;
     void dispatch(const Input &input, Actions &out) noexcept;
+    void rejected(const Rejected &event, Actions &out) noexcept;
     void start(const Input &input, Actions &out) noexcept;
     void commit(const Commit &open, Actions &out) noexcept;
     void local(const Input &input, Actions &out) noexcept;
@@ -238,11 +271,11 @@ class Turn {
     void write(Action action, Actions &out) noexcept;
     void publish(Action action, Actions &out) noexcept;
     void fence(Actions &out) noexcept;
-    void cancel(wire::Text reason, Actions &out) noexcept;
+    void cancel(wire::Text reason, Clock detected, Actions &out) noexcept;
     void disconnect(Actions &out, int code) noexcept;
     void fatal(Actions &out) noexcept;
-    void peer(const wire::Event &event, Actions &out) noexcept;
-    void acknowledge(Count stream, Actions &out) noexcept;
+    void peer(const Peer &message, Actions &out) noexcept;
+    void acknowledge(Count stream, Clock received, Actions &out) noexcept;
     void control(const wire::Event &event, Actions &out) noexcept;
     void endpoint(Count stream, wire::ListenClose close, Actions &out) noexcept;
     void begin(Count stream, wire::Text role, Actions &out) noexcept;

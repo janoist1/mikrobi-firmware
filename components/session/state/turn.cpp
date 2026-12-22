@@ -33,16 +33,20 @@ Actions Turn::step(Clock now, const Input &input) noexcept {
     const auto previous = state_;
     now_ = now;
     Actions out;
+    const auto *done = std::get_if<Written>(&input);
+    if (done) {
+        written(*done, out);
+    }
     const auto write_by = write_deadline();
-    const auto observed = answer_time(input);
-    const bool invalid_time = observed < written_at_ || observed > now;
-    const auto checked_at = invalid_time ? now : observed;
+    const auto observed =
+        done && out.result == Result::accept ? done->completed_us : observation(input);
+    const auto checked_at = observed > now ? now : observed;
     if ((write_by && now >= *write_by) ||
         (awaiting_ && checked_at >= deadline(written_at_, ack_limit_us))) {
         disconnect(out, 0);
-    } else if (invalid_time) {
+    } else if (observed > now) {
         out.result = Result::discard;
-    } else {
+    } else if (!done) {
         dispatch(input, out);
     }
     MIKROBI_ENSURE(state_.token >= previous.token);
@@ -52,7 +56,9 @@ Actions Turn::step(Clock now, const Input &input) noexcept {
     MIKROBI_ENSURE(state_.phase != P::capture || turn_.up == state_.upload);
     MIKROBI_ENSURE(!output() || turn_.latest == state_.playback);
     MIKROBI_ENSURE(!count_ || (blocked_ && state_.online));
-    MIKROBI_ENSURE(!awaiting_ || state_.phase == P::waiting);
+    MIKROBI_ENSURE(!awaiting_ || (state_.phase == P::waiting && !cancel_write_));
+    MIKROBI_ENSURE(!cancel_write_ || state_.phase == P::waiting);
+    MIKROBI_ENSURE(!answer_write_ || (state_.online && !active()));
     MIKROBI_INVARIANT(state_.invariant());
     return out;
 }
@@ -75,22 +81,32 @@ bool Turn::matches(Tag key) const noexcept {
            key.stream == live.stream && (output() || key.token == live.token);
 }
 
-Clock Turn::answer_time(const Input &input) const noexcept {
+Clock Turn::observation(const Input &input) const noexcept {
+    if (const auto *packet = std::get_if<Packet>(&input);
+        packet && packet->generation == state_.generation) {
+        return packet->observed_us.value_or(now_);
+    }
+    if (const auto *rejected_frame = std::get_if<Rejected>(&input);
+        rejected_frame && rejected_frame->tag.generation == state_.generation &&
+        rejected_frame->status == wire::Status::discard) {
+        return rejected_frame->detected_us.value_or(now_);
+    }
     const auto *message = std::get_if<Peer>(&input);
-    if (!awaiting_ || !message || message->generation != state_.generation) {
+    if (!message || message->generation != state_.generation || message->event.sid != sid_ ||
+        message->event.turn > state_.turn) {
         return now_;
     }
-    const auto &event = message->event;
-    if (event.sid != sid_ || event.turn != state_.turn ||
-        !std::holds_alternative<wire::Cancelled>(event.body)) {
-        return now_;
-    }
+    // A prior frame in the same receive batch cannot time out an answer
+    // observed just behind it. The owner polls after draining the batch.
     return message->observed_us.value_or(now_);
 }
 
 std::optional<Clock> Turn::write_deadline() const noexcept {
-    if (count_ && (pending_[0].effect == E::cancel || pending_[0].effect == E::cancelled)) {
-        return deadline(abort_at_, local_trigger_us);
+    if (cancel_write_ && (!answer_write_ || cancel_write_->trigger < answer_write_->trigger)) {
+        return cancel_write_->trigger;
+    }
+    if (answer_write_) {
+        return answer_write_->trigger;
     }
     return std::nullopt;
 }
@@ -107,9 +123,16 @@ std::optional<Clock> Turn::next_deadline() const noexcept {
 }
 
 void Turn::fence(Actions &out) noexcept {
+    const auto key = tag();
+    const bool playing = output();
     count_ = 0;
     turn_.crossing = state_.phase;
     state_.phase = P::waiting;
+    if (playing) {
+        const auto final_count = speaker_->mute(key, turn_.played);
+        MIKROBI_ENSURE(final_count >= turn_.played);
+        turn_.played = final_count;
+    }
     out.emit({E::fence, tag()});
 }
 
@@ -118,6 +141,8 @@ void Turn::disconnect(Actions &out, int code) noexcept {
         fence(out);
     }
     count_ = 0;
+    cancel_write_.reset();
+    answer_write_.reset();
     awaiting_ = blocked_ = state_.online = false;
     state_.phase = P::idle;
     state_.next = Next::idle;
@@ -131,20 +156,55 @@ void Turn::disconnect(Actions &out, int code) noexcept {
 }
 void Turn::fatal(Actions &out) noexcept { disconnect(out, 1002); }
 
-void Turn::cancel(wire::Text reason, Actions &out) noexcept {
-    if (state_.phase == P::queued) {
+void Turn::cancel(wire::Text reason, Clock detected, Actions &out) noexcept {
+    if (detected > now_) {
+        out.result = Result::discard;
+    } else if (state_.phase == P::queued) {
         state_.phase = P::idle;
     } else if (active()) {
         fence(out);
-        write({E::cancel, tag(), wire::Cancel{reason}}, out);
+        urgent({E::cancel, tag(), wire::Cancel{reason}}, detected, out);
+    }
+}
+
+void Turn::urgent(Action action, Clock received, Actions &out) noexcept {
+    const auto trigger = deadline(received, local_trigger_us);
+    if (now_ >= trigger) {
+        return disconnect(out, 0);
+    }
+    auto &flight = action.effect == E::cancel ? cancel_write_ : answer_write_;
+    MIKROBI_REQUIRE(!flight);
+    flight = Control{action.tag, trigger};
+    write(action, out);
+}
+
+void Turn::written(const Written &event, Actions &out) noexcept {
+    const bool is_cancel = event.effect == E::cancel;
+    auto &flight = is_cancel ? cancel_write_ : answer_write_;
+    const auto &key = event.tag;
+    if ((!is_cancel && (event.effect != E::cancelled || cancel_write_)) || !flight ||
+        !flight->published || event.completed_us < *flight->published ||
+        event.completed_us > deadline(flight->trigger, local_margin_us) ||
+        event.completed_us > now_ || key.generation != flight->tag.generation ||
+        key.turn != flight->tag.turn || key.stream != flight->tag.stream ||
+        key.token != flight->tag.token) {
+        out.result = Result::discard;
+        return;
+    }
+    flight.reset();
+    if (is_cancel) {
+        written_at_ = event.completed_us;
+        awaiting_ = true;
     }
 }
 
 void Turn::publish(Action action, Actions &out) noexcept {
     switch (action.effect) {
     case E::cancel:
-        written_at_ = now_;
-        awaiting_ = true;
+        cancel_write_->published = now_;
+        break;
+    case E::cancelled:
+        answer_write_->published = now_;
         break;
     case E::stop:
         state_.phase = P::thinking;
@@ -166,13 +226,8 @@ void Turn::write(Action action, Actions &out) noexcept {
         return;
     }
     if (count_ == pending_.size() || (action.effect == E::upload && count_ >= capacity_)) {
-        cancel("backpressure", out);
+        cancel("backpressure", now_, out);
         return;
-    }
-    // Crossed controls share the first pending write's budget. A later
-    // peer request after our commit gets its own receipt deadline.
-    if (!count_ && (action.effect == E::cancel || action.effect == E::cancelled)) {
-        abort_at_ = now_;
     }
     pending_[count_++] = action;
     out.result = Result::queued;
@@ -208,18 +263,26 @@ void Turn::dispatch(const Input &input, Actions &out) noexcept {
         }
     } else if (const auto *event = std::get_if<Peer>(&input)) {
         if (event->generation == current) {
-            peer(event->event, out);
+            peer(*event, out);
         }
     } else if (const auto *error = std::get_if<Rejected>(&input)) {
-        if (error->generation == current) {
-            if (error->status == wire::Status::media_gap) {
-                cancel("media_gap", out);
-            } else if (const int code = wire::close_code(error->status)) {
-                disconnect(out, code);
-            }
-        }
+        rejected(*error, out);
     } else {
         local(input, out);
+    }
+}
+
+void Turn::rejected(const Rejected &event, Actions &out) noexcept {
+    if (event.tag.generation != state_.generation || event.status == wire::Status::discard) {
+        out.result = Result::discard;
+    } else if (event.status == wire::Status::media_gap) {
+        if (matches(event.tag) && (output() || state_.phase == P::capture)) {
+            cancel("media_gap", event.detected_us.value_or(now_), out);
+        } else {
+            out.result = Result::discard;
+        }
+    } else if (const int code = wire::close_code(event.status)) {
+        disconnect(out, code);
     }
 }
 
@@ -242,7 +305,7 @@ void Turn::start(const Input &input, Actions &out) noexcept {
         return;
     }
     const auto *wake = std::get_if<Wake>(&input);
-    if (blocked_ || (!wake && !std::holds_alternative<Notice>(input))) {
+    if (blocked_ || answer_write_ || (!wake && !std::holds_alternative<Notice>(input))) {
         return;
     }
     if (state_.turn == std::numeric_limits<Count>::max()) {
@@ -269,7 +332,11 @@ void Turn::start(const Input &input, Actions &out) noexcept {
 void Turn::commit(const Commit &open, Actions &out) noexcept {
     const bool wake = state_.phase == P::reserved;
     if ((!wake && state_.phase != P::queued) || !matches(open.tag) || !open.tail_clear ||
-        blocked_ || open.pre_samples > 8000) {
+        open.pre_samples > 8000) {
+        return;
+    }
+    if (blocked_ || answer_write_) {
+        out.result = Result::retry;
         return;
     }
     constexpr auto max_id = std::numeric_limits<Count>::max();
@@ -309,7 +376,8 @@ void Turn::local(const Input &input, Actions &out) noexcept {
         constexpr wire::Text reasons[]{"button",       "superseded", "timeout",
                                        "backpressure", "media_gap",  "shutdown"};
         if (matches(abort->tag)) {
-            cancel(reasons[static_cast<unsigned>(abort->cause)], out);
+            cancel(reasons[static_cast<unsigned>(abort->cause)], abort->detected_us.value_or(now_),
+                   out);
         }
     } else if (const auto *open = std::get_if<Commit>(&input)) {
         commit(*open, out);

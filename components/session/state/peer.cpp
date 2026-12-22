@@ -11,7 +11,7 @@ bool Turn::owns(Count stream) const noexcept {
            (stream % 2 ? stream == turn_.up : stream > turn_.base && stream <= state_.playback);
 }
 
-void Turn::acknowledge(Count stream, Actions &out) noexcept {
+void Turn::acknowledge(Count stream, Clock received, Actions &out) noexcept {
     if (turn_.peer_cancel) {
         out.result = Result::discard;
         return;
@@ -26,12 +26,15 @@ void Turn::acknowledge(Count stream, Actions &out) noexcept {
         state_.settled = state_.turn;
     }
     turn_.peer_cancel = turn_.peer_done = true;
-    write({E::cancelled, tag(), wire::Cancelled{turn_.latest, turn_.played}}, out);
+    urgent({E::cancelled, tag(), wire::Cancelled{turn_.latest, turn_.played}}, received, out);
     // The incoming cancel was accepted even if the answer is queued.
-    out.result = Result::accept;
+    if (out.result == Result::queued) {
+        out.result = Result::accept;
+    }
 }
 
-void Turn::peer(const wire::Event &event, Actions &out) noexcept {
+void Turn::peer(const Peer &message, Actions &out) noexcept {
+    const auto &event = message.event;
     const auto &body = event.body;
     const auto *ack = std::get_if<wire::Cancelled>(&body);
     const auto *error = std::get_if<wire::Error>(&body);
@@ -39,7 +42,9 @@ void Turn::peer(const wire::Event &event, Actions &out) noexcept {
         (ack && (event.stream || ack->playback_stream || ack->played))) {
         return fatal(out);
     }
-    if (std::holds_alternative<wire::Goodbye>(body) || (error && error->fatal)) {
+    if (ack && awaiting_ && message.observed_us.value_or(now_) < written_at_) {
+        out.result = Result::discard;
+    } else if (std::holds_alternative<wire::Goodbye>(body) || (error && error->fatal)) {
         disconnect(out, -1);
     } else if (error && (!event.turn || (active() && event.turn == state_.turn))) {
         if (event.stream && (!event.turn || !owns(event.stream))) {
@@ -58,7 +63,7 @@ void Turn::peer(const wire::Event &event, Actions &out) noexcept {
     } else if (!event.turn) {
         fatal(out);
     } else if (event.turn == state_.turn && std::holds_alternative<wire::Cancel>(body)) {
-        acknowledge(event.stream, out);
+        acknowledge(event.stream, message.observed_us.value_or(now_), out);
     } else if (event.turn != state_.turn || !active()) {
         retired(event, out);
     } else {

@@ -1,5 +1,5 @@
-#include "mikrobi/session/turn.hpp"
 #include "model/replay.hpp"
+#include "synchronous.hpp"
 
 namespace {
 namespace h = harness;
@@ -103,7 +103,8 @@ w::Body body(const h::Input &e) {
 
 struct Adapter {
     h::Turn::Result result{};
-    s::Turn device;
+    inline static session_test::Speaker speaker;
+    s::Turn device{speaker};
     w::Clock now{};
     Adapter() { device.step(0, s::Connected{1, "s1"}); }
 
@@ -121,7 +122,7 @@ struct Adapter {
             const auto status = codec.encode(w::Sender::server, {{}, "s1", &caps}, event,
                                              bytes.data(), bytes.size(), written);
             if (status != w::Status::accept) {
-                return device.step(now, s::Rejected{generation, status});
+                return device.step(now, s::Rejected{device.tag(), status});
             }
         }
         return device.step(now, s::Peer{generation, event});
@@ -174,8 +175,10 @@ struct Adapter {
             for (std::size_t i = 0; i < batch.size; ++i) {
                 observe(batch.items[i], port);
             }
+            session_test::complete(device, now, batch);
             constexpr h::Turn::Result results[]{h::Turn::Result::accept, h::Turn::Result::discard,
-                                                h::Turn::Result::queued, h::Turn::Result::close};
+                                                h::Turn::Result::queued, h::Turn::Result::close,
+                                                h::Turn::Result::accept};
             result = results[static_cast<unsigned>(batch.result)];
         };
         if (e.action == A::blocked_abort && v.phase != s::Phase::waiting &&
@@ -251,14 +254,15 @@ TEST_CASE("session replays manual and recognition vectors") {
     std::ifstream in(RECOGNITION_VECTORS);
     Row row;
     std::string previous;
-    s::Turn device;
+    session_test::Speaker speaker;
+    s::Turn device{speaker};
     unsigned cases = 0, steps = 0;
     while (row.read(in)) {
         CAPTURE(row.name);
         if (previous != row.name) {
             ++cases;
             previous = row.name;
-            device = {};
+            device = s::Turn{speaker};
             device.step(0, s::Connected{1, "s1"});
         }
         ++steps;

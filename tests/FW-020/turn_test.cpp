@@ -1,6 +1,6 @@
-#include "mikrobi/session/turn.hpp"
-#include <doctest.h>
+#include "synchronous.hpp"
 #include <limits>
+#include <string>
 
 namespace {
 using namespace mikrobi::session;
@@ -16,11 +16,13 @@ void expect(const Actions &out, std::initializer_list<E> effects) {
     }
 }
 struct Robot {
-    Turn turn;
+    session_test::Speaker speaker;
+    Turn turn{speaker};
     w::Clock now{};
     Robot() { send(Connected{1, "s1"}); }
     Actions send(const Input &in) {
         auto actions = turn.step(now, in);
+        session_test::complete(turn, now, actions);
         REQUIRE(turn.state().invariant());
         return actions;
     }
@@ -388,9 +390,9 @@ TEST_CASE("session rejects prior playback after reconnect and on a new turn") {
 TEST_CASE("session scopes media gaps and rejects premature settlement") {
     Robot r;
     r.buffer();
-    expect(r.send(Rejected{2, w::Status::media_gap}), {});
+    expect(r.send(Rejected{{2, 1, 2}, w::Status::media_gap}), {});
     r.send(Writer{1, true});
-    expect(r.send(Rejected{1, w::Status::media_gap}), {E::fence});
+    expect(r.send(Rejected{r.tag(), w::Status::media_gap}), {E::fence});
     const auto early = r.peer(w::Cancelled{});
     expect(early, {});
     CHECK(early.result == Result::discard);
@@ -547,5 +549,41 @@ TEST_CASE("session errors enforce severity and stream ownership") {
         expect(out, {});
         CHECK(out.result == Result::discard);
         CHECK(r.turn.state().phase == P::waiting);
+    }
+}
+
+TEST_CASE("session discards repeated media end while draining") {
+    Robot r;
+    r.buffer();
+    w::Streams streams(w::Sender::device);
+    constexpr auto down = w::Sender::server;
+    REQUIRE(streams.reset({0, 512, 20, 20, {}, "fresh", 0}));
+    REQUIRE(streams.open(down, 1, 2) == w::Status::accept);
+    w::HeaderBytes header;
+    REQUIRE(w::write_header({2}, header));
+    const std::string bytes(reinterpret_cast<const char *>(header.data()), header.size());
+    w::Frame frame;
+    REQUIRE(streams.packet(down, bytes + "H", frame) == w::Status::accept);
+    expect(r.send(Packet{1, frame.header}), {E::receive});
+
+    const w::MediaEnd end{1, 480};
+    REQUIRE(streams.end(1, 2, end) == w::Status::accept);
+    expect(r.peer(end, 2), {E::end});
+    SUBCASE("wire repeat during drain") {
+        const auto status = streams.end(1, 2, end);
+        REQUIRE(status == w::Status::discard);
+        const auto repeat = r.send(Rejected{r.tag(), status});
+        CHECK(repeat.result == Result::discard);
+        expect(repeat, {});
+        REQUIRE(r.turn.state().phase == P::draining);
+        const w::Playout drained{1, 480, 0, 0, true};
+        expect(r.send(Report{r.tag(), drained}), {E::report});
+        CHECK(streams.playout(1, 2, drained) == w::Status::accept);
+        expect(r.peer(w::TurnEnd{"ok", "idle"}), {E::complete});
+    }
+    SUBCASE("second accepted lifecycle end during drain") {
+        const auto invalid = r.peer(end, 2);
+        expect(invalid, {E::fence, E::close});
+        CHECK(std::get<w::Count>(invalid.items[1].detail) == 1002);
     }
 }

@@ -1,5 +1,4 @@
-#include "mikrobi/session/turn.hpp"
-#include <doctest.h>
+#include "synchronous.hpp"
 
 using namespace mikrobi::session;
 namespace w = mikrobi::wire;
@@ -22,12 +21,14 @@ void start(Turn &turn, bool blocked) {
     REQUIRE(out.items[0].effect == Effect::fence);
     if (!blocked) {
         REQUIRE(out.items[1].effect == Effect::cancel);
+        session_test::complete(turn, 0, out);
     }
 }
 } // namespace
 
 TEST_CASE("session keeps the full peer window on late wakes") {
-    Turn turn;
+    session_test::Speaker speaker;
+    Turn turn{speaker};
     SUBCASE("local abort tolerates 20 ms wake lag") {
         start(turn, true);
         const auto trigger = turn.next_deadline();
@@ -47,16 +48,19 @@ TEST_CASE("session keeps the full peer window on late wakes") {
 }
 
 TEST_CASE("session judges delayed answers by observation time") {
-    Turn turn;
+    session_test::Speaker speaker;
+    Turn turn{speaker};
     start(turn, true);
     const auto sent = turn.step(10'000, Writer{1, false});
     REQUIRE(sent.size == 1);
     REQUIRE(sent.items[0].effect == Effect::cancel);
+    session_test::complete(turn, 10'000, sent);
     const w::Event ack{"s1", 1, 0, w::Cancelled{}};
     constexpr auto poll = 1'015'000;
     SUBCASE("observation outside the possible interval") {
         CHECK(turn.step(10'000, Peer{1, ack, 9'999}).result == Result::discard);
         CHECK(turn.step(10'000, Peer{1, ack, 10'001}).result == Result::discard);
+        CHECK(turn.step(10'000, Peer{1, ack, 1'010'000}).result == Result::discard);
         CHECK(turn.state().phase == Phase::waiting);
     }
     SUBCASE("observed one microsecond before expiry") {
