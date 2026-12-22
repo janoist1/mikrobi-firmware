@@ -79,25 +79,33 @@ TEST_CASE("power loss at any commit step leaves one whole record") {
 }
 
 TEST_CASE("a crash state that the host cannot establish ends the simulation") {
-    const TempDirectory temp;
-    write_old(temp.path());
-    const auto child = ::fork();
-    REQUIRE(child >= 0);
-    if (child == 0) {
-        Device device(temp.path(), [&temp](StorageStep step) {
-            if (step != StorageStep::sync_root) {
-                return StepFault::none;
-            }
-            std::filesystem::remove(temp.path() + "/previous.tmp"); // Nothing to go back to.
-            return StepFault::power_loss_unpublished;
-        });
-        static_cast<void>(device.write(1, kNew));
-        std::_Exit(0);
+    // An undo without a backup, and a failed publication whose backup cannot be removed.
+    for (const auto fault : {StepFault::power_loss_unpublished, StepFault::io_error}) {
+        const auto unpublished = fault == StepFault::power_loss_unpublished;
+        const TempDirectory temp;
+        write_old(temp.path());
+        const auto child = ::fork();
+        REQUIRE(child >= 0);
+        if (child == 0) {
+            Device device(temp.path(), [&](StorageStep step) {
+                if (step != (unpublished ? StorageStep::sync_root : StorageStep::publish)) {
+                    return StepFault::none;
+                }
+                const auto backup = temp.path() + "/previous.tmp";
+                std::filesystem::remove(backup);
+                if (!unpublished) {
+                    std::filesystem::create_directory(backup);
+                }
+                return fault;
+            });
+            static_cast<void>(device.write(1, kNew));
+            std::_Exit(0);
+        }
+        int state = 0;
+        REQUIRE(::waitpid(child, &state, 0) == child);
+        CHECK(WIFEXITED(state));
+        CHECK(WEXITSTATUS(state) == mikrobi::host::kSimulationStopped);
     }
-    int state = 0;
-    REQUIRE(::waitpid(child, &state, 0) == child);
-    CHECK(WIFEXITED(state));
-    CHECK(WEXITSTATUS(state) == mikrobi::host::kSimulationStopped);
 }
 
 TEST_CASE("failed commits keep the previous record and leave no debris") {

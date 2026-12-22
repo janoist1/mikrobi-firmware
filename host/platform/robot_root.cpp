@@ -314,8 +314,8 @@ RobotRoot::Replacement RobotRoot::replace(const char *name, const std::uint8_t *
     }
     if (status != Status::ok) {
         const auto power_lost = status == Status::unavailable;
-        if (!power_lost) {
-            static_cast<void>(remove_work_files(root));
+        if (!power_lost && !remove_work_files(root)) {
+            stop_simulation("cannot remove the second name of the record");
         }
         return {status, false, power_lost};
     }
@@ -328,7 +328,9 @@ RobotRoot::Replacement RobotRoot::replace(const char *name, const std::uint8_t *
             stop_simulation("cannot undo the rename for a simulated power loss");
         }
     }
-    static_cast<void>(remove_work_files(root));
+    if (!remove_work_files(root)) {
+        stop_simulation("cannot remove the previous record");
+    }
     return {Status::ok, sync == Status::ok, sync == Status::unavailable};
 }
 
