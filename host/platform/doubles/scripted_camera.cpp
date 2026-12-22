@@ -42,13 +42,14 @@ void ScriptedCamera::poll() noexcept {
         captures_, clock_, [this](const auto &entry, hal::CameraFrame &event) noexcept {
             event.captured_at = clock_.now();
             render(captures_.data(entry));
-            ++frame_;
             event.transfer.bytes = static_cast<std::uint32_t>(frame_bytes());
             event.width = geometry_.width;
             event.height = geometry_.height;
             event.stride_bytes = stride_bytes();
             return Status::ok;
         });
+    captures_.visit_outcomes(
+        [this](const auto &, Status status) noexcept { frame_ += status == Status::ok ? 1 : 0; });
     captures_.dispatch();
 }
 

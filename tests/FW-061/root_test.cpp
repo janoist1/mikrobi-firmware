@@ -163,6 +163,11 @@ TEST_CASE("file helpers accept a single name inside the root") {
         CHECK(root->open_file(name, 0, file) == Status::invalid);
         CHECK(root->replace(name, data, 3, {}).status == Status::invalid);
     }
+    // A refused file is not handed out either.
+    REQUIRE(::link(absolute.c_str(), (temp.path() + "/robot/linked").c_str()) == 0);
+    mikrobi::host::UniqueFd refused;
+    CHECK(root->open_file("linked", 0, refused) == Status::corrupt);
+    CHECK_FALSE(refused);
     CHECK(read_file(absolute) == "decoy");
     CHECK(root->replace("plain", data, 3, {}).status == Status::ok);
 }
@@ -187,11 +192,9 @@ TEST_CASE("storage reads nothing outside its root") {
     SUBCASE("fifo") { REQUIRE(::mkfifo((root + record).c_str(), 0600) == 0); }
     SUBCASE("directory") { fs::create_directory(root + record); }
     CHECK(device.read(7) == "<corrupt>");
-    if (!fs::is_directory(root + record)) {
-        // Publication replaces the planted name and never writes through it.
-        CHECK(device.write(7, "own") == Status::ok);
-        CHECK(device.read(7) == "own");
-    }
+    // Nor does a write touch the planted name, because it could not be brought back.
+    CHECK(device.write(7, "own") == Status::corrupt);
+    CHECK(device.read(7) == "<corrupt>");
     CHECK(read_file(home + record) == "decoy");
 }
 

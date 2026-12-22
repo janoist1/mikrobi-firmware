@@ -35,7 +35,8 @@ struct BleLoss {
 // split it. A read returns the whole value, as a long read does.
 //
 // Scripted `disconnected` outcomes of connected operations lose the link like any other loss.
-// Disabling notifications drops the queued ones and ends a waiting read as cancelled.
+// Disabling notifications drops the queued ones and ends a waiting read as cancelled. A scan or
+// notification read that completes late leaves its data for the next one.
 class ScriptedBle final : public hal::BleCentral {
   public:
     using Bytes = std::vector<std::uint8_t>;
@@ -106,6 +107,7 @@ class ScriptedBle final : public hal::BleCentral {
 
     Attribute *find(const hal::BleCharacteristic &attribute) noexcept;
     std::uint64_t live_generation() noexcept;
+    bool occupied(std::uint64_t generation) const noexcept;
     static hal::Status copy_out(const Value &value, hal::Buffer buffer, std::uint8_t *output,
                                 hal::BufferCompletion &event) noexcept;
     hal::Status link_status(const hal::Request &request, hal::MonotonicTime now) const noexcept;

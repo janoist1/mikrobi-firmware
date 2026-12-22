@@ -20,7 +20,9 @@ using hal::Status;
 namespace {
 
 constexpr int kDirectoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-constexpr const char *kTempName = "pending.tmp"; // Commits are serialized, so one is enough.
+// Work files of the one running commit: the new record and a second link to the old one.
+constexpr const char *kTempName = "pending.tmp";
+constexpr const char *kBackupName = "previous.tmp";
 
 // Identity comparison also catches case-insensitive names and bind mounts.
 struct FileId {
@@ -106,14 +108,14 @@ UniqueFd walk(const std::string &path, const std::vector<FileId> &homes) {
     return directory;
 }
 
-// The temporary file belongs to replace.
+// The work files belong to replace.
 bool valid_name(const char *name) noexcept {
     if (name == nullptr) {
         return false;
     }
     const std::string_view text(name);
     return !text.empty() && text != "." && text != ".." && text != kTempName &&
-           text.find('/') == std::string_view::npos;
+           text != kBackupName && text.find('/') == std::string_view::npos;
 }
 
 // What a failed open says about the name: it is absent, it is no plain file, or nothing at all.
@@ -152,6 +154,14 @@ Status status_of(StepFault fault) noexcept {
     return Status::unavailable;
 }
 
+bool remove_work_files(int root) noexcept {
+    const auto removed = [root](const char *name) {
+        return ::unlinkat(root, name, 0) == 0 || errno == ENOENT;
+    };
+    const auto temp = removed(kTempName);
+    return removed(kBackupName) && temp;
+}
+
 bool write_all(int fd, const std::uint8_t *data, std::size_t size) noexcept {
     while (size > 0) {
         const auto written = ::write(fd, data, size);
@@ -182,8 +192,8 @@ std::optional<RobotRoot> RobotRoot::open(const std::string &path) {
         ::flock(directory.get(), LOCK_EX | LOCK_NB) != 0) {
         return std::nullopt;
     }
-    // A crash can leave an unpublished file behind. It never held a committed record.
-    if (::unlinkat(directory.get(), kTempName, 0) != 0 && errno != ENOENT) {
+    // A crash can leave work files behind. The record itself is always under its own name.
+    if (!remove_work_files(directory.get())) {
         return std::nullopt;
     }
     return RobotRoot{std::move(directory)};
@@ -198,12 +208,16 @@ Status RobotRoot::open_file(const char *name, int access, UniqueFd &file) const 
     if (fd < 0) {
         return open_status(errno);
     }
-    file.reset(fd);
+    UniqueFd opened(fd);
     struct stat info{};
     if (::fstat(fd, &info) != 0) {
         return Status::io_error;
     }
-    return S_ISREG(info.st_mode) && info.st_nlink == 1 ? Status::ok : Status::corrupt;
+    if (!S_ISREG(info.st_mode) || info.st_nlink != 1) {
+        return Status::corrupt;
+    }
+    file = std::move(opened); // The caller never holds a refused file.
+    return Status::ok;
 }
 
 Status RobotRoot::read(const char *name, std::uint8_t *output, std::uint32_t capacity,
@@ -235,6 +249,18 @@ Status RobotRoot::read(const char *name, std::uint8_t *output, std::uint32_t cap
     return Status::ok;
 }
 
+// Link the published record to a second name, so that going back to it is a single rename.
+Status RobotRoot::secure_previous(const char *name, bool &exists) const noexcept {
+    UniqueFd previous;
+    const auto status = open_file(name, O_RDONLY, previous);
+    exists = status == Status::ok;
+    if (!exists) {
+        return status == Status::not_found ? Status::ok : status;
+    }
+    const auto root = directory_.get();
+    return ::linkat(root, name, root, kBackupName, 0) == 0 ? Status::ok : status_from_errno();
+}
+
 RobotRoot::Replacement RobotRoot::replace(const char *name, const std::uint8_t *data,
                                           std::size_t size, const StorageHook &before_step) const {
     if (!valid_name(name)) {
@@ -242,8 +268,8 @@ RobotRoot::Replacement RobotRoot::replace(const char *name, const std::uint8_t *
     }
     const auto root = directory_.get();
     UniqueFd temp;
-    UniqueFd previous; // Keeps the replaced contents readable for undo_publication.
     bool synced = false;
+    bool replaces = false;
     auto fault = StepFault::none;
     const auto run = [&](StorageStep step, auto action) {
         fault = before_step ? before_step(step) : StepFault::none;
@@ -259,7 +285,7 @@ RobotRoot::Replacement RobotRoot::replace(const char *name, const std::uint8_t *
     };
 
     auto status = run(StorageStep::create_temp, [&] {
-        static_cast<void>(::unlinkat(root, kTempName, 0));
+        static_cast<void>(remove_work_files(root)); // Leftovers make the next steps fail.
         temp = UniqueFd{
             ::openat(root, kTempName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600)};
         return static_cast<bool>(temp);
@@ -271,39 +297,28 @@ RobotRoot::Replacement RobotRoot::replace(const char *name, const std::uint8_t *
         status = run(StorageStep::sync_temp, [&] { return synced = true; });
     }
     if (status == Status::ok) {
-        status = run(StorageStep::publish, [&] {
-            static_cast<void>(open_file(name, O_RDONLY, previous));
-            return ::renameat(root, kTempName, root, name) == 0;
-        });
+        status = secure_previous(name, replaces);
+    }
+    if (status == Status::ok) {
+        // The hook checks the deadline, so nothing may come between it and the rename.
+        status =
+            run(StorageStep::publish, [&] { return ::renameat(root, kTempName, root, name) == 0; });
     }
     if (status != Status::ok) {
         const auto power_lost = status == Status::unavailable;
         if (!power_lost) {
-            static_cast<void>(::unlinkat(root, kTempName, 0));
+            static_cast<void>(remove_work_files(root));
         }
         return {status, false, power_lost};
     }
     const auto sync = run(StorageStep::sync_root, [] { return true; });
     if (fault == StepFault::power_loss_unpublished) {
-        undo_publication(name, previous);
+        // The simulated directory comes back without the rename.
+        static_cast<void>(replaces ? ::renameat(root, kBackupName, root, name)
+                                   : ::unlinkat(root, name, 0));
     }
+    static_cast<void>(remove_work_files(root));
     return {Status::ok, sync == Status::ok, sync == Status::unavailable};
-}
-
-// The simulated directory comes back without the rename.
-void RobotRoot::undo_publication(const char *name, const UniqueFd &previous) const noexcept {
-    const auto root = directory_.get();
-    static_cast<void>(::unlinkat(root, name, 0));
-    if (!previous) {
-        return;
-    }
-    const UniqueFd restored(
-        ::openat(root, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
-    std::array<std::uint8_t, 4096> chunk{};
-    for (auto count = ::read(previous.get(), chunk.data(), chunk.size()); count > 0;
-         count = ::read(previous.get(), chunk.data(), chunk.size())) {
-        static_cast<void>(write_all(restored.get(), chunk.data(), static_cast<std::size_t>(count)));
-    }
 }
 
 } // namespace mikrobi::host

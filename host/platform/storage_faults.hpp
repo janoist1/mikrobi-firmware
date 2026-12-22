@@ -20,7 +20,7 @@ enum class StorageStep : std::uint8_t {
     erase_sector,
 };
 
-// The sync steps are modelled only: the host never waits for a disk, so its own power loss is not
+// The sync steps are modelled only: the host never calls fsync, so its own power loss is not
 // covered. An atomic rename is enough when just the simulator process dies.
 //
 // io_error and no_space fail the step before it has an effect. power_loss leaves the step half

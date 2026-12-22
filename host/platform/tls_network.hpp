@@ -21,15 +21,17 @@ struct PeerAddress {
 };
 
 // hal::Network over nonblocking sockets. There are no threads: all progress happens in poll, which
-// never waits, and in the optional wait below. The buffers of pending work are touched only inside
-// poll, so cancel and abort return them at the next poll.
+// never waits for the peer but does the TLS computations itself, and in the optional wait below.
+// The buffers of pending work are touched only inside poll, so cancel and abort return them at the
+// next poll.
 //
 // - A send reports the accepted prefix, at most one 4 KiB record. A receive reports what arrived.
 // - A send that expires with part of its record on the wire breaks the stream. A transfer that
 //   completes at or after its deadline times out, reports its bytes and keeps the stream.
 // - send and receive are rejected with `disconnected` unless their generation's stream is open.
 // - An abort in a newer generation has to cover the stream that exists, see Admission::strands.
-// - connect is rejected with `busy` while a stream exists and `unsupported` without trust anchors.
+// - connect is rejected with `busy` until the older stream is closed and all of its callbacks have
+//   returned, and `unsupported` without trust anchors.
 // - Peer loss is noticed by pending or later transfers. Failures to reach the peer are io_error.
 class TlsNetwork final : public hal::Network {
   public:

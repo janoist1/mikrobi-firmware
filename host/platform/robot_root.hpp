@@ -31,7 +31,9 @@ class RobotRoot {
 
     // Publish a complete file or keep the previous one. The modelled steps sync the data before
     // the rename and the directory after it. The status is ok exactly if the file was published.
-    // After that only durability can fail: a power loss can still bring back the old file.
+    // After that only durability can fail: a power loss can still bring back the old file. Until
+    // then the old file has a second name, which needs a file system with hard links. A name that
+    // read would refuse is not replaced and fails with the same status.
     struct Replacement {
         hal::Status status = hal::Status::io_error; // unavailable for an earlier power loss.
         bool durable = false;
@@ -44,7 +46,7 @@ class RobotRoot {
     hal::Status open_file(const char *name, int access, UniqueFd &file) const noexcept;
 
   private:
-    void undo_publication(const char *name, const UniqueFd &previous) const noexcept;
+    hal::Status secure_previous(const char *name, bool &exists) const noexcept;
     explicit RobotRoot(UniqueFd directory) noexcept : directory_(std::move(directory)) {}
     UniqueFd directory_;
 };

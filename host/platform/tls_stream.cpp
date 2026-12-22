@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <new>
 
 #include "mikrobi/contract/contract.hpp"
 #include "tcp_socket.hpp"
@@ -186,8 +187,15 @@ TlsStream::~TlsStream() = default;
 
 std::unique_ptr<TlsStream> TlsStream::open(TlsTrust &trust, UniqueFd socket, const char *host,
                                            const hal::WallClock &clock) {
-    std::unique_ptr<TlsStream> stream(new TlsStream);
-    stream->state_ = std::make_unique<State>(std::move(socket), clock);
+    // The port has to report the lack of memory instead of throwing out of poll.
+    std::unique_ptr<TlsStream> stream(new (std::nothrow) TlsStream);
+    if (!stream) {
+        return nullptr;
+    }
+    stream->state_.reset(new (std::nothrow) State(std::move(socket), clock));
+    if (!stream->state_) {
+        return nullptr;
+    }
     auto &state = *stream->state_;
     if (mbedtls_ssl_setup(&state.ssl, &trust.state_->config) != 0 ||
         mbedtls_ssl_set_hostname(&state.ssl, host) != 0) {

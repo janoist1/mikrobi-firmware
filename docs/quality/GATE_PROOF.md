@@ -61,13 +61,14 @@ The pass adds PyYAML 6.0.3 under MIT with its wheel notice and locked artifact i
 
 ## Vendor digest lists, FW-061
 
-A vendor entry may name a `digest_list`, a `sha256sum` file inside the vendor directory that is itself pinned under the entry's `files`. Mbed TLS uses it so that 130 records stay out of `host.toml`. The license notice stays pinned there directly. Vendored translation units compile in their own target with `EXPORT_COMPILE_COMMANDS OFF`, so the analyzers see authored code only. Hiding an authored unit the same way still fails the compile inventory as a missing source.
+A vendor entry may name a `digest_list`, a `sha256sum` file inside the vendor directory that is itself pinned under the entry's `files`. Mbed TLS uses it so that 130 records stay out of `host.toml`. The license notice stays pinned there directly. Vendored translation units compile in their own target with `EXPORT_COMPILE_COMMANDS OFF`, so the analyzers see authored code only. `source.py compile` therefore reads the vendor commands from the Ninja build graph and checks them against the pinned C files, the reviewed compiler and the sanitizer and `NDEBUG` flags of the preset. Hiding an authored unit the same way still fails the compile inventory as a missing source.
 
 | Finding | Negative check and control |
 |---|---|
 | Digest list | `test_vendor_digest_list_is_pinned_and_covers_each_file` accepts a matching list. It rejects a list whose own digest differs, a changed listed file, a duplicate record, a path containing `..` and a malformed record. |
 | Digest list approval | `test_vendor_digest_list_is_approved_before_it_is_read` refuses an unpinned list without opening it. It also refuses pinned lists outside `third_party/`, through `..` or a link, and anything that is no regular file. |
 | Vendor source list | `test_vendor_sources_match_the_digest_list_exactly` configures a fixture. The compiled files come from the digest list. A planted or missing C file fails the configuration. |
+| Vendor compile commands | `test_vendor_compile_commands_are_audited` accepts pinned units with the preset flags. It rejects a missing, planted or duplicate unit, missing or disabled sanitizer flags, an ignore list and another compiler. In the real build, removing `-fsanitize` from the vendor target failed the audit. |
 
 ## Open items
 

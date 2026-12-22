@@ -22,8 +22,11 @@ struct StorageConfig {
 // complete record operation, one flash read, one flash page or one flash sector. Cancellation and
 // deadlines take effect between steps. A record also checks its deadline right before
 // publication. Once published it reports ok, even if the deadline has passed since or the modelled
-// directory sync fails. A step only copies one bounded buffer to or from the host's file cache and
-// never waits for the disk, see storage_faults.hpp.
+// directory sync fails.
+//
+// Each step does bounded but synchronous local file I/O inside poll, and the host kernel may take
+// its time over it. This double therefore proves outcomes and their order, not latency. An
+// adapter for the device has to run flash work outside the owner context.
 class FileStorage final : public hal::Storage {
   public:
     static constexpr std::size_t transfer_capacity = 4;

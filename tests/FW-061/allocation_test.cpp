@@ -1,29 +1,10 @@
 #include <doctest.h>
 
-#include <atomic>
-#include <cstdlib>
-#include <new>
-
+#include "allocation.hpp"
 #include "clocks.hpp"
 #include "doubles/scripted_ble.hpp"
 #include "doubles/scripted_buttons.hpp"
 #include "support.hpp"
-
-namespace {
-std::atomic<std::size_t> allocations{0};
-}
-
-// Replaces the global operators of this test program to count allocations.
-void *operator new(std::size_t size) {
-    ++allocations;
-    auto *memory = std::malloc(size > 0 ? size : 1);
-    if (memory == nullptr) {
-        std::abort();
-    }
-    return memory;
-}
-void operator delete(void *memory) noexcept { std::free(memory); }
-void operator delete(void *memory, std::size_t) noexcept { std::free(memory); }
 
 using mikrobi::hal::Status;
 using namespace mikrobi::test;
@@ -45,10 +26,10 @@ TEST_CASE("polling the scripted BLE peer and buttons allocates nothing") {
     REQUIRE(ble.set_value(data, {1}));
     REQUIRE(ble.advertise({1, 2, 3}));
     const auto quiet_poll = [&] {
-        const auto before = allocations.load();
+        const auto before = allocation_count();
         ble.poll();
         buttons.poll();
-        CHECK(allocations.load() == before);
+        CHECK(allocation_count() == before);
     };
     REQUIRE(ble.scan(request(1, 1), scans.receiver()) == Status::ok);
     REQUIRE(ble.connect(request(1, 2), {}, controls.receiver()) == Status::ok);

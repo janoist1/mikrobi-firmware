@@ -198,7 +198,10 @@ void TlsPeer::step() {
         REQUIRE(::fcntl(next.get(), F_SETFL, O_NONBLOCK) == 0);
 #ifdef SO_NOSIGPIPE
         const int enabled = 1;
-        REQUIRE(::setsockopt(next.get(), SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) == 0);
+        if (::setsockopt(next.get(), SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) != 0) {
+            REQUIRE(errno == EINVAL); // The client has reset this connection already.
+            return;
+        }
 #endif
         state.connection = std::move(next);
         state.established = false;

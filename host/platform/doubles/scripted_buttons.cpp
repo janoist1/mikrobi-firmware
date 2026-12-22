@@ -57,13 +57,16 @@ void ScriptedButtons::poll() noexcept {
         if (read->work.status != Status::ok) {
             reads_.finish(*read, read->work.status, clock_.now());
         } else if (overrun_) {
-            overrun_ = false;
-            buffered_.clear();
-            reads_.finish(*read, Status::io_error, clock_.now());
+            if (reads_.finish(*read, Status::io_error, clock_.now()) == Status::io_error) {
+                overrun_ = false;
+                buffered_.clear();
+            }
         } else if (!buffered_.empty()) {
             const auto edge = buffered_.front();
-            buffered_.pop();
-            reads_.finish(*read, Status::ok, clock_.now(), {{}, edge.at, edge.button, edge.edge});
+            if (reads_.finish(*read, Status::ok, clock_.now(),
+                              {{}, edge.at, edge.button, edge.edge}) == Status::ok) {
+                buffered_.pop(); // A late read leaves the edge for the next one.
+            }
         }
     }
     reads_.dispatch();

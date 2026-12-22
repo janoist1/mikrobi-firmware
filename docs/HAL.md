@@ -53,10 +53,12 @@ adapters. The HAL has no wire schema changes.
   fixed before cancel remains fixed. For pending work the monotonic deadline
   is due at equality. A completion observed at or after the deadline times out.
   Keep polling until all accepted work has returned before teardown.
-- A network abort or BLE disconnect must cover the live link. When its
-  `through` generation is older than the live link's, the port returns
-  `invalid` and changes nothing. While an older link is live or draining, a
-  BLE scan or a connect on either port in a newer generation returns `busy`.
+- A network abort or BLE disconnect in a newer generation than the live link
+  must cover that link. When its `through` generation is older, the port
+  returns `invalid` and changes nothing. In the live link's own generation, a
+  fence for older generations retires only those and leaves the link alone.
+  While an older link is live or draining, a BLE scan or a connect on either
+  port in a newer generation returns `busy`.
 - Discard duplicate or obsolete hardware notifications by operation ID in the
   adapter. At the application boundary, reclaim each returned slot, then
   discard stale application effects by generation. Reusing the slot does not

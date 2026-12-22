@@ -195,22 +195,42 @@ def check_flags(compiled, category, preset, system_dirs=()):
                 raise ValueError(f"{name}: unapproved system include directory")
         if flag.startswith(("-include", "-imacros", "-ivfsoverlay")):
             raise ValueError(f"{name}: forced include or virtual file overlay")
+    check_profile(compiled, preset)
+    if category == "portable" and compiled.path.suffix != ".c":
+        if not {"-fno-exceptions", "-fno-rtti"} <= set(flags) or {
+            "-fexceptions", "-frtti",
+        } & set(flags):
+            raise ValueError(f"{name}: portable C++ must disable exceptions and RTTI")
+
+
+def check_profile(compiled, preset):
+    """The sanitizer and assertion flags that authored and vendor code share."""
+    flags = compiled.command[1:]
+    name = compiled.path.name
     sanitizer = SANITIZERS[preset]
     expected = [f"-fsanitize={sanitizer}"] if sanitizer else []
     if [f for f in flags if f.startswith(("-fsanitize=", "-fno-sanitize="))] != expected:
         raise ValueError(f"{name}: incorrect sanitizer flags for {preset}")
     if sanitizer and not {"-fno-sanitize-recover=all", "-fno-omit-frame-pointer"} <= set(flags):
         raise ValueError(f"{name}: missing sanitizer runtime safety flags")
-    if any(f.startswith("-fsanitize-recover") for f in flags):
-        raise ValueError(f"{name}: unexpected sanitizer recovery override")
+    if any(f.startswith("-fsanitize-") for f in flags):
+        raise ValueError(f"{name}: unexpected sanitizer override")
     if (("-DNDEBUG" in flags) != (preset == "host-release")
             or any(f.startswith(("-UNDEBUG", "-DNDEBUG=")) for f in flags)):
         raise ValueError(f"{name}: wrong NDEBUG state for {preset}")
-    if category == "portable" and compiled.path.suffix != ".c":
-        if not {"-fno-exceptions", "-fno-rtti"} <= set(flags) or {
-            "-fexceptions", "-frtti",
-        } & set(flags):
-            raise ValueError(f"{name}: portable C++ must disable exceptions and RTTI")
+
+
+def check_vendor(graph, vendor, authored, compiler, preset):
+    """Audit what the build graph compiles besides authored code, which the lint database hides."""
+    entries = [entry for entry in graph if Path(entry["file"]).suffix.lower() in TUS
+               and (Path(entry["directory"]) / entry["file"]).resolve() not in authored]
+    expected = {(ROOT / path).resolve() for path in vendor if path.suffix.lower() in TUS}
+    compiled = reconcile(entries, dict.fromkeys(expected))
+    for item in compiled.values():
+        if Path(item.command[0]).resolve() != compiler:
+            raise ValueError(f"{item.path.name}: compiled with an unreviewed compiler")
+        check_profile(item, preset)
+    return len(compiled)
 
 
 def preprocess_flags(compiled):
@@ -437,8 +457,10 @@ def analysis(database, preset):
                 lint.append(([*tidy, header, "--", "-x", f"{lang}-header", *item.command[1:]], item.directory))
     if overrides:
         raise ValueError("unused header language overrides")
+    graph = json.loads(subprocess.check_output([TOOL_BIN / "ninja", "-t", "compdb"], cwd=database.parent))
+    vendored = check_vendor(graph, vendor, compiled.keys(), compilers["CC"], preset)
     run_each(lint)
-    print(f"{preset}: {len(compiled)} compiled and analyzed authored TUs")
+    print(f"{preset}: {len(compiled)} compiled and analyzed authored TUs, {vendored} vendor TUs audited")
 
 
 if __name__ == "__main__":

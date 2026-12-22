@@ -326,7 +326,7 @@ TEST_CASE("a BLE connect that comes up late leaves no link behind") {
     ScriptedBle ble(pool, clock, kPeer);
     Events<mikrobi::hal::Completion> controls;
     Events<mikrobi::hal::BufferCompletion> transfers;
-    clock.tick_us = 1;
+    clock.tick(1);
     bool late = false;
     // One microsecond more each time, so one of the connects completes exactly at its deadline.
     for (std::uint64_t generation = 1; generation < 12; ++generation) {
@@ -352,12 +352,111 @@ TEST_CASE("a BLE connect that comes up late leaves no link behind") {
     CHECK(transfers.count() == 1);
 }
 
-TEST_CASE("the end of an older BLE connect leaves the new link alone") {
+TEST_CASE("a cancelled BLE connect has to return before the next one") {
     Central central;
-    REQUIRE(central.ble.connect(central.next(1), kPeer, central.controls.receiver()) == Status::ok);
-    central.ble.cancel({1}); // Its outcome is delivered by the poll that brings up the new link.
-    REQUIRE(central.connect(2) == Status::ok);
-    REQUIRE(central.controls.count() == 2);
+    auto &ble = central.ble;
+    REQUIRE(ble.connect(central.next(1), kPeer, central.controls.receiver()) == Status::ok);
+    ble.cancel({1});
+    CHECK(ble.connect(request(2, 1), kPeer, central.controls.receiver()) == Status::busy);
+    ble.poll();
     CHECK(central.controls.status(0) == Status::cancelled);
+    REQUIRE(central.connect(2) == Status::ok);
     CHECK(central.write(2, "new") == Status::ok);
+}
+
+TEST_CASE("the BLE link counts as occupied until its old work has returned") {
+    const auto retire = [](Central &central, int how) {
+        if (how == 0) {
+            central.ble.cancel({1});
+        } else if (how == 1) {
+            central.ble.lose_link();
+        } else {
+            REQUIRE(central.ble.disconnect(request(2, 1), {1}, central.controls.receiver()) ==
+                    Status::ok);
+        }
+    };
+    for (int how = 0; how < 6; ++how) {
+        CAPTURE(how);
+        Central central;
+        auto &ble = central.ble;
+        REQUIRE(central.connect(1) == Status::ok);
+        if (how < 3) {
+            REQUIRE(ble.read(central.next(1), kData, central.pool.buffer(0),
+                             central.transfers.receiver()) == Status::ok);
+        } else {
+            central.subscribe(1);
+            REQUIRE(central.wait(1, 0) == Status::ok);
+        }
+        retire(central, how % 3);
+        REQUIRE(central.pool.loaned(central.pool.buffer(0).handle));
+        CHECK(ble.connect(request(3, 1), kPeer, central.controls.receiver()) == Status::busy);
+        CHECK(ble.scan(request(3, 1), central.scans.receiver()) == Status::busy);
+        ble.poll();
+        REQUIRE(central.transfers.count() == 1);
+        CHECK(ble.scan(request(3, 1), central.scans.receiver()) == Status::ok);
+        CHECK(ble.connect(request(3, 2), kPeer, central.controls.receiver()) == Status::ok);
+        REQUIRE(ble.advertise({1}));
+        ble.poll();
+        CHECK(central.controls.all.back().status == Status::ok);
+    }
+}
+
+TEST_CASE("a BLE fence whose drain ends late times out") {
+    for (const std::uint64_t until : {99U, 100U}) {
+        Central central;
+        REQUIRE(central.connect(1) == Status::ok);
+        SlowEvents<mikrobi::hal::BufferCompletion> slow{central.clock, until};
+        REQUIRE(central.ble.read(central.next(1), kData, central.pool.buffer(0), slow.receiver()) ==
+                Status::ok);
+        REQUIRE(central.ble.disconnect(request(2, 1, 100), {1}, central.controls.receiver()) ==
+                Status::ok);
+        central.ble.poll();
+        REQUIRE(slow.count == 1);
+        REQUIRE(central.controls.count() == 2);
+        CHECK(central.controls.status(1) == (until < 100 ? Status::ok : Status::timed_out));
+    }
+}
+
+TEST_CASE("a late BLE scan or notification read consumes nothing") {
+    TickingClock clock;
+    mikrobi::host::BufferPool pool{1, 1, 32};
+    ScriptedBle ble(pool, clock, kPeer);
+    Events<mikrobi::hal::BleScanResult> scans;
+    Events<mikrobi::hal::Completion> controls;
+    Events<mikrobi::hal::BufferCompletion> transfers;
+    REQUIRE(ble.advertise({7}));
+    REQUIRE(ble.set_value(kData, {}));
+    REQUIRE(ble.connect(request(1, 1), kPeer, controls.receiver()) == Status::ok);
+    ble.poll();
+    REQUIRE(ble.set_notifications(request(1, 2), kData, true, controls.receiver()) == Status::ok);
+    ble.poll();
+    REQUIRE(ble.notify(kData, {'n'}));
+    // Growing allowances: every read times out, the last of them with its result at hand, until
+    // the first one that is in time still finds the data.
+    std::uint64_t sequence = 3;
+    clock.tick(1);
+    const auto until_ok = [&](auto submit, const auto &events) {
+        for (std::uint64_t allowance = 3; allowance < 40; ++allowance) {
+            const auto before = events.count();
+            if (submit(request(1, sequence, clock.now().us + allowance)) != Status::ok) {
+                continue;
+            }
+            ++sequence;
+            ble.poll();
+            REQUIRE(events.count() == before + 1);
+            if (events.status(before) == Status::ok) {
+                return before;
+            }
+            REQUIRE(events.status(before) == Status::timed_out);
+        }
+        return std::size_t{0};
+    };
+    CHECK(until_ok([&](auto next) { return ble.scan(next, scans.receiver()); }, scans) > 0);
+    CHECK(scans.all.back().bytes == 1);
+    CHECK(until_ok(
+              [&](auto next) {
+                  return ble.next_notification(next, kData, pool.buffer(0), transfers.receiver());
+              },
+              transfers) > 0);
+    CHECK(text(pool, transfers.all.back()) == "n");
 }

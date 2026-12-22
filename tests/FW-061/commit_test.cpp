@@ -1,6 +1,7 @@
 #include <doctest.h>
 
-#include <map>
+#include <algorithm>
+#include <optional>
 #include <random>
 
 #include "storage_fixture.hpp"
@@ -191,50 +192,135 @@ TEST_CASE("records larger than the buffer report no space") {
     CHECK(device.transfers.all.back().bytes == 0);
 }
 
-// Reference model: after any mix of faults and restarts a key holds the last acknowledged value,
-// or the value of the one write that failed or lost power.
+TEST_CASE("the previous record is secured before the last deadline check") {
+    const TempDirectory temp;
+    write_old(temp.path());
+    std::string record;
+    for (const auto &entry : std::filesystem::directory_iterator(temp.path())) {
+        const auto name = entry.path().string();
+        record = name.find("record-") != std::string::npos ? name : record;
+    }
+    std::vector<std::uintmax_t> links;
+    Device device(temp.path(), [&](StorageStep step) {
+        if (step == StorageStep::publish) {
+            links.push_back(std::filesystem::hard_link_count(record));
+        }
+        return StepFault::none;
+    });
+    CHECK(device.write(1, kNew) == Status::ok);
+    CHECK(links == std::vector<std::uintmax_t>{2}); // Only the rename is left to do.
+    CHECK(device.read(1) == kNew);
+    CHECK(std::filesystem::hard_link_count(record) == 1);
+}
+
+TEST_CASE("a write that cannot secure the previous record fails before publication") {
+    const TempDirectory temp;
+    write_old(temp.path());
+    const auto files = file_count(temp.path());
+    std::optional<NoNewDescriptors> exhausted;
+    auto exhaust_at = StorageStep::sync_temp;
+    Device device(temp.path(), [&](StorageStep step) {
+        if (step == exhaust_at) {
+            exhausted.emplace();
+        }
+        return exhausted && step == StorageStep::sync_root ? StepFault::power_loss_unpublished
+                                                           : StepFault::none;
+    });
+    auto status = device.write(1, kNew);
+    exhausted.reset(); // Reporting a failure needs a descriptor.
+    CHECK(status == Status::io_error);
+    CHECK(device.read(1) == kOld);
+    CHECK(file_count(temp.path()) == files);
+
+    // Once secured, the rollback needs nothing that could still fail.
+    exhaust_at = StorageStep::publish;
+    status = device.write(1, kNew);
+    exhausted.reset();
+    CHECK(status == Status::ok);
+    device.storage.reset();
+    CHECK(Device(temp.path()).read(1) == kOld);
+}
+
+TEST_CASE("a write never copies or replaces a foreign file") {
+    const TempDirectory temp;
+    const auto root = temp.make("robot");
+    write_old(root);
+    const auto record = root + "/record-00000001";
+    const auto outside = temp.path() + "/outside";
+    std::filesystem::rename(record, outside);
+    SUBCASE("hard link") { std::filesystem::create_hard_link(outside, record); }
+    SUBCASE("symlink") { std::filesystem::create_symlink(outside, record); }
+    {
+        Device device(root, mikrobi::host::storage_fault_at(kPublishIndex + 1,
+                                                            StepFault::power_loss_unpublished));
+        CHECK(device.write(1, kNew) == Status::corrupt);
+        CHECK(device.storage->powered());
+    }
+    CHECK(Device(root).read(1) == "<corrupt>");
+    CHECK(std::filesystem::file_size(outside) == kOld.size());
+}
+
+// Reference model: the step and the kind of the injected fault decide what each write reports and
+// which value the key holds afterwards. A write without a fault succeeds.
+struct Expected {
+    Status status = Status::ok;
+    bool stored = true;
+    bool powered = true;
+};
+
+Expected expected_after(StorageStep step, StepFault fault) {
+    const auto power_loss =
+        fault == StepFault::power_loss || fault == StepFault::power_loss_unpublished;
+    if (step == StorageStep::sync_root) {
+        return {Status::ok, fault != StepFault::power_loss_unpublished, !power_loss};
+    }
+    return {power_loss                     ? Status::unavailable
+            : fault == StepFault::no_space ? Status::no_space
+                                           : Status::io_error,
+            false, !power_loss};
+}
+
 TEST_CASE("seeded storage faults agree with the reference model") {
     constexpr std::uint32_t kSeed = 0x061;
+    constexpr std::uint32_t kKeys = 2;
     std::vector<Status> replay[2];
     for (auto &statuses : replay) {
         const TempDirectory temp;
         std::mt19937 random(kSeed);
-        std::map<std::uint32_t, std::string> model;
-        for (std::uint32_t boot = 0; boot < 25; ++boot) {
-            CAPTURE(kSeed);
+        std::vector<std::string> model(kKeys, "<not_found>");
+        const auto check_all = [&model](Device &device) {
+            for (std::uint32_t key = 0; key < kKeys; ++key) {
+                CHECK(device.read(key) == model[key]);
+            }
+        };
+        for (std::uint32_t boot = 0; boot < 60; ++boot) {
             CAPTURE(boot);
-            Device device(temp.path(), mikrobi::host::seeded_storage_fault(kSeed + boot, 12));
-            for (int action = 0; action < 3; ++action) {
-                const auto key = static_cast<std::uint32_t>(random() % 2);
+            Expected expected;
+            Device device(temp.path(), [&, inject = mikrobi::host::seeded_storage_fault(
+                                               kSeed + boot, 12)](StorageStep step) {
+                const auto fault = inject(step);
+                expected = fault == StepFault::none ? expected : expected_after(step, fault);
+                return fault;
+            });
+            check_all(device); // What the last boot left behind.
+            for (int action = 0; action < 3 && expected.powered; ++action) {
+                const auto key = static_cast<std::uint32_t>(random() % kKeys);
                 const std::string value(1 + random() % 1'000,
                                         static_cast<char>('a' + random() % 26));
-                const auto status = device.write(key, value);
-                statuses.push_back(status);
-                const auto powered = device.storage->powered();
-                if (status == Status::ok && powered) {
-                    model[key] = value;
-                    continue;
-                }
-                Device *reader = &device;
-                std::unique_ptr<Device> restarted;
-                if (!powered) {
-                    device.storage.reset();
-                    restarted = std::make_unique<Device>(temp.path());
-                    reader = restarted.get();
-                }
-                const auto stored = reader->read(key);
-                const auto previous = model.count(key) != 0 ? model[key] : "<not_found>";
-                CHECK((stored == previous || stored == value));
-                if (stored == value) {
-                    model[key] = value;
-                }
-                if (!powered) {
-                    break;
+                expected = {};
+                statuses.push_back(device.write(key, value));
+                CHECK(statuses.back() == expected.status);
+                CHECK(device.storage->powered() == expected.powered);
+                model[key] = expected.stored ? value : model[key];
+                if (expected.powered) {
+                    check_all(device);
                 }
             }
         }
     }
     CHECK(replay[0] == replay[1]);
-    CHECK(std::count(replay[0].begin(), replay[0].end(), Status::unavailable) > 0);
-    CHECK(std::count(replay[0].begin(), replay[0].end(), Status::ok) > 0);
+    for (const auto status :
+         {Status::ok, Status::unavailable, Status::io_error, Status::no_space}) {
+        CHECK(std::count(replay[0].begin(), replay[0].end(), status) > 0);
+    }
 }

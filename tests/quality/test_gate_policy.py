@@ -16,7 +16,7 @@ from dependencies import load, validate_actions, validate_artifacts, validate_in
 from host_tests import check_runtime, verify_inventory, verify_results
 from inventory import ROOT, Source, classify, size_check, source_kind
 from source import (
-    WARNING_FLAGS, Compile, allowed_headers, check_flags, check_pragma, check_suppressions, directives,
+    WARNING_FLAGS, Compile, allowed_headers, check_flags, check_pragma, check_suppressions, check_vendor, directives,
     header_profile, include_search, portable_include, reconcile, run_each,
     validate_deps,
 )
@@ -358,6 +358,37 @@ class GatePolicyTest(unittest.TestCase):
                 with self.subTest(listing=listing, pinned=pinned), \
                         self.assertRaisesRegex(ValueError, message):
                     check(listing, pinned)
+
+    def test_vendor_compile_commands_are_audited(self):
+        vendor = {Path("third_party/fixture/library/one.c"), Path("third_party/fixture/one.h")}
+        authored = {(ROOT / "host/main.cpp").resolve()}
+        safe = "-fsanitize=thread -fno-sanitize-recover=all -fno-omit-frame-pointer"
+
+        def entry(name, flags=safe, compiler="/reviewed/clang"):
+            return {"directory": str(ROOT), "file": str(ROOT / name),
+                    "command": f"{compiler} -Wall {flags} -c {name}"}
+
+        def audit(*entries, preset="host-tsan"):
+            # Links and archives are part of the build graph, too.
+            graph = [entry("host/main.cpp"), {**entry("x"), "file": "one.c.o", "command": "ar one.c.o"},
+                     *entries]
+            return check_vendor(graph, vendor, authored, Path("/reviewed/clang"), preset)
+
+        one = "third_party/fixture/library/one.c"
+        self.assertEqual(audit(entry(one)), 1)
+        self.assertEqual(audit(entry(one, "-DNDEBUG"), preset="host-release"), 1)
+        for entries, message in (
+            ([], "missing: .*one.c"),
+            ([entry(one), entry("third_party/fixture/library/planted.c")], "unexpected: .*planted.c"),
+            ([entry(one), entry(one)], "duplicate compiled TU"),
+            ([entry(one, "")], "incorrect sanitizer flags"),
+            ([entry(one, safe + " -fno-sanitize=all")], "incorrect sanitizer flags"),
+            ([entry(one, "-fsanitize=thread")], "sanitizer runtime safety"),
+            ([entry(one, safe + " -fsanitize-ignorelist=list")], "sanitizer override"),
+            ([entry(one, safe, "/other/clang")], "unreviewed compiler"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                audit(*entries)
 
     def test_vendor_sources_match_the_digest_list_exactly(self):
         tools = Path(sys.executable).absolute().parent

@@ -34,12 +34,11 @@ class Admission {
     void accept(hal::Operation operation) noexcept { newest_ = operation; }
     void retire(hal::Generation through) noexcept { retired_ = std::max(retired_, through.value); }
 
-    // Accepting a generation makes all older ones stale. A port with a live stream or link (zero
-    // for none) therefore refuses a newer generation, unless the request is a fence that also
-    // closes that stream. Otherwise the stream could no longer be used but would still block the
-    // next connect.
+    // Accepting a generation makes all older ones stale. A fence in a newer generation than the
+    // live stream or link (zero for none) therefore has to close it. Otherwise the stream could no
+    // longer be used but would still block the next connect.
     static bool strands(hal::Operation operation, std::uint64_t live,
-                        hal::Generation closes = {}) noexcept {
+                        hal::Generation closes) noexcept {
         return operation.generation.value > live && live > closes.value;
     }
 
@@ -120,11 +119,12 @@ template <typename Event, typename Work> class OperationQueue {
     // The latest accepted entry. Valid right after a successful submit.
     Entry &newest() noexcept { return entries_.back(); }
 
-    // The latest entry without an outcome, or null.
-    const Entry *latest_pending() const noexcept {
-        const auto found = std::find_if(entries_.rbegin(), entries_.rend(),
-                                        [](const Entry &entry) { return !entry.outcome; });
-        return found == entries_.rend() ? nullptr : &*found;
+    // True once nothing of these generations is left to deliver. Callbacks do not call back into
+    // the port, so for the caller this includes the return of the last callback.
+    bool drained(hal::Generation through) const noexcept {
+        return std::none_of(entries_.begin(), entries_.end(), [through](const Entry &entry) {
+            return entry.request.operation.generation.value <= through.value;
+        });
     }
 
     // Visit the entries whose outcome is not delivered yet, in submission order.
@@ -141,15 +141,17 @@ template <typename Event, typename Work> class OperationQueue {
     }
 
     // Fix the outcome observed at `now`. A result observed at or after the deadline times out.
-    static void finish(Entry &entry, hal::Status status, hal::MonotonicTime now,
-                       const Event &event = {}) noexcept {
-        commit(entry, entry.request.deadline.expired(now) ? hal::Status::timed_out : status, event);
+    // Returns the outcome that counts, so an adapter can keep what a late result did not deliver.
+    static hal::Status finish(Entry &entry, hal::Status status, hal::MonotonicTime now,
+                              const Event &event = {}) noexcept {
+        return commit(entry, entry.request.deadline.expired(now) ? hal::Status::timed_out : status,
+                      event);
     }
 
     // Fix an outcome that already took effect, regardless of the deadline.
-    static void commit(Entry &entry, hal::Status status, Event event = {}) noexcept {
+    static hal::Status commit(Entry &entry, hal::Status status, Event event = {}) noexcept {
         if (entry.outcome) {
-            return;
+            return completion_of(*entry.outcome).status;
         }
         if (status != hal::Status::ok) {
             event = Event{};
@@ -162,6 +164,7 @@ template <typename Event, typename Work> class OperationQueue {
             event.transfer.buffer = entry.buffer.handle;
         }
         entry.outcome = event;
+        return status;
     }
 
     // Finish every pending entry that satisfies the predicate.

@@ -125,6 +125,13 @@ std::uint64_t ScriptedBle::live_generation() noexcept {
     return controls_.pending() != nullptr ? attempted_ : 0;
 }
 
+// A newer scan or connect has to wait for the older link and everything it still has to return.
+bool ScriptedBle::occupied(std::uint64_t generation) const noexcept {
+    const hal::Generation older{generation - 1};
+    return (link_ != 0 && link_ < generation) || !controls_.drained(older) ||
+           !transfers_.drained(older) || !notifications_.drained(older);
+}
+
 ScriptedBle::Attribute *ScriptedBle::find(const hal::BleCharacteristic &attribute) noexcept {
     const auto found = std::find_if(attributes_.begin(), attributes_.end(),
                                     [&](const auto &known) { return same(known.id, attribute); });
@@ -156,7 +163,7 @@ Status ScriptedBle::scan(hal::Request request,
                          hal::Receiver<hal::BleScanResult> receiver) noexcept {
     const auto now = clock_.now();
     const auto admitted = admission_.check(request, now);
-    if (admitted == Status::ok && Admission::strands(request.operation, live_generation())) {
+    if (admitted == Status::ok && occupied(request.operation.generation.value)) {
         return Status::busy;
     }
     const auto status = scans_.submit(request, receiver, {}, {}, now);
@@ -175,7 +182,7 @@ Status ScriptedBle::connect(hal::Request request, hal::BlePeer peer,
     if (generation <= attempted_) {
         return Status::invalid; // One connect per generation, even after a failure.
     }
-    if (live_generation() != 0) {
+    if (occupied(generation)) {
         return Status::busy;
     }
     const auto status = exchange(controls_, request, {{}, Kind::connect, {}, peer}, {}, receiver);
@@ -335,8 +342,9 @@ void ScriptedBle::deliver_notification() noexcept {
         hal::BufferCompletion event{};
         const auto status =
             copy_out(queue.front(), entry->buffer, notifications_.data(*entry), event);
-        queue.pop();
-        notifications_.finish(*entry, status, clock_.now(), event);
+        if (notifications_.finish(*entry, status, clock_.now(), event) != Status::timed_out) {
+            queue.pop();
+        }
     }
 }
 
@@ -352,9 +360,10 @@ void ScriptedBle::answer_scan() noexcept {
             event.peer = peer_;
             event.bytes = static_cast<std::uint8_t>(data.size);
             event.advertisement = data.bytes;
+        }
+        if (scans_.finish(*search, search->work.status, clock_.now(), event) == Status::ok) {
             advertisements_.pop();
         }
-        scans_.finish(*search, search->work.status, clock_.now(), event);
     }
 }
 
@@ -370,9 +379,7 @@ void ScriptedBle::poll() noexcept {
         [this](const auto &entry, hal::Completion &) noexcept { return control(entry.work); },
         fail);
     controls_.visit_outcomes([this](const auto &entry, Status status) noexcept {
-        // The outcome of an older connect says nothing about the present link.
-        if (entry.work.kind == Kind::connect && status != Status::ok &&
-            entry.request.operation.generation.value == link_) {
+        if (entry.work.kind == Kind::connect && status != Status::ok) {
             lose_link(); // It came up after the deadline.
         }
     });
@@ -383,11 +390,13 @@ void ScriptedBle::poll() noexcept {
         },
         fail);
     deliver_notification();
-    fences_.finish_if(kAll, Status::ok, clock_.now());
     scans_.dispatch();
     controls_.dispatch();
     transfers_.dispatch();
     notifications_.dispatch();
+    // Accepting a fence already closed the link if it covers it. The fence is complete once the
+    // affected callbacks, which can take a while, have returned.
+    fences_.finish_if(kAll, Status::ok, clock_.now());
     fences_.dispatch();
 }
 

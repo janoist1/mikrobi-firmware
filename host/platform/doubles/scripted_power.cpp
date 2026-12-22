@@ -31,11 +31,11 @@ void ScriptedPower::poll() noexcept {
                 {}, clock_.now(), supply.battery_mv, supply.on_external_power, supply.charging};
             return Status::ok;
         });
-    answer_ready<hal::Completion>(transitions_, clock_,
-                                  [this](const auto &entry, hal::Completion &) noexcept {
-                                      mode_ = entry.work.mode;
-                                      return Status::ok;
-                                  });
+    answer_ready<hal::Completion>(
+        transitions_, clock_, [](const auto &, hal::Completion &) noexcept { return Status::ok; });
+    transitions_.visit_outcomes([this](const auto &entry, Status status) noexcept {
+        mode_ = status == Status::ok ? entry.work.mode : mode_;
+    });
     measurements_.dispatch();
     transitions_.dispatch();
 }

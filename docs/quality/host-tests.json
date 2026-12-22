@@ -144,7 +144,6 @@
     "platform::unsubscribing drops queued notifications and ends the waiting read",
     "platform::a newer generation never strands the BLE link",
     "platform::a BLE connect that comes up late leaves no link behind",
-    "platform::the end of an older BLE connect leaves the new link alone",
     "platform::a read that cannot open its record says nothing about the record",
     "platform::a commit that fails after its deadline times out",
     "platform::clocks at the end of their range neither wrap nor invent a time",
@@ -165,7 +164,19 @@
     "socket::a transfer whose deadline passes during the same poll is not started",
     "socket::a transfer that completes late times out with its bytes and keeps the stream",
     "socket::a handshake that completes after its deadline leaves no stream",
-    "socket::an abort in a newer generation has to cover the live stream"
+    "socket::an abort in a newer generation has to cover the live stream",
+    "platform::a cancelled BLE connect has to return before the next one",
+    "platform::the BLE link counts as occupied until its old work has returned",
+    "platform::a BLE fence whose drain ends late times out",
+    "platform::a late BLE scan or notification read consumes nothing",
+    "platform::the previous record is secured before the last deadline check",
+    "platform::a write that cannot secure the previous record fails before publication",
+    "platform::a write never copies or replaces a foreign file",
+    "platform::a late power transition or button read changes nothing",
+    "platform::the failure of the latest wake block outlives earlier blocks",
+    "socket::the network counts as occupied until its old work has returned",
+    "socket::an abort whose drain ends late times out",
+    "socket::a connect without memory for its stream fails without ending the process"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",
@@ -180,7 +191,7 @@
   "host-tsan": [],
   "host-release": [],
   "python": {
-    "minimum": 68,
+    "minimum": 69,
     "suites": [
       "test_gate_policy.GatePolicyTest",
       "test_map_budget.MapBudgetTest",

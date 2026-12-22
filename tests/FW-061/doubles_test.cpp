@@ -258,12 +258,82 @@ TEST_CASE("a scripted device observes its result after the work") {
     ScriptedCamera camera(pool, clock, {}, 1);
     Events<mikrobi::hal::CameraFrame> events;
     // Submission reads 0, poll finds the work at 1 and captures at 2, the completion is late at 3.
-    clock.tick_us = 1;
+    clock.tick(1);
     REQUIRE(camera.capture(request(1, 1, 3), pool.buffer(0), events.receiver()) == Status::ok);
     camera.poll();
     REQUIRE(events.count() == 1);
     CHECK(events.status(0) == Status::timed_out);
     CHECK(events.all[0].width == 0);
+    // The late frame was never delivered, so it does not count.
+    clock.tick(0);
+    REQUIRE(camera.capture(request(1, 2), pool.buffer(0), events.receiver()) == Status::ok);
+    camera.poll();
+    REQUIRE(events.status(1) == Status::ok);
+    std::uint16_t pixel = 0;
+    std::memcpy(&pixel, pool.core_data(pool.buffer(0).handle), sizeof(pixel));
+    CHECK(pixel == ScriptedCamera::pixel(1, 0, 0, 0));
+}
+
+TEST_CASE("a late power transition or button read changes nothing") {
+    TickingClock clock;
+    mikrobi::host::ScriptedPower power(clock);
+    mikrobi::host::ScriptedButtons buttons(clock);
+    Events<mikrobi::hal::Completion> transitions;
+    Events<mikrobi::hal::ButtonEvent> edges;
+    const auto before = power.mode();
+    REQUIRE(before != mikrobi::hal::PowerMode::sleep);
+    clock.tick(1);
+    // Submission reads 0, poll expires the measurements at 1 and the transitions at 2.
+    REQUIRE(power.set_mode(request(1, 1, 3), mikrobi::hal::PowerMode::sleep,
+                           transitions.receiver()) == Status::ok);
+    power.poll();
+    REQUIRE(transitions.status(0) == Status::timed_out);
+    CHECK(power.mode() == before);
+
+    clock.tick(0);
+    REQUIRE(buttons.next(request(1, 1), edges.receiver()) == Status::ok);
+    buttons.schedule(Button::primary, ButtonEdge::pressed, clock.now());
+    buttons.poll();
+    buttons.schedule(Button::primary, ButtonEdge::released, clock.now());
+    const auto start = clock.now().us;
+    clock.tick(1);
+    REQUIRE(buttons.next(request(1, 2, start + 2), edges.receiver()) == Status::ok);
+    buttons.poll(); // Takes the edge at start + 1 and is late at start + 2.
+    REQUIRE(edges.status(1) == Status::timed_out);
+    clock.tick(0);
+    REQUIRE(buttons.next(request(1, 3), edges.receiver()) == Status::ok);
+    buttons.poll();
+    REQUIRE(edges.count() == 3);
+    CHECK(edges.all[2].edge == ButtonEdge::released);
+}
+
+TEST_CASE("the failure of the latest wake block outlives earlier blocks") {
+    mikrobi::host::SteppedClock clock;
+    mikrobi::host::BufferPool pool(1, 3, 320);
+    mikrobi::host::ScriptedWake wake(pool, clock);
+    Events<mikrobi::hal::WakeResult> events;
+    const auto infer = [&](std::uint16_t index, std::uint64_t sequence, std::uint64_t first,
+                           std::uint64_t due_us = kLate) {
+        return wake.infer(request(1, sequence, due_us), pool.buffer(index), {first}, {16'000},
+                          events.receiver());
+    };
+    wake.script.push({Status::ok, 100});
+    REQUIRE(infer(0, 1, 0) == Status::ok);
+    REQUIRE(infer(1, 2, 160, 50) == Status::ok);
+    clock.advance(50);
+    wake.poll(); // Only the second block returns.
+    REQUIRE(events.count() == 1);
+    REQUIRE(events.status(0) == Status::timed_out);
+    SUBCASE("while an earlier block is pending") {}
+    SUBCASE("after an earlier block succeeded") {
+        clock.advance(50);
+        wake.poll();
+        REQUIRE(events.status(1) == Status::ok);
+    }
+    CHECK(infer(2, 3, 8'000) == Status::ok);
+    clock.advance(50);
+    wake.poll();
+    CHECK(infer(2, 4, 0) == Status::invalid); // The new history counts.
 }
 
 TEST_CASE("camera leases can be denied, are exclusive and always return") {

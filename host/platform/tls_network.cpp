@@ -64,7 +64,9 @@ Status TlsNetwork::connect(hal::Request request, const hal::TlsEndpoint &endpoin
     if (!valid_endpoint(endpoint) || generation <= generation_) {
         return Status::invalid; // One connect per generation, even after a failure.
     }
-    if (phase_ != Phase::idle) {
+    // An older connect that still has to return fills its queue of one, which is busy as well.
+    const hal::Generation older{generation - 1};
+    if (phase_ != Phase::idle || !sends_.drained(older) || !receives_.drained(older)) {
         return Status::busy;
     }
     const auto status = connects_.submit(request, receiver, {}, endpoint, now);
@@ -144,11 +146,12 @@ void TlsNetwork::poll() noexcept {
     advance_transfers(sends_, send_interest_, [this](const Transfers::Entry &entry) {
         return stream_->write(sends_.data(entry), entry.buffer.bytes);
     });
-    // An accepted abort closed its stream already. Dispatching it last completes the fence.
-    aborts_.finish_if([](const auto &) { return true; }, Status::ok, clock_.now());
     connects_.dispatch();
     receives_.dispatch();
     sends_.dispatch();
+    // Accepting an abort already closed the stream if it covers it. The abort is complete once the
+    // affected callbacks, which can take a while, have returned.
+    aborts_.finish_if([](const auto &) { return true; }, Status::ok, clock_.now());
     aborts_.dispatch();
 }
 

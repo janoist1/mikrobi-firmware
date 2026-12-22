@@ -153,7 +153,7 @@ TEST_CASE("storage reads observe their deadline after the read") {
     REQUIRE(storage->write_record(request(1, 1), {1}, slot(pool, 0, 4), events.receiver()) ==
             Status::ok);
     storage->poll();
-    clock.tick_us = 1;
+    clock.tick(1);
     // Submission reads the clock at 0 and poll at 1, so only the completion is late.
     REQUIRE(storage->read_record(request(1, 2, 2), {1}, pool.buffer(0), events.receiver()) ==
             Status::ok);

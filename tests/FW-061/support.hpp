@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "clocks.hpp"
 #include "mikrobi/hal/monotonic_clock.hpp"
 #include "operation_queue.hpp"
 
@@ -36,6 +37,22 @@ template <typename Event> struct Events {
     }
 };
 
+// A callback that takes until `until_us`, for drains that outlast a deadline.
+template <typename Event> struct SlowEvents {
+    host::SteppedClock &clock;
+    std::uint64_t until_us;
+    std::size_t count = 0;
+
+    hal::Receiver<Event> receiver() noexcept {
+        return {this, [](void *context, const Event &) noexcept {
+                    auto &self = *static_cast<SlowEvents *>(context);
+                    const auto now = self.clock.now().us;
+                    self.clock.advance(self.until_us > now ? self.until_us - now : 0);
+                    ++self.count;
+                }};
+    }
+};
+
 inline void fill(host::BufferPool &pool, hal::Buffer buffer, const std::string &text) {
     auto *data = pool.core_data(buffer.handle);
     std::copy(text.begin(), text.end(), data);
@@ -53,16 +70,17 @@ inline hal::Buffer slot(const host::BufferPool &pool, std::uint16_t index, std::
 // Virtual time that also passes with every reading, as if each call took a while.
 class TickingClock final : public hal::MonotonicClock {
   public:
-    std::uint64_t tick_us = 0;
+    void tick(std::uint64_t us) noexcept { tick_us_ = us; }
     hal::MonotonicTime now() const noexcept override {
         const auto now = us_;
-        us_ += tick_us;
+        us_ += tick_us_;
         return {now};
     }
     void advance(std::uint64_t us) noexcept { us_ += us; }
 
   private:
     mutable std::uint64_t us_ = 0;
+    std::uint64_t tick_us_ = 0;
 };
 
 // The process has no free file descriptor for a while. Open ones keep working.
