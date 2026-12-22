@@ -218,21 +218,18 @@ void Client::message(bool binary, Bytes bytes) noexcept {
         close(1002, State::denied);
         return;
     }
-    // Both acknowledgements depend on callback order, even when timestamps
-    // tie and write bookkeeping has already consumed the later completion.
-    const bool early =
-        state_ == State::hello && (!hello_delivery_ || reading_.delivery < hello_delivery_);
-    const auto written_cancel =
-        ack_due_ && cancel_delivery_ < reading_.delivery ? awaiting_turn_ : 0U;
-    const auto decision =
-        early ? session_.before_hello(bytes) : session_.message(binary, bytes, awaiting_turn_);
+    // Completions are handled in delivery order, so an answer that overtook
+    // the last byte of its request still finds that request unwritten.
+    MIKROBI_INVARIANT((ack_due_ != 0) == (awaiting_turn_ != 0));
+    const bool early = state_ == State::hello && !hello_written_;
+    const auto decision = early ? session_.before_hello(bytes) : session_.message(binary, bytes);
     if (decision.action == Action::deny || decision.action == Action::retry) {
         close(decision.close_code, decision.action == Action::deny ? State::denied : State::waiting,
               Time{decision.retry_ms} * 1000);
         return;
     }
     if (state_ == State::ready && decision.action == Action::accept) {
-        if (written_cancel && decision.acknowledged_turn == written_cancel) {
+        if (awaiting_turn_ && decision.acknowledged_turn == awaiting_turn_) {
             ack_due_ = awaiting_turn_ = 0;
         }
         if (decision.fence_turn && cancel_turn(decision.fence_turn, received) == hal::Status::ok &&
@@ -257,25 +254,25 @@ void Client::message(bool binary, Bytes bytes) noexcept {
 
 void Client::close(std::uint16_t code, State after, Time delay) noexcept {
     const auto now = clock_.now().us;
-    if (writing_.done || (writing_.busy && !committed_)) {
+    if (!taken() && (writing_.busy || writing_.done)) {
         // A failed send or an unresolved loan leaves no usable frame boundary.
         retire(after, now, delay);
         return;
     }
     state_ = State::closing;
+    power(false);
     // The peer owes no more replies. Keep local abort obligations intact.
     ack_due_ = pong_due_ = 0;
+    awaiting_turn_ = 0;
     next_ = after;
     delay_ = delay;
     phase_due_ = detail::plus(now, detail::write_budget);
-    if (committed_) {
+    if (taken()) {
         pending_close_ = code;
         write_due_ = std::min(write_due_, phase_due_);
         return;
     }
-    if (unsent_) {
-        clear_tx();
-    }
+    clear_tx();
     write_close(code);
 }
 

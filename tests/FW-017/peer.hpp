@@ -33,6 +33,12 @@ inline std::string packet(unsigned first, Bytes body) {
     return out;
 }
 
+struct Receipt {
+    Time socket{};
+    Kind kind{};
+    std::uint32_t turn{};
+    Time completed{};
+};
 struct App final : Session {
     bool power{}, entropy{true}, negotiated{}, bad_token{};
     unsigned holds{}, releases{}, tokens{};
@@ -48,6 +54,7 @@ struct App final : Session {
     std::array<char, text_limit> offer_text{};
     std::size_t offer_size{};
     std::vector<std::string> messages;
+    std::vector<Receipt> receipts;
     std::string token = std::string(9, 'x');
 
     void handshake_power(bool hold) noexcept override {
@@ -86,7 +93,15 @@ struct App final : Session {
         ++(result == OpenResult::committed ? streams_committed : streams_withdrawn);
     }
     Decision before_hello(Bytes bytes) noexcept override { return negotiate(false, bytes, true); }
-    Decision message(bool binary, Bytes bytes, std::uint32_t written_cancel) noexcept override {
+    void written(Time socket, Kind kind, std::uint32_t turn, Time completed) noexcept override {
+        receipts.push_back({socket, kind, turn, completed});
+    }
+    bool cancel_written(std::uint32_t turn) const {
+        return std::any_of(receipts.begin(), receipts.end(), [turn](const Receipt &r) {
+            return r.kind == Kind::cancel && r.turn == turn;
+        });
+    }
+    Decision message(bool binary, Bytes bytes) noexcept override {
         if (negotiated) {
             if (!binary && (bytes == "endpoint" || bytes == "timeout")) {
                 return {Action::accept, 0, 0, 0, 0, 0, 1};
@@ -96,7 +111,7 @@ struct App final : Session {
             }
             if (!binary && (bytes == "cancelled" || bytes == "other")) {
                 const auto turn = bytes == "cancelled" ? 1U : 2U;
-                if (turn == written_cancel) {
+                if (cancel_written(turn)) {
                     ++acknowledgements;
                 }
                 // Return the decoded ID so the writer also checks eligibility.
@@ -164,7 +179,7 @@ struct Peer final : hal::Network {
     Time cancel_cost{};
     Time after_fence{}, before_delivery{};
     hal::Operation last{};
-    std::uint32_t chunk = send_capacity;
+    std::uint32_t chunk = send_capacity, write_chunk = send_capacity;
 
     Slot slot(std::uint16_t i) {
         auto b = pool.buffer(i);
@@ -234,7 +249,7 @@ struct Peer final : hal::Network {
         if (!cancelled && (sending ? blocked : input.empty())) {
             return;
         }
-        auto n = std::min(chunk, t.buffer.bytes);
+        auto n = std::min({chunk, t.buffer.bytes, sending ? write_chunk : chunk});
         auto *data = reinterpret_cast<char *>(pool.port_data(t.buffer.handle));
         if (cancelled) {
             n = 0;

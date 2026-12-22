@@ -327,7 +327,14 @@
     "wss::same poll cancelled must follow the final cancel byte",
     "wss::premature cancelled leaves a later acknowledgement eligible",
     "wss::hello expiry sends 1002 after the full window before retry",
-    "wss::unanswered hello has a bounded close flush"
+    "wss::unanswered hello has a bounded close flush",
+    "wss::stalled hello write leaves no stream for a close frame",
+    "wss::same poll pong must follow the final ping byte",
+    "wss::input ahead of a write callback never withdraws bytes on the wire",
+    "wss::goodbye never reconnects when the peer closes or the write fails",
+    "wss::written controls are reported once in callback order",
+    "wss::blocked and partial controls are reported at their last byte",
+    "wss::a fence before the write callback leaves no written receipt"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",

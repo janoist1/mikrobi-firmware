@@ -308,7 +308,7 @@ void expire_window(Robot &r, Time end) {
     CHECK(c.state() == State::draining);
     CHECK(r.peer.aborts == 1);
     CHECK(r.peer.closing.deadline.at.us == end + 105'000);
-    CHECK(c.next_due() == end + 70'000);
+    CHECK(c.next_due() == end + 65'000);
     r.peer.hold_fence = false;
     r.step(94'000);
     CHECK(c.counts().abort_failures == 0);
@@ -316,23 +316,22 @@ void expire_window(Robot &r, Time end) {
     CHECK(c.next_due() == c.retry_at());
 }
 
+// Spend every supported delay at once. The timer wakes 20 ms late, the task
+// waits 10 ms in the ready queue, then dispatch and one HAL pass take the rest.
 void late_wake(Robot &r, Time hard_limit) {
     const auto &c = r.client;
     const auto due = c.next_due();
-    CHECK(due == hard_limit - 35'000);
-    r.peer.hold_fence = true;
+    CHECK(due == hard_limit - 40'000);
     r.peer.cancel_cost = 1'000;
-    r.peer.before_delivery = 10'000;
+    r.peer.before_delivery = 8'999;
     const auto loan = r.peer.rx.buffer.handle;
     REQUIRE(r.peer.pool.loaned(loan));
-    r.step(due - r.peer.clock.now().us + 20'000);
+    r.peer.clock.advance(due - r.peer.clock.now().us + 20'000 + 10'000);
+    r.pump(1);
     CHECK_FALSE(r.peer.pool.loaned(loan));
     CHECK(r.peer.aborts == 1);
     CHECK(r.peer.retired == c.generation());
-    CHECK(c.state() == State::draining);
     CHECK(r.peer.closing.deadline.at.us == hard_limit);
-    r.peer.hold_fence = false;
-    r.step(3'999);
     CHECK(c.state() == State::waiting);
     CHECK(c.counts().abort_failures == 0);
     CHECK(r.peer.clock.now().us == hard_limit - 1);
@@ -491,13 +490,13 @@ TEST_CASE("cancelled has one second from the completed cancel write") {
         r.pump(2);
         r.peer.chunk = send_capacity;
         r.peer.after_delivery = 5'000;
-        r.step(60'000);
+        r.step(55'000);
         CHECK(r.take(1, "cancel"));
-        CHECK(c.next_due() == 1'060'000);
+        CHECK(c.next_due() == 1'055'000);
         r.peer.input = packet(129, "other");
         r.step(994'999);
         CHECK(c.state() == State::ready);
-        CHECK(c.next_due() == 1'060'000);
+        CHECK(c.next_due() == 1'055'000);
         if (answer) {
             r.peer.input = packet(129, "cancelled");
             r.peer.after_delivery = 5'001;
@@ -507,7 +506,7 @@ TEST_CASE("cancelled has one second from the completed cancel write") {
         } else {
             r.step(5'001);
             CHECK(c.state() == State::waiting);
-            CHECK(r.peer.closing.deadline.at.us == 1'165'000);
+            CHECK(r.peer.closing.deadline.at.us == 1'160'000);
         }
     }
 }

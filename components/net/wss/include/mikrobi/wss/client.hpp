@@ -16,6 +16,7 @@ inline constexpr std::size_t send_capacity = text_limit + 8;
 enum class State { off, waiting, connecting, upgrading, hello, ready, closing, draining, denied };
 enum class Action { accept, confirmed, retry, deny };
 enum class OpenResult { committed, withdrawn };
+enum class Kind { control, media, cancel, cancelled, goodbye, turn_open, stream_open, upload };
 struct Decision {
     Action action{};
     std::uint16_t close_code{};
@@ -58,10 +59,15 @@ struct Session {
     // byte or withdrawal, independently of any preceding turn reservation.
     virtual void stream_open(Time socket_id, std::uint32_t turn, std::uint32_t stream,
                              OpenResult result) noexcept = 0;
-    // At receive delivery, written_cancel is the turn whose complete cancel
-    // was already written and still awaits an answer, or zero. Only a matching
-    // cancelled may settle that turn. Never deliver input past the FEN-8 cutoff.
-    virtual Decision message(bool binary, Bytes bytes, std::uint32_t written_cancel) noexcept = 0;
+    // The socket took the last byte of a cancel or cancelled. Called once per
+    // control in callback order, so ahead of any message() that can answer it.
+    // completed is when that callback was observed. Never called for a control
+    // that was withdrawn or failed, nor once a close or abort ended the session.
+    virtual void written(Time socket_id, Kind kind, std::uint32_t turn,
+                         Time completed) noexcept = 0;
+    // A cancelled ahead of written() for its cancel answers nothing. No
+    // application message observed at or beyond the FEN-8 cutoff is delivered.
+    virtual Decision message(bool binary, Bytes bytes) noexcept = 0;
 };
 
 // Two distinct, stable HAL pool mappings dedicated to this owner. Receive
@@ -104,8 +110,6 @@ class Decoder {
 };
 } // namespace detail
 
-enum class Kind { control, media, cancel, cancelled, goodbye, turn_open, stream_open, upload };
-
 // One serialized I/O owner, fresh exclusive Network, provision off stack.
 // start -> waiting -> connecting -> upgrading -> hello -> ready. Every exit
 // from a live attempt drains before retry or shutdown. Only corrected policy
@@ -146,11 +150,12 @@ class Client {
     // A turn frame is withdrawable until submission. Only confirmed byte
     // progress commits it. Finish committed frames before sending a cancel.
     // An unresolved loan cannot be withdrawn separately under hal-v1.0.
-    // From detection reserve wake lag, dispatch and a full HAL pass for teardown.
+    // From detection reserve wake lag, a ready-queue pass and teardown.
     // The peer's one-second window starts at the final cancel write callback.
     // Tag a new turn as turn_open. For listen_open supply the odd stream ID
     // and use stream_open instead if wake_event already reserved the turn.
     // Cancelling an unseen opener releases only the IDs it would consume.
+    // An accepted goodbye ends in off or denied and never reconnects.
     hal::Status enqueue(Time socket_id, Kind kind, Bytes data, std::uint32_t turn = 0,
                         Time detected = 0, std::uint32_t stream = 0) noexcept;
 
@@ -183,17 +188,23 @@ class Client {
     Time abort_limit() const noexcept;
     Time timeout() const noexcept;
     bool staged() const noexcept;
+    // The socket has bytes of the active frame, including an outcome that
+    // is delivered but not handled yet. Such a frame is never withdrawn.
+    bool taken() const noexcept;
     // On hello expiry allow the full peer window, then flush 1002 on a
     // writable stream before retrying. Never accept a late hello_ack.
     void check_time() noexcept;
+    // Handles one HAL poll in callback order. The only exception is a failed
+    // write, which waits for the input beside it.
     void completions() noexcept;
     void receive() noexcept;
     void input() noexcept;
     void upgrade() noexcept;
     void dispatch(detail::Frame frame) noexcept;
     void message(bool binary, Bytes bytes) noexcept;
-    // Retire session timers on close. A committed suffix and close share
-    // one flush budget, still subject to the write and local abort limits.
+    // Every WebSocket close goes through here, whoever decided it. Retire
+    // session timers and the handshake power override. A committed suffix and
+    // close share one flush budget, under the write and local abort limits.
     void close(std::uint16_t code, State after, Time delay = 0) noexcept;
     void write_close(std::uint16_t code) noexcept;
     // A false result means an unresolved HAL loan requires stream retirement.
@@ -225,9 +236,9 @@ class Client {
     std::optional<std::uint16_t> pending_close_;
     std::uint32_t pending_open_{};
     std::uint32_t awaiting_turn_{};
-    bool committed_{}, ping_writing_{};
+    bool committed_{}, ping_writing_{}, hello_written_{};
     bool power_held_{}, ending_{};
-    Time deliveries_{}, hello_delivery_{}, cancel_delivery_{};
+    Time deliveries_{};
     std::array<char, 28> accept_{};
     detail::Decoder decoder_;
     std::array<char, text_limit> response_{};

@@ -11,9 +11,10 @@ namespace {
 using detail::abort_budget;
 using detail::plus;
 using detail::write_budget;
-// Returning outstanding loans can take a full HAL pass after dispatch.
-constexpr Time wake_lag = 20'000, dispatch_reserve = 5'000, hal_pass = 10'000;
-constexpr Time abort_margin = wake_lag + dispatch_reserve + hal_pass;
+// FEN-7 is a limit on our own action, so its timer fires early. After a late
+// wake and a ready-queue pass, the HAL pass that returns all loans must still fit.
+constexpr Time wake_lag = 20'000, ready_pass = 10'000, teardown = 10'000;
+constexpr Time abort_margin = wake_lag + ready_pass + teardown;
 constexpr Time abort_trigger(Time end) { return end == UINT64_MAX ? end : end - abort_margin; }
 bool live(State state) {
     return state == State::connecting || state == State::upgrading || state == State::hello ||
@@ -95,14 +96,13 @@ void Client::connect() noexcept {
     generation_ = generation_ ? generation_ + 2 : 1;
     sequence_ = 0;
     state_ = State::connecting;
-    deliveries_ = hello_delivery_ = cancel_delivery_ = 0;
-    ending_ = reply_ = committed_ = ping_writing_ = false;
+    deliveries_ = 0;
+    ending_ = reply_ = committed_ = ping_writing_ = hello_written_ = false;
     pending_close_.reset();
     pending_open_ = 0;
     ack_due_ = awaiting_turn_ = 0;
     pong_due_ = reply_due_ = delay_ = fenced_turn_ = order_ = response_size_ = 0;
-    sending_ = Kind::control;
-    sending_turn_ = sending_stream_ = closed_upload_turn_ = 0;
+    closed_upload_turn_ = 0;
     packet_cap_ = packet_limit;
     decoder_.reset();
     power(true);
@@ -128,6 +128,8 @@ void Client::retire(State next, Time detected, Time delay) noexcept {
     MIKROBI_REQUIRE(live(state_));
     abort_due_ = std::min(abort_limit(), plus(detected, abort_budget));
     state_ = State::draining;
+    // An accepted goodbye ends the owner's session, however the socket ends.
+    next = ending_ && next == State::waiting ? State::off : next;
     next_ = next;
     queue_ = {};
     const hal::Generation through{generation_};
@@ -156,6 +158,8 @@ void Client::clear_tx() noexcept {
     MIKROBI_REQUIRE(!writing_.busy);
     std::fill_n(tx_.data, send_capacity, 0);
     unsent_ = 0;
+    sending_ = Kind::control;
+    sending_turn_ = sending_stream_ = 0;
 }
 void Client::drain() noexcept {
     if (connection_.busy || writing_.busy || reading_.busy || fence_.busy) {
@@ -207,6 +211,10 @@ bool Client::staged() const noexcept {
     return unsent_ && sending_turn_ && !urgent(sending_) && !committed_ && !writing_.busy;
 }
 
+bool Client::taken() const noexcept {
+    return committed_ || (writing_.done && writing_.value.result.status == Status::ok);
+}
+
 Time Client::next_due() const noexcept {
     if (state_ == State::waiting) {
         return retry_;
@@ -230,7 +238,6 @@ Time Client::next_due() const noexcept {
 void Client::check_time() noexcept {
     const auto now = clock_.now().us;
     if (state_ == State::hello && now >= phase_due_) {
-        power(false);
         close(1002, State::waiting);
     } else if (live(state_) && now >= timeout()) {
         retire(state_ == State::closing ? next_ : State::waiting, now, delay_);
@@ -281,17 +288,21 @@ void Client::completions() noexcept {
         connection_.done = false;
         connected();
     }
-    // A peer may send a final policy close and disconnect in the same
-    // poll. Preserve that verdict even when our concurrent write failed.
-    if (writing_.done && writing_.value.result.status == Status::ok) {
+    // An answer counts only after the callback for the last byte of its
+    // request, so handle both directions in the order the HAL delivered them.
+    const bool read_first = reading_.delivery < writing_.delivery;
+    if (read_first) {
+        input();
+    }
+    if (writing_.done && writing_.value.result.status == Status::ok && live(state_)) {
         writing_.done = false;
         sent();
     }
-    if (reading_.done &&
-        (state_ == State::ready || state_ == State::hello || state_ == State::upgrading)) {
-        reading_.done = false;
+    if (!read_first) {
         input();
     }
+    // A peer may send a final policy close and disconnect in the same
+    // poll. Preserve that verdict even when our concurrent write failed.
     if (writing_.done && live(state_)) {
         writing_.done = false;
         fail(writing_.value.result.status);
@@ -310,6 +321,11 @@ void Client::receive() noexcept {
 }
 
 void Client::input() noexcept {
+    if (!reading_.done ||
+        (state_ != State::ready && state_ != State::hello && state_ != State::upgrading)) {
+        return;
+    }
+    reading_.done = false;
     if (state_ == State::hello && reading_.observed >= phase_due_) {
         check_time();
         return;
@@ -382,8 +398,8 @@ void Client::sent() noexcept {
 void Client::frame_sent() noexcept {
     if (state_ == State::upgrading) {
         clear_tx();
-    } else if (state_ == State::hello && !hello_delivery_) {
-        hello_delivery_ = writing_.delivery;
+    } else if (state_ == State::hello) {
+        hello_written_ = true;
     } else if (state_ == State::closing) {
         if (pending_close_) {
             write_close(*pending_close_);
@@ -393,10 +409,12 @@ void Client::frame_sent() noexcept {
     } else if (ping_writing_) {
         ping_writing_ = false;
         pong_due_ = plus(idle_, 10'000'000);
-    } else if (sending_ == Kind::cancel) {
-        cancel_delivery_ = writing_.delivery;
-        awaiting_turn_ = sending_turn_;
-        ack_due_ = plus(idle_, 1'000'000);
+    } else if (urgent(sending_)) {
+        if (sending_ == Kind::cancel) {
+            awaiting_turn_ = sending_turn_;
+            ack_due_ = plus(writing_.observed, 1'000'000);
+        }
+        session_.written(generation_, sending_, sending_turn_, writing_.observed);
     } else if (sending_ == Kind::goodbye) {
         close(1000, State::off);
     }
@@ -416,14 +434,12 @@ bool Client::purge(std::uint32_t turn, bool upload_only) noexcept {
             session_.stream_open(generation_, turn, stream, OpenResult::withdrawn);
         }
     };
-    if (unsent_ && !committed_ && matches(sending_, sending_turn_, sending_stream_)) {
-        if (writing_.busy) {
+    if (unsent_ && !taken() && matches(sending_, sending_turn_, sending_stream_)) {
+        if (writing_.busy || writing_.done) {
             return false;
         }
         withdraw(sending_stream_);
         clear_tx();
-        sending_turn_ = sending_stream_ = 0;
-        sending_ = Kind::control;
     }
     for (auto &item : queue_) {
         if (matches(item.kind, item.turn, item.stream)) {
