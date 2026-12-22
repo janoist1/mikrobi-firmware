@@ -1,0 +1,334 @@
+#include "peer.hpp"
+
+#include <doctest.h>
+
+using namespace fixture;
+
+TEST_CASE("start during a drain reconnects after stop goodbye or corrected denial") {
+    SUBCASE("stop and start in one tick") {
+        Robot r;
+        r.ready();
+        r.client.stop();
+        r.client.start();
+        CHECK(r.client.state() == State::draining);
+        r.pump();
+        CHECK(r.peer.connects == 2);
+        r.ready();
+    }
+    SUBCASE("start behind a blocked goodbye") {
+        for (Time wait : {0U, 100'000U}) {
+            Robot r;
+            r.ready();
+            auto &c = r.client;
+            r.peer.blocked = true;
+            REQUIRE(c.enqueue(c.generation(), Kind::goodbye, "bye") == Status::ok);
+            r.step(wait);
+            c.start();
+            r.peer.blocked = false;
+            r.pump();
+            CHECK(r.take(1, "bye"));
+            CHECK(r.take(8, "\x03\xe8"));
+            CHECK(r.peer.connects == 2);
+        }
+    }
+    SUBCASE("denial still draining") {
+        Robot r;
+        r.begin();
+        r.peer.hold_fence = true;
+        r.peer.input = "HTTP/1.1 401 Denied\r\n\r\n";
+        r.pump();
+        REQUIRE(r.client.state() == State::draining);
+        r.client.start(); // Without a stop this is no correction.
+        r.client.stop();
+        r.client.start();
+        r.peer.hold_fence = false;
+        r.pump();
+        CHECK(r.peer.connects == 2);
+    }
+    SUBCASE("start alone leaves a draining denial in place") {
+        Robot r;
+        r.begin();
+        r.peer.hold_fence = true;
+        r.peer.input = "HTTP/1.1 401 Denied\r\n\r\n";
+        r.pump();
+        r.client.start();
+        r.peer.hold_fence = false;
+        r.step(90'000'000);
+        CHECK(r.client.state() == State::denied);
+        CHECK(r.peer.connects == 1);
+    }
+}
+
+TEST_CASE("the latest owner intent wins and a server delay binds a restart") {
+    Robot r;
+    r.ready();
+    r.client.stop();
+    r.client.start();
+    r.client.stop();
+    r.step(60'000'000);
+    CHECK(r.client.state() == State::off);
+    CHECK(r.peer.connects == 1);
+
+    // The overload close is still in its flush when the owner bounces the link.
+    Robot busy;
+    busy.begin();
+    busy.peer.input = upgrade;
+    busy.pump();
+    busy.peer.input =
+        packet(129, R"({"v":1,"type":"error","fatal":true,"retry_ms":45000,"code":"overload"})");
+    busy.pump(1);
+    REQUIRE(busy.client.state() == State::closing);
+    busy.client.stop();
+    busy.client.start();
+    busy.pump();
+    CHECK(busy.client.next_due() == 45'000'000);
+    busy.step(44'999'999);
+    CHECK(busy.peer.connects == 1);
+    busy.step(1);
+    CHECK(busy.peer.connects == 2);
+}
+
+TEST_CASE("a cancel keeps its own slot behind two queued controls") {
+    Robot r;
+    r.ready();
+    auto &c = r.client;
+    const auto id = c.generation();
+    REQUIRE(c.enqueue(id, Kind::control, "health") == Status::ok);
+    REQUIRE(c.enqueue(id, Kind::control, "timing") == Status::ok);
+    CHECK(c.enqueue(id, Kind::control, "third") == Status::busy);
+    CHECK(c.enqueue(id, Kind::cancel, std::string(urgent_limit + 1, 'x'), 1) == Status::invalid);
+    const std::string longest(urgent_limit, 'x');
+    CHECK(c.enqueue(id, Kind::cancel, longest, 1) == Status::ok);
+    CHECK(c.enqueue(id, Kind::cancelled, "reply", 1) == Status::ok);
+    r.pump();
+    CHECK(c.state() == State::ready);
+    CHECK(r.peer.aborts == 0);
+    CHECK(r.take(1, "health"));
+    CHECK(r.take(1, "timing"));
+    CHECK(r.take(1, longest));
+    CHECK(r.take(1, "reply"));
+    CHECK(r.peer.output.empty());
+}
+
+TEST_CASE("a late fence asks for bounded repolls") {
+    Robot r;
+    r.ready();
+    r.peer.hold_fence = true;
+    r.client.abort(r.client.generation(), 0);
+    r.pump(1);
+    CHECK(r.client.next_due() == 60'000);
+    for (int i = 0; i < 20; ++i) {
+        const auto due = r.client.next_due();
+        const auto now = r.peer.clock.now().us;
+        REQUIRE(due > now);
+        CHECK(due - now <= 60'000);
+        r.peer.clock.advance(due - now);
+        CHECK(r.client.next_due() == due); // It stays put until the owner polls.
+        r.pump(1);
+        CHECK(r.client.next_due() == due + 10'000);
+    }
+    CHECK(r.client.state() == State::draining);
+    // An owner that detects late is asked to poll at once, then paced.
+    Robot late;
+    late.ready();
+    late.peer.hold_fence = true;
+    late.peer.clock.advance(90'000);
+    late.client.abort(late.client.generation(), 0);
+    CHECK(late.client.next_due() == 90'000);
+    late.pump(1);
+    CHECK(late.client.next_due() == 100'000);
+}
+
+TEST_CASE("backoff grows across short sessions and resets after a stable one") {
+    Robot r;
+    const auto drop = [&r](Time lasted) {
+        r.ready();
+        r.step(1);
+        // Traffic keeps the session clear of the idle ping.
+        for (Time left = lasted - 1; left;) {
+            const auto part = std::min<Time>(left, 10'000'000);
+            r.peer.input = packet(130, "data");
+            r.step(part);
+            left -= part;
+        }
+        REQUIRE(r.client.state() == State::ready);
+        r.peer.input = packet(136, "\x03\xf4");
+        r.pump();
+        REQUIRE(r.client.state() == State::waiting);
+        return r.client.retry_at() - r.peer.clock.now().us;
+    };
+    Time window = 1'000'000;
+    for (int i = 0; i < 8; ++i) {
+        const auto delay = drop(i % 2 ? 1 : 59'999'999);
+        CHECK(delay >= window / 2);
+        CHECK(delay <= window);
+        window = std::min<Time>(30'000'000, window * 2);
+        r.peer.clock.advance(delay);
+    }
+    const auto delay = drop(60'000'000);
+    CHECK(delay >= 500'000);
+    CHECK(delay <= 1'000'000);
+}
+
+TEST_CASE("transient HTTP failures survive unusual headers") {
+    for (auto status : {"408", "429", "503"}) {
+        for (auto header : {"Upgrade: TLS/1.0, HTTP/1.1", "Connection: keep-alive,,",
+                            "Connection:", "Retry-After: 5\r\nRetry-After: 20",
+                            "Sec-WebSocket-Extensions: x", "no colon"}) {
+            Robot r;
+            r.begin();
+            r.peer.input = std::string("HTTP/1.1 ") + status + " Busy\r\n" + header +
+                           "\r\nRetry-After: 9\r\n\r\n";
+            r.pump();
+            REQUIRE(r.client.state() == State::waiting);
+            const bool repeated = Bytes(header).substr(0, 5) == "Retry";
+            CHECK(r.client.retry_at() == (repeated ? 20'000'000 : 9'000'000));
+        }
+    }
+}
+
+TEST_CASE("a fenced opener is reported withdrawn and frees the next turn") {
+    Robot r;
+    r.ready();
+    auto &c = r.client;
+    const auto id = c.generation();
+    REQUIRE(c.enqueue(id, Kind::turn_open, "open", 1, 0, 1) == Status::ok);
+    REQUIRE(c.enqueue(id, Kind::cancelled, "reply", 1) == Status::ok);
+    CHECK(r.app.withdrawn == 1);
+    CHECK(r.app.streams_withdrawn == 1);
+    CHECK(c.enqueue(id, Kind::turn_open, "again", 1) == Status::stale);
+    CHECK(c.enqueue(id, Kind::turn_open, "next", 2) == Status::ok);
+    r.pump();
+    CHECK(r.take(1, "reply"));
+    CHECK(r.take(1, "next"));
+    CHECK(r.peer.output.empty());
+}
+
+TEST_CASE("a repeated cancel keeps the first answer window") {
+    Robot r;
+    r.ready();
+    auto &c = r.client;
+    REQUIRE(c.enqueue(c.generation(), Kind::cancel, "cancel", 1) == Status::ok);
+    r.pump();
+    REQUIRE(c.next_due() == 1'000'000);
+    r.step(500'000);
+    REQUIRE(c.enqueue(c.generation(), Kind::cancel, "cancel", 1, 500'000) == Status::ok);
+    r.pump();
+    CHECK(c.next_due() == 1'000'000);
+    r.step(500'000);
+    CHECK(c.state() == State::waiting);
+}
+
+TEST_CASE("a fault after ready retries with growing backoff") {
+    std::vector<std::string> faults{packet(131, ""), packet(129, "\xc1\x80"),
+                                    packet(1, std::string(8192, 't')) + packet(128, "a"),
+                                    std::string("\x81\x80", 2), packet(136, "a")};
+    for (auto code : {"\x03\xea", "\x03\xef", "\x03\xf1", "\x03\xf3"}) {
+        faults.push_back(packet(136, code));
+    }
+    Robot r;
+    Time window = 1'000'000;
+    for (const auto &fault : faults) {
+        r.ready();
+        r.peer.input = fault;
+        r.pump();
+        REQUIRE(r.client.state() == State::waiting);
+        const auto delay = r.client.retry_at() - r.peer.clock.now().us;
+        CHECK(delay >= window / 2);
+        CHECK(delay <= window);
+        window = std::min<Time>(30'000'000, window * 2);
+        r.peer.clock.advance(delay);
+    }
+    r.ready();
+    CHECK(r.peer.connects == faults.size() + 1);
+    // Every port status is a transport loss once the peer has proven itself.
+    for (auto status : {Status::verification_failed, Status::unsupported, Status::invalid}) {
+        Robot lost;
+        lost.ready();
+        lost.peer.read_status = status;
+        lost.peer.input = "x";
+        lost.pump();
+        CHECK(lost.client.state() == State::waiting);
+    }
+}
+
+TEST_CASE("a fault in hello retries unless it answers the offer") {
+    const std::string control = R"({"v":1,"type":"error","fatal":true,"code":"invalid_control"})";
+    for (const auto &fault :
+         {packet(131, ""), packet(130, "media"), packet(129, "{"), packet(129, "\xc1\x80"),
+          packet(129, control), packet(136, "\x03\xef"), packet(136, "\x03\xf1"),
+          packet(136, "\x03\xf3"), packet(136, "a")}) {
+        Robot r;
+        r.begin();
+        r.peer.input = upgrade;
+        r.pump();
+        REQUIRE(r.client.state() == State::hello);
+        r.peer.input = fault;
+        r.pump();
+        CHECK(r.client.state() == State::waiting);
+    }
+    // A session that neither confirms nor refuses proves nothing. A cap outside
+    // the negotiable range is a profile fault.
+    const auto cap = [](std::uint16_t bytes) { return Decision{Action::confirmed, 0, 0, bytes}; };
+    for (const auto &decision : {Decision{}, cap(511), cap(1276)}) {
+        Robot r;
+        r.begin();
+        r.peer.input = upgrade;
+        r.pump();
+        r.app.forced = decision;
+        r.peer.input = packet(129, ack);
+        r.pump();
+        CHECK(r.client.state() ==
+              (decision.action == Action::confirmed ? State::denied : State::waiting));
+    }
+    // A 1002 ahead of our offer cannot judge it.
+    Robot r;
+    r.begin();
+    r.peer.blocked = true;
+    r.peer.input = std::string(upgrade) + packet(136, "\x03\xea");
+    r.pump();
+    r.peer.blocked = false;
+    r.pump();
+    CHECK(r.client.state() == State::waiting);
+}
+
+TEST_CASE("a denial holds until stop and start") {
+    const auto holds = [](Robot &r, const std::string &input) {
+        r.peer.input = input;
+        r.pump();
+        CHECK(r.client.state() == State::denied);
+        r.client.start();
+        r.step(120'000'000);
+        CHECK(r.client.state() == State::denied);
+        CHECK(r.peer.connects == 1);
+        r.client.stop();
+        r.client.start();
+        r.pump();
+        CHECK(r.peer.connects == 2);
+    };
+    SUBCASE("1008 after ready") {
+        Robot r;
+        r.ready();
+        holds(r, packet(136, "\x03\xf0"));
+    }
+    SUBCASE("refused credential") {
+        Robot r;
+        r.begin();
+        holds(r, "HTTP/1.1 401 Denied\r\n\r\n");
+    }
+    SUBCASE("answers to the offer") {
+        const std::string profile =
+            R"({"v":1,"type":"error","fatal":true,"code":"unsupported_profile"})";
+        std::string unoffered(ack);
+        unoffered.replace(unoffered.find("20"), 2, "40");
+        for (const auto &answer : {packet(136, "\x03\xf0"), packet(136, "\x03\xea"),
+                                   packet(129, profile), packet(129, unoffered)}) {
+            Robot r;
+            r.begin();
+            r.peer.input = upgrade;
+            r.pump();
+            REQUIRE(r.client.state() == State::hello);
+            holds(r, answer);
+        }
+    }
+}

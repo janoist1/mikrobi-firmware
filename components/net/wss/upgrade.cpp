@@ -137,7 +137,6 @@ struct Headers {
     Bytes accept, protocol;
     bool connection{}, websocket{};
     Time delay{};
-    bool retry_seen{};
     bool tokens(Bytes value, bool upgrade) {
         while (true) {
             auto comma = value.find(',');
@@ -180,12 +179,9 @@ struct Headers {
             target = value;
         }
         if (equal(name, "retry-after")) {
-            if (retry_seen) {
-                return false;
-            }
-            retry_seen = true;
-            // Publish only a complete delta in seconds. Dates and malformed
-            // values leave the transient response on normal jittered backoff.
+            // Publish only a complete delta in seconds, the longest if repeated.
+            // Dates and malformed values leave the transient response on normal
+            // jittered backoff.
             Time seconds = 0;
             for (char c : value) {
                 if (c < '0' || c > '9') {
@@ -196,7 +192,7 @@ struct Headers {
                     return true;
                 }
             }
-            delay = seconds * 1'000'000;
+            delay = std::max(delay, seconds * 1'000'000);
         }
         return true;
     }
@@ -210,20 +206,20 @@ State parse(Bytes response, Bytes expected_accept, Time &delay) {
         return State::denied;
     }
     Headers fields;
+    bool valid = true;
     response.remove_prefix(end + 2);
     while (response.size() > 2) {
         end = response.find("\r\n");
         auto line = response.substr(0, end);
-        if (std::any_of(line.begin(), line.end(),
-                        [](char c) { return (c < ' ' && c != '\t') || c == 127; }) ||
-            !fields.field(line)) {
-            return State::denied;
-        }
+        const bool clean = std::none_of(line.begin(), line.end(),
+                                        [](char c) { return (c < ' ' && c != '\t') || c == 127; });
+        valid = clean && fields.field(line) && valid;
         response.remove_prefix(end + 2);
     }
     auto code = status.substr(9, 3);
-    if (code == "101" && fields.websocket && fields.connection && fields.protocol == "mikrobi.v1" &&
-        fields.accept == expected_accept) {
+    // Header faults deny an upgrade. A transient failure stays transient.
+    if (code == "101" && valid && fields.websocket && fields.connection &&
+        fields.protocol == "mikrobi.v1" && fields.accept == expected_accept) {
         return State::hello;
     }
     if (code == "429" || code == "408" ||

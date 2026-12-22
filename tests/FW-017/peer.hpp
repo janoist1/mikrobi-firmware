@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,7 @@ struct App final : Session {
     std::size_t offer_size{};
     std::vector<std::string> messages;
     std::vector<Receipt> receipts;
+    std::optional<Decision> forced; // Stands in for a faulty session.
     std::string token = std::string(9, 'x');
 
     void handshake_power(bool hold) noexcept override {
@@ -102,6 +104,9 @@ struct App final : Session {
         });
     }
     Decision message(bool binary, Bytes bytes) noexcept override {
+        if (forced) {
+            return *forced;
+        }
         if (negotiated) {
             if (!binary && (bytes == "endpoint" || bytes == "timeout")) {
                 return {Action::accept, 0, 0, 0, 0, 0, 1};
@@ -124,22 +129,26 @@ struct App final : Session {
     }
     Decision negotiate(bool binary, Bytes bytes, bool terminal_only) noexcept {
         wire::Event event;
-        if (binary ||
-            codec.decode(wire::Sender::server, {}, bytes, event) != wire::Status::accept) {
-            return {Action::deny, 1002};
+        const auto status = binary ? wire::Status::invalid_media
+                                   : codec.decode(wire::Sender::server, {}, bytes, event);
+        if (status != wire::Status::accept) {
+            return {status == wire::Status::unsupported_profile ? Action::deny : Action::retry,
+                    1002};
         }
         if (auto *error = std::get_if<wire::Error>(&event.body)) {
             if (!error->fatal) {
-                return {Action::deny, 1002};
+                return {Action::retry, 1002};
             }
             if (error->code == "overload") {
                 return {Action::retry, 1013, error->retry_ms.value_or(0)};
             }
-            return {Action::deny,
-                    static_cast<std::uint16_t>(error->code == "policy" ? 1008 : 1002)};
+            if (error->code == "policy") {
+                return {Action::deny, 1008};
+            }
+            return {error->code == "unsupported_profile" ? Action::deny : Action::retry, 1002};
         }
         if (terminal_only) {
-            return {Action::deny, 1002};
+            return {Action::retry, 1002};
         }
         auto *profile = std::get_if<wire::Ack>(&event.body);
         negotiated = profile && wire::confirm(offer, event.sid, *profile) == wire::Status::accept;

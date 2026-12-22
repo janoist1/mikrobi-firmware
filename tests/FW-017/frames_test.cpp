@@ -185,13 +185,13 @@ TEST_CASE("peer cancel fences before the writer selects another frame") {
     CHECK(c.counts().abort_failures == 0);
 }
 
-TEST_CASE("full controls abort and peer ping precedes queued media") {
+TEST_CASE("full urgent slots abort and peer ping precedes queued media") {
     Robot r;
     r.ready();
     auto &c = r.client;
     auto id = c.generation();
-    REQUIRE(c.enqueue(id, Kind::control, "a") == Status::ok);
-    REQUIRE(c.enqueue(id, Kind::control, "b") == Status::ok);
+    REQUIRE(c.enqueue(id, Kind::cancel, "a", 1) == Status::ok);
+    REQUIRE(c.enqueue(id, Kind::cancelled, "b", 1) == Status::ok);
     CHECK(c.enqueue(id, Kind::cancelled, "reply", 1, 0) == Status::busy);
     CHECK(r.peer.retired == id);
     Robot other;
@@ -395,7 +395,7 @@ TEST_CASE("early acknowledgement or nonfatal error never confirms hello") {
         CHECK_FALSE(r.app.negotiated);
         CHECK(r.take(8, "\x03\xea"));
         CHECK(r.peer.output.empty());
-        CHECK(r.client.state() == State::denied);
+        CHECK(r.client.state() == State::waiting);
     }
 }
 
@@ -413,7 +413,7 @@ TEST_CASE("protocol close follows a progressing prefix and drops queued media") 
     CHECK(r.take(2, "audio"));
     CHECK(r.take(8, "\x03\xea"));
     CHECK(r.peer.output.empty());
-    CHECK(c.state() == State::denied);
+    CHECK(c.state() == State::waiting);
 }
 
 TEST_CASE("a stalled prefix cannot extend a protocol close flush") {
@@ -431,7 +431,7 @@ TEST_CASE("a stalled prefix cannot extend a protocol close flush") {
     r.step(49'999);
     CHECK(r.peer.aborts == 0);
     r.step(1);
-    CHECK(c.state() == State::denied);
+    CHECK(c.state() == State::waiting);
     CHECK(r.peer.aborts == 1);
     CHECK(r.peer.output.size() == 1);
 }

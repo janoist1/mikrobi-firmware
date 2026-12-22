@@ -418,7 +418,7 @@
     "wss::idle ping requires a matching timely pong even with traffic",
     "wss::peer policy close stops and goodbye precedes normal close",
     "wss::peer cancel fences before the writer selects another frame",
-    "wss::full controls abort and peer ping precedes queued media",
+    "wss::full urgent slots abort and peer ping precedes queued media",
     "wss::reconnect discards partial frames and clears the upgrade slot",
     "wss::a simultaneous failed write cannot hide a peer denial",
     "wss::urgent triggers preserve the asynchronous abort fence",
@@ -458,7 +458,18 @@
     "wss::goodbye never reconnects when the peer closes or the write fails",
     "wss::written controls are reported once in callback order",
     "wss::blocked and partial controls are reported at their last byte",
-    "wss::a fence before the write callback leaves no written receipt"
+    "wss::a fence before the write callback leaves no written receipt",
+    "wss::start during a drain reconnects after stop goodbye or corrected denial",
+    "wss::the latest owner intent wins and a server delay binds a restart",
+    "wss::a cancel keeps its own slot behind two queued controls",
+    "wss::a late fence asks for bounded repolls",
+    "wss::backoff grows across short sessions and resets after a stable one",
+    "wss::transient HTTP failures survive unusual headers",
+    "wss::a fenced opener is reported withdrawn and frees the next turn",
+    "wss::a repeated cancel keeps the first answer window",
+    "wss::a fault after ready retries with growing backoff",
+    "wss::a fault in hello retries unless it answers the offer",
+    "wss::a denial holds until stop and start"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",

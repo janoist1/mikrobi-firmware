@@ -16,6 +16,11 @@ using detail::write_budget;
 constexpr Time wake_lag = 20'000, ready_pass = 10'000, teardown = 10'000;
 constexpr Time abort_margin = wake_lag + ready_pass + teardown;
 constexpr Time abort_trigger(Time end) { return end == UINT64_MAX ? end : end - abort_margin; }
+// A fence can outlast its limit. Keep pumping it without spinning.
+constexpr Time drain_poll = 10'000;
+// Longer than the longest backoff, so a peer that accepts and then drops us
+// cannot keep the retry rate up.
+constexpr Time backoff_start = 1'000'000, backoff_limit = 30'000'000, stable_session = 60'000'000;
 bool live(State state) {
     return state == State::connecting || state == State::upgrading || state == State::hello ||
            state == State::ready || state == State::closing;
@@ -65,13 +70,15 @@ hal::Request Client::request(Time deadline) noexcept {
 }
 
 void Client::start() noexcept {
+    wanted_ = true;
     if (state_ == State::off) {
         state_ = State::waiting;
     }
 }
 void Client::stop() noexcept {
+    wanted_ = false;
     if (live(state_)) {
-        retire(State::off, clock_.now().us);
+        retire(State::off, clock_.now().us, delay_);
     } else if (state_ == State::draining) {
         next_ = State::off;
     } else {
@@ -116,8 +123,9 @@ void Client::connect() noexcept {
 }
 
 void Client::fail(Status status) noexcept {
-    const bool denied = status == Status::verification_failed || status == Status::unsupported ||
-                        status == Status::invalid;
+    // Past ready the peer and the profile have proven themselves.
+    const bool denied = !ready_at_ && (status == Status::verification_failed ||
+                                       status == Status::unsupported || status == Status::invalid);
     retire(state_ == State::closing ? next_
            : denied                 ? State::denied
                                     : State::waiting,
@@ -128,8 +136,6 @@ void Client::retire(State next, Time detected, Time delay) noexcept {
     MIKROBI_REQUIRE(live(state_));
     abort_due_ = std::min(abort_limit(), plus(detected, abort_budget));
     state_ = State::draining;
-    // An accepted goodbye ends the owner's session, however the socket ends.
-    next = ending_ && next == State::waiting ? State::off : next;
     next_ = next;
     queue_ = {};
     const hal::Generation through{generation_};
@@ -141,15 +147,24 @@ void Client::retire(State next, Time detected, Time delay) noexcept {
         ++counts_.abort_failures;
     }
     power(false);
+    repoll_ = now;
+    if (ready_at_ && now - *ready_at_ >= stable_session) {
+        window_ = backoff_start;
+    }
+    ready_at_.reset();
     if (next == State::waiting) {
         std::uint32_t random{};
         if (!session_.random(reinterpret_cast<std::uint8_t *>(&random), sizeof(random))) {
             next_ = State::denied;
         } else {
             const Time jitter = window_ / 2 + random % (window_ / 2 + 1);
-            retry_ = plus(clock_.now().us, std::max(delay, jitter));
-            window_ = std::min<Time>(30'000'000, window_ * 2);
+            delay = std::max(delay, jitter);
+            window_ = std::min(backoff_limit, window_ * 2);
         }
+    }
+    // A server delay also binds an owner that stops and starts again.
+    if (delay) {
+        retry_ = plus(now, delay);
     }
     MIKROBI_ENSURE(!power_held_ && state_ == State::draining);
 }
@@ -173,7 +188,8 @@ void Client::drain() noexcept {
     writing_ = {};
     fence_ = {};
     clear_tx();
-    state_ = next_;
+    // Only a denial outranks the owner's latest start, stop or goodbye.
+    state_ = next_ == State::denied ? next_ : wanted_ ? State::waiting : State::off;
     MIKROBI_ENSURE(!live(state_));
 }
 
@@ -220,7 +236,7 @@ Time Client::next_due() const noexcept {
         return retry_;
     }
     if (state_ == State::draining) {
-        return abort_trigger(abort_due_);
+        return std::max(abort_trigger(abort_due_), repoll_);
     }
     if (!live(state_)) {
         return UINT64_MAX;
@@ -257,6 +273,7 @@ void Client::poll() noexcept {
     net_.poll();
     if (state_ == State::draining) {
         drain();
+        repoll_ = plus(clock_.now().us, drain_poll);
     }
     if (state_ == State::waiting && clock_.now().us >= retry_) {
         connect();
@@ -320,42 +337,6 @@ void Client::receive() noexcept {
     }
 }
 
-void Client::input() noexcept {
-    if (!reading_.done ||
-        (state_ != State::ready && state_ != State::hello && state_ != State::upgrading)) {
-        return;
-    }
-    reading_.done = false;
-    if (state_ == State::hello && reading_.observed >= phase_due_) {
-        check_time();
-        return;
-    }
-    const auto &event = reading_.value;
-    if (event.result.status != Status::ok || !(event.buffer == rx_.buffer.handle) ||
-        event.bytes == 0 || event.bytes > rx_.buffer.bytes || event.bytes > text_limit) {
-        fail(event.result.status);
-        return;
-    }
-    idle_ = reading_.observed;
-    for (std::size_t i = 0; i < event.bytes; ++i) {
-        auto b = rx_.data[i];
-        if (state_ == State::upgrading) {
-            response_[response_size_++] = static_cast<char>(b);
-            if (response_size_ >= 4 &&
-                Bytes(response_.data() + response_size_ - 4, 4) == "\r\n\r\n") {
-                upgrade();
-            } else if (response_size_ == response_.size()) {
-                retire(State::denied, clock_.now().us);
-            }
-        } else {
-            dispatch(decoder_.feed(b, packet_cap_));
-        }
-        if (state_ == State::closing || state_ == State::draining) {
-            break;
-        }
-    }
-}
-
 void Client::send() noexcept {
     auto r = request(std::min(write_due_, abort_trigger(abort_limit())));
     auto status = net_.send(r, {tx_.buffer.handle, static_cast<std::uint32_t>(unsent_)},
@@ -410,7 +391,8 @@ void Client::frame_sent() noexcept {
         ping_writing_ = false;
         pong_due_ = plus(idle_, 10'000'000);
     } else if (urgent(sending_)) {
-        if (sending_ == Kind::cancel) {
+        // Repeating a cancel never extends the answer window of the first.
+        if (sending_ == Kind::cancel && awaiting_turn_ != sending_turn_) {
             awaiting_turn_ = sending_turn_;
             ack_due_ = plus(writing_.observed, 1'000'000);
         }
@@ -422,28 +404,37 @@ void Client::frame_sent() noexcept {
 
 char *Client::storage(std::size_t index) noexcept {
     MIKROBI_REQUIRE(index < queue_.size());
-    return index < media_.size() ? media_[index].data() : controls_[index - media_.size()].data();
+    if (index < media_.size()) {
+        return media_[index].data();
+    }
+    index -= media_.size();
+    return index < controls_.size() ? controls_[index].data()
+                                    : urgent_[index - controls_.size()].data();
 }
 
 bool Client::purge(std::uint32_t turn, bool upload_only) noexcept {
     const auto matches = [turn, upload_only](Kind kind, auto id, auto stream) {
         return turn == id && (upload_only ? upload(kind, stream) : !urgent(kind));
     };
-    const auto withdraw = [this, turn](std::uint32_t stream) {
+    const auto withdraw = [this, turn](Kind kind, std::uint32_t stream) {
         if (stream) {
             session_.stream_open(generation_, turn, stream, OpenResult::withdrawn);
+        }
+        if (kind == Kind::turn_open) {
+            pending_open_ = 0;
+            session_.turn_open(generation_, turn, OpenResult::withdrawn);
         }
     };
     if (unsent_ && !taken() && matches(sending_, sending_turn_, sending_stream_)) {
         if (writing_.busy || writing_.done) {
             return false;
         }
-        withdraw(sending_stream_);
+        withdraw(sending_, sending_stream_);
         clear_tx();
     }
     for (auto &item : queue_) {
         if (matches(item.kind, item.turn, item.stream)) {
-            withdraw(item.stream);
+            withdraw(item.kind, item.stream);
             item = {};
         }
     }
@@ -472,10 +463,7 @@ Status Client::cancel_turn(std::uint32_t turn, Time detected, bool withdraw) noe
         abort(generation_, detected);
         return Status::cancelled;
     }
-    if (withdraw) {
-        pending_open_ = 0;
-        session_.turn_open(generation_, turn, OpenResult::withdrawn);
-    } else {
+    if (!withdraw) {
         fenced_turn_ = turn;
     }
     return Status::ok;
@@ -486,7 +474,8 @@ Status Client::enqueue(Time socket_id, Kind kind, Bytes data, std::uint32_t turn
     if (socket_id != generation_ || state_ != State::ready || ending_) {
         return Status::stale;
     }
-    if (data.empty() || data.size() > (kind == Kind::media ? packet_cap_ : text_limit) ||
+    const auto limit = kind == Kind::media ? packet_cap_ : urgent(kind) ? urgent_limit : text_limit;
+    if (data.empty() || data.size() > limit ||
         (!turn && (upload(kind, stream) || urgent(kind) || kind == Kind::turn_open)) ||
         (stream && (!(stream & 1U) || (kind != Kind::stream_open && kind != Kind::turn_open))) ||
         (!stream && kind == Kind::stream_open) || (kind == Kind::turn_open && pending_open_)) {
@@ -513,10 +502,14 @@ Status Client::enqueue(Time socket_id, Kind kind, Bytes data, std::uint32_t turn
 
 Status Client::queue(Item item, Bytes data, Time detected) noexcept {
     const bool media = item.kind == Kind::media;
+    const auto first = media ? 0 : media_.size() + (urgent(item.kind) ? controls_.size() : 0);
+    const auto last = first + (media               ? media_.size()
+                               : urgent(item.kind) ? urgent_.size()
+                                                   : controls_.size());
     // The active frame still consumes one slot until the last byte is taken.
     bool reserve = media && unsent_ && sending_ == Kind::media;
-    for (std::size_t i = 0; i < queue_.size(); ++i) {
-        if (media == (i < media_.size()) && !queue_[i].order) {
+    for (auto i = first; i < last; ++i) {
+        if (!queue_[i].order) {
             if (reserve) {
                 reserve = false;
                 continue;
@@ -527,7 +520,10 @@ Status Client::queue(Item item, Bytes data, Time detected) noexcept {
             if (item.kind == Kind::turn_open) {
                 pending_open_ = item.turn;
             }
-            ending_ = item.kind == Kind::goodbye;
+            if (item.kind == Kind::goodbye) {
+                ending_ = true;
+                wanted_ = false;
+            }
             return Status::ok;
         }
     }

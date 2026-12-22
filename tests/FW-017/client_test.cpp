@@ -556,7 +556,7 @@ TEST_CASE("same poll hello acknowledgement follows callback order") {
         r.peer.blocked = false;
         r.pump();
         CHECK(r.app.negotiated == write_first);
-        CHECK(r.client.state() == (write_first ? State::ready : State::denied));
+        CHECK(r.client.state() == (write_first ? State::ready : State::waiting));
         CHECK(r.take(1, Bytes(r.app.offer_text.data(), r.app.offer_size)));
         if (!write_first) {
             CHECK(r.take(8, "\x03\xea"));
@@ -594,6 +594,6 @@ TEST_CASE("session timers cannot preempt a bounded protocol close") {
         CHECK(c.next_due() == due - 1 + 250'000);
         r.step(1);
         CHECK(r.take(8, "\x03\xea"));
-        CHECK(c.state() == State::denied);
+        CHECK(c.state() == State::waiting);
     }
 }

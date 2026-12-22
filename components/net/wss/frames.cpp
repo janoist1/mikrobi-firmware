@@ -177,9 +177,45 @@ void Client::frame(Opcode code, Bytes payload, Time deadline) noexcept {
     MIKROBI_ENSURE(unsent_ <= tx_.buffer.bytes);
 }
 
+void Client::input() noexcept {
+    if (!reading_.done ||
+        (state_ != State::ready && state_ != State::hello && state_ != State::upgrading)) {
+        return;
+    }
+    reading_.done = false;
+    if (state_ == State::hello && reading_.observed >= phase_due_) {
+        check_time();
+        return;
+    }
+    const auto &event = reading_.value;
+    if (event.result.status != hal::Status::ok || !(event.buffer == rx_.buffer.handle) ||
+        event.bytes == 0 || event.bytes > rx_.buffer.bytes || event.bytes > text_limit) {
+        fail(event.result.status);
+        return;
+    }
+    idle_ = reading_.observed;
+    for (std::size_t i = 0; i < event.bytes; ++i) {
+        auto b = rx_.data[i];
+        if (state_ == State::upgrading) {
+            response_[response_size_++] = static_cast<char>(b);
+            if (response_size_ >= 4 &&
+                Bytes(response_.data() + response_size_ - 4, 4) == "\r\n\r\n") {
+                upgrade();
+            } else if (response_size_ == response_.size()) {
+                retire(State::denied, clock_.now().us);
+            }
+        } else {
+            dispatch(decoder_.feed(b, packet_cap_));
+        }
+        if (state_ == State::closing || state_ == State::draining) {
+            break;
+        }
+    }
+}
+
 void Client::dispatch(detail::Frame event) noexcept {
     if (event.error) {
-        close(event.error, State::denied);
+        close(event.error, State::waiting);
         return;
     }
     switch (event.code) {
@@ -197,8 +233,11 @@ void Client::dispatch(detail::Frame event) noexcept {
         }
         break;
     case Opcode::close: {
-        auto code = close_number(event.data);
-        close(code, code == 1008 || code == 1002 ? State::denied : State::waiting);
+        // 1002 covers unsupported_profile, but only an answer to our offer can
+        // mean that. The error message ahead of the close is best effort.
+        const auto code = close_number(event.data);
+        const bool offered = state_ == State::hello && hello_written_;
+        close(code, code == 1008 || (code == 1002 && offered) ? State::denied : State::waiting);
         break;
     }
     case Opcode::text:
@@ -215,7 +254,7 @@ void Client::message(bool binary, Bytes bytes) noexcept {
         return;
     }
     if (state_ == State::hello && binary) {
-        close(1002, State::denied);
+        close(1002, State::waiting);
         return;
     }
     // Completions are handled in delivery order, so an answer that overtook
@@ -241,14 +280,17 @@ void Client::message(bool binary, Bytes bytes) noexcept {
         }
         return;
     }
-    if (early || state_ != State::hello || decision.action != Action::confirmed ||
-        decision.payload_cap < 512 || decision.payload_cap > 1275) {
-        close(1002, State::denied);
+    if (early || state_ != State::hello || decision.action != Action::confirmed) {
+        close(1002, State::waiting);
+        return;
+    }
+    if (decision.payload_cap < 512 || decision.payload_cap > 1275) {
+        close(1002, State::denied); // NEG-3, unsupported_profile
         return;
     }
     packet_cap_ = 16U + decision.payload_cap;
     state_ = State::ready;
-    window_ = 1'000'000;
+    ready_at_ = received;
     power(false);
 }
 

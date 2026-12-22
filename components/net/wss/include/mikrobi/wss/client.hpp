@@ -12,6 +12,8 @@ using Bytes = std::string_view;
 using Time = std::uint64_t;
 inline constexpr std::size_t text_limit = 8192, packet_limit = 16 + 1275;
 inline constexpr std::size_t send_capacity = text_limit + 8;
+// A cancel or cancelled carries only identifiers and counts.
+inline constexpr std::size_t urgent_limit = 512;
 
 enum class State { off, waiting, connecting, upgrading, hello, ready, closing, draining, denied };
 enum class Action { accept, confirmed, retry, deny };
@@ -41,7 +43,8 @@ struct Counts {
 // hello() returns the current encoded offer. Views survive until the next hook.
 // message() borrows one complete message only for the call. Use FW-018 to
 // decode and confirm against the offer. Only a valid ack returns confirmed.
-// Map policy and unsupported_profile to deny and overload to retry with retry_ms.
+// Map only policy and unsupported_profile to deny. Map overload to retry with
+// retry_ms and every other fatal error to retry with its ERR-1 close number.
 struct Session {
     virtual ~Session() = default;
     virtual bool random(std::uint8_t *out, std::size_t length) noexcept = 0;
@@ -113,8 +116,11 @@ class Decoder {
 // One serialized I/O owner, fresh exclusive Network, provision off stack.
 // start -> waiting -> connecting -> upgrading -> hello -> ready. Every exit
 // from a live attempt drains before retry or shutdown. Only corrected policy
-// can rearm denied. Poll through drain before destruction and at all deadlines.
-// No generation, operation or clock wrap within a port lifetime.
+// can rearm denied. A peer close 1008, unsupported_profile, and before ready a
+// refused upgrade, trust failure or peer close 1002 that answers the offer
+// deny. Without entropy no attempt is safe, so that denies too. Any other
+// malformed frame, close or loss retries with backoff. Poll through drain before destruction and at
+// all deadlines. No generation, operation or clock wrap within a port lifetime.
 class Client {
   public:
     Client(hal::Network &net, const hal::MonotonicClock &clock, Session &session,
@@ -124,14 +130,17 @@ class Client {
     ~Client();
 
     // start is idempotent. Explicitly stop and start after correcting a denial.
+    // The latest of start, stop and an accepted goodbye decides what follows
+    // the current drain, so a start during it reconnects. Only a denial holds.
     void start() noexcept;
     void stop() noexcept;
     void poll() noexcept;
     State state() const noexcept { return state_; }
     Time generation() const noexcept { return generation_; }
     // Earliest absolute timer wakeup in monotonic microseconds, UINT64_MAX
-    // when inactive. Also poll on enqueue and socket readiness. The owner
-    // must keep pumping during drain, even if a fence is late.
+    // when inactive. A fence past its trigger asks for a repoll every 10 ms.
+    // Also poll on enqueue and socket readiness. The owner must keep pumping
+    // during drain, even if a fence is late.
     Time next_due() const noexcept;
     Time retry_at() const noexcept { return retry_; }
     const Counts &counts() const noexcept { return counts_; }
@@ -142,7 +151,8 @@ class Client {
 
     // Enqueue copies one FW-018 validated message. Only poll writes. Tag turn
     // data with its nonzero turn, session controls with zero. Three media
-    // slots including the active frame (<=180 ms), two independent controls.
+    // slots including the active frame (<=180 ms), two independent controls
+    // and two slots of urgent_limit only for cancel and cancelled.
     // FIFO across both lanes. Tag silence, speech_* and listen_close as upload.
     // FW-020 owns turn validity and duplicate suppression. On cancel/cancelled
     // supply original detection time. Purge unsent turn work, keep crossed
@@ -155,7 +165,7 @@ class Client {
     // Tag a new turn as turn_open. For listen_open supply the odd stream ID
     // and use stream_open instead if wake_event already reserved the turn.
     // Cancelling an unseen opener releases only the IDs it would consume.
-    // An accepted goodbye ends in off or denied and never reconnects.
+    // An accepted goodbye ends in off or denied until the owner starts again.
     hal::Status enqueue(Time socket_id, Kind kind, Bytes data, std::uint32_t turn = 0,
                         Time detected = 0, std::uint32_t stream = 0) noexcept;
 
@@ -228,7 +238,7 @@ class Client {
     Counts counts_;
     State state_{State::off}, next_{State::off};
     Time generation_{}, sequence_{}, retry_{}, phase_due_{}, abort_due_{};
-    Time window_{1'000'000}, idle_{}, pong_due_{}, write_due_{}, delay_{};
+    Time window_{1'000'000}, repoll_{}, idle_{}, pong_due_{}, write_due_{}, delay_{};
     Pending<hal::ConnectResult> connection_;
     Pending<hal::BufferCompletion> reading_, writing_;
     Pending<hal::Completion> fence_;
@@ -237,7 +247,8 @@ class Client {
     std::uint32_t pending_open_{};
     std::uint32_t awaiting_turn_{};
     bool committed_{}, ping_writing_{}, hello_written_{};
-    bool power_held_{}, ending_{};
+    bool power_held_{}, ending_{}, wanted_{};
+    std::optional<Time> ready_at_;
     Time deliveries_{};
     std::array<char, 28> accept_{};
     detail::Decoder decoder_;
@@ -247,9 +258,10 @@ class Client {
     std::size_t pong_size_{};
     bool reply_{};
     std::array<char, 4> challenge_{};
-    std::array<Item, 5> queue_{};
+    std::array<Item, 7> queue_{};
     std::array<std::array<char, packet_limit>, 3> media_{};
     std::array<std::array<char, text_limit>, 2> controls_{};
+    std::array<std::array<char, urgent_limit>, 2> urgent_{};
     Time order_{}, fenced_turn_{}, reply_due_{};
     Kind sending_{};
     std::uint32_t sending_turn_{}, sending_stream_{}, closed_upload_turn_{};
