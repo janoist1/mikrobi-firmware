@@ -37,6 +37,22 @@ struct Device {
     }
 };
 
+void check_retry(const Action &retry, Clock generation) {
+    REQUIRE(retry.effect == Effect::retry_capture);
+    CHECK(retry.tag.generation == generation);
+    CHECK(retry.tag.turn == 0);
+    CHECK(retry.tag.stream == 0);
+    const auto &error = std::get<w::Error>(retry.detail);
+    CHECK(error.code == "retry_capture");
+    CHECK_FALSE(error.fatal);
+    w::Codec codec;
+    std::array<char, 256> bytes{};
+    std::size_t written{};
+    const w::Event event{"s1", retry.tag.turn, retry.tag.stream, error};
+    CHECK(codec.encode(w::Sender::device, {{}, "s1"}, event, bytes.data(), bytes.size(), written) ==
+          w::Status::accept);
+}
+
 void closed(const Actions &out) {
     REQUIRE(out.result == Result::close);
     REQUIRE(out.size > 0);
@@ -51,10 +67,12 @@ TEST_CASE("session counts dispatch lag in the local budget") {
     auto &t = d.turn;
     t.step(0, Writer{1, true});
     const auto check_wake = [&] {
-        REQUIRE(t.next_deadline() == 75'000);
-        const auto wake = *t.next_deadline() + 20'000;
-        CHECK(wake + 5'000 <= 100'000);
-        closed(t.step(wake, Tick{}));
+        const auto trigger = t.next_deadline();
+        REQUIRE(trigger.has_value());
+        const auto late_wake = *trigger + 20'000;
+        const auto dispatch = late_wake + 10'000;
+        closed(t.step(dispatch, Tick{}));
+        CHECK(dispatch + 10'000 <= 100'000);
     };
     SUBCASE("button detection") {
         t.step(10'000, Abort{t.tag(), Cause::button, 0});
@@ -68,13 +86,18 @@ TEST_CASE("session counts dispatch lag in the local budget") {
         t.step(10'000, Rejected{t.tag(), w::Status::media_gap, 0});
         check_wake();
     }
+    SUBCASE("crossed cancel cannot restart the local budget") {
+        t.step(10'000, Abort{t.tag(), Cause::button, 0});
+        d.peer(50'000, w::Cancel{"timeout"}, 40'000);
+        check_wake();
+    }
     SUBCASE("future detection cannot extend the budget") {
         t.step(10'000, Abort{t.tag(), Cause::button, 20'000});
         CHECK(t.state().phase == Phase::capture);
         CHECK_FALSE(t.next_deadline().has_value());
     }
     SUBCASE("already due at dispatch") {
-        const auto out = d.peer(75'000, w::Cancel{"timeout"}, 0);
+        const auto out = d.peer(60'000, w::Cancel{"timeout"}, 0);
         closed(out);
         REQUIRE(out.size == 2);
         CHECK(out.items[0].effect == Effect::fence);
@@ -87,14 +110,14 @@ TEST_CASE("session times partial writes through the last byte") {
     SUBCASE("cancel prefix wedges") {
         t.step(0, Abort{t.tag()});
         t.step(1, Writer{1, true});
-        CHECK(t.next_deadline() == 75'000);
+        CHECK(t.next_deadline() == Turn::local_trigger_us);
         CHECK(d.peer(2, w::Cancelled{}, 2).result == Result::discard);
         closed(t.step(95'000, Tick{}));
     }
     SUBCASE("cancelled prefix wedges") {
         d.peer(0, w::Cancel{"timeout"}, 0);
         t.step(1, Writer{1, true});
-        CHECK(t.next_deadline() == 75'000);
+        CHECK(t.next_deadline() == Turn::local_trigger_us);
         closed(t.step(95'000, Tick{}));
     }
     SUBCASE("full window starts at completion even on late dispatch") {
@@ -113,7 +136,7 @@ TEST_CASE("session times partial writes through the last byte") {
         CHECK(t.step(2, Written{first.tag, first.effect, 0}).result == Result::discard);
         CHECK(t.step(2, Written{first.tag, first.effect, 3}).result == Result::discard);
         CHECK(t.step(2, Written{first.tag, Effect::cancelled, 2}).result == Result::discard);
-        CHECK(t.next_deadline() == 75'001);
+        CHECK(t.next_deadline() == 1 + Turn::local_trigger_us);
         CHECK(t.step(80'000, Written{first.tag, first.effect, 74'000}).result == Result::accept);
         CHECK(t.step(80'000, Written{first.tag, first.effect, 75'000}).result == Result::discard);
         CHECK(t.next_deadline() == 1'074'000);
@@ -121,9 +144,9 @@ TEST_CASE("session times partial writes through the last byte") {
     SUBCASE("crossed writes retain independent receipt times") {
         const auto first = t.step(0, Abort{t.tag()}).items[1];
         const auto second = d.peer(11'000, w::Cancel{"timeout"}, 10'000).items[0];
-        CHECK(t.next_deadline() == 75'000);
+        CHECK(t.next_deadline() == Turn::local_trigger_us);
         t.step(12'000, Written{first.tag, first.effect, 12'000});
-        CHECK(t.next_deadline() == 85'000);
+        CHECK(t.next_deadline() == 10'000 + Turn::local_trigger_us);
         t.step(13'000, Written{second.tag, second.effect, 13'000});
         CHECK(t.next_deadline() == 1'012'000);
     }
@@ -175,7 +198,7 @@ TEST_CASE("session rejects delayed gaps and completions across reuse") {
         REQUIRE(next.tag.token == done.tag.token);
         REQUIRE(next.tag.turn == 2);
         CHECK(t.step(1, done).result == Result::discard);
-        CHECK(t.next_deadline() == 75'001);
+        CHECK(t.next_deadline() == 1 + Turn::local_trigger_us);
     }
     SUBCASE("retry capture") {
         SUBCASE("disconnect before completion") {
@@ -197,7 +220,7 @@ TEST_CASE("session rejects delayed gaps and completions across reuse") {
         REQUIRE(t.state().phase == Phase::capture);
         t.step(4, Abort{t.tag()});
         t.step(5, done);
-        CHECK(t.next_deadline() == 75'004);
+        CHECK(t.next_deadline() == 4 + Turn::local_trigger_us);
     }
 }
 
@@ -248,4 +271,95 @@ TEST_CASE("session signals retry until the peer answer is written") {
     REQUIRE(open.size == 1);
     CHECK(open.items[0].effect == Effect::open);
     CHECK(open.items[0].tag.turn == 2);
+}
+
+TEST_CASE("session button follows a committed turn across phase changes") {
+    Device d;
+    auto &t = d.turn;
+    const auto upload = t.tag();
+    REQUIRE(d.peer(5'000, w::ListenClose{"endpoint"}, 0, 1).result == Result::accept);
+    REQUIRE(t.state().phase == Phase::thinking);
+    SUBCASE("endpoint dispatched before button") {
+        CHECK(t.step(6'000, Abort{upload, Cause::media_gap, 1'000}).size == 0);
+    }
+    SUBCASE("playback started before button dispatch") {
+        d.peer(6'000, w::ReplyBegin{"answer"}, 6'000);
+        d.peer(7'000, w::MediaBegin{"answer"}, 7'000, 2);
+        t.step(8'000, Play{t.tag()});
+        REQUIRE(t.state().phase == Phase::playing);
+    }
+    const bool playing = t.state().phase == Phase::playing;
+    const auto out = t.step(11'000, Abort{upload, Cause::button, 1'000});
+    REQUIRE(out.size == 2);
+    CHECK(out.items[0].effect == Effect::fence);
+    CHECK(out.items[1].effect == Effect::cancel);
+    CHECK(std::get<w::Cancel>(out.items[1].detail).reason == "button");
+    CHECK(t.state().phase == Phase::waiting);
+    CHECK(t.next_deadline() == 1'000 + Turn::local_trigger_us);
+    CHECK(d.speaker.calls == (playing ? 1 : 0));
+    CHECK(t.step(12'000, Abort{upload}).size == 0);
+}
+
+TEST_CASE("session button retry waits for settlement and a fresh tail") {
+    Device d;
+    auto &t = d.turn;
+    const auto old = t.tag();
+    const auto cancel = t.step(0, Abort{old}).items[1];
+    CHECK(t.step(1, Start{}).result == Result::retry);
+    t.step(2, Written{cancel.tag, cancel.effect, 2});
+    CHECK(t.step(3, Start{}).result == Result::retry);
+    CHECK(t.step(3, Start{Origin::resume, old}).result != Result::retry);
+    CHECK(t.state().phase == Phase::waiting);
+    CHECK(t.tag().token == old.token);
+    CHECK(t.step(4, Commit{t.tag(), true}).size == 0);
+    REQUIRE(d.peer(5, w::Cancelled{}, 5).result == Result::accept);
+    CHECK(t.state().phase == Phase::idle);
+    t.step(6, Start{});
+    const auto withdrawn = t.tag();
+    t.step(7, Abort{withdrawn});
+    t.step(8, Start{});
+    const auto fresh = t.tag();
+    REQUIRE(fresh.token > withdrawn.token);
+    t.step(9, Abort{withdrawn});
+    CHECK(t.state().phase == Phase::queued);
+    CHECK(t.step(10, Commit{withdrawn, true}).size == 0);
+    CHECK(t.step(11, Commit{fresh, false}).size == 0);
+    REQUIRE(t.step(12, Commit{fresh, true}).size == 1);
+    CHECK(t.state().turn == 2);
+    CHECK(t.step(13, Abort{old}).size == 0);
+    CHECK(t.state().phase == Phase::capture);
+}
+
+TEST_CASE("session upload overflow signals retry before cancellation") {
+    Device d;
+    auto &t = d.turn;
+    const auto key = t.tag();
+    t.step(0, Writer{1, true});
+    for (Count i = 0; i < 10; ++i) {
+        REQUIRE(t.step(i * 20'000, Upload{key, i}).result == Result::queued);
+    }
+    const auto overflow = t.step(200'000, Upload{key, 10});
+    REQUIRE(overflow.size == 1);
+    CHECK(overflow.items[0].effect == Effect::fence);
+    REQUIRE(t.state().phase == Phase::waiting);
+    CHECK(t.step(201'000, Upload{key, 11}).size == 0);
+    const auto batch = t.step(210'000, Writer{1, false});
+    REQUIRE(batch.size == 2);
+    check_retry(batch.items[0], key.generation);
+    const auto &cancel = batch.items[1];
+    REQUIRE(cancel.effect == Effect::cancel);
+    CHECK(cancel.tag.turn == key.turn);
+    CHECK(std::get<w::Cancel>(cancel.detail).reason == "backpressure");
+    CHECK(t.next_deadline() == 200'000 + Turn::local_trigger_us);
+    SUBCASE("writer stalls on the retry") {
+        t.step(211'000, Writer{1, true});
+        closed(t.step(200'000 + Turn::local_trigger_us, Tick{}));
+    }
+    SUBCASE("cancel committed after the retry") {
+        t.step(220'000, Written{cancel.tag, cancel.effect, 218'000});
+        CHECK(t.next_deadline() == 1'218'000);
+        CHECK(t.step(221'000, Writer{1, false}).size == 0);
+        CHECK(d.peer(222'000, w::Cancelled{}, 222'000).result == Result::accept);
+        CHECK(t.state().settled == 1);
+    }
 }

@@ -85,9 +85,9 @@ TEST_CASE("session judges delayed answers by observation time") {
         expect_abort(turn.step(poll, Peer{1, other, 1'009'999}));
     }
     SUBCASE("crossed local write still uses poll time") {
-        turn.step(950'000, Writer{1, true});
+        turn.step(965'000, Writer{1, true});
         const w::Event crossed{"s1", 1, 0, w::Cancel{"button"}};
-        turn.step(950'000, Peer{1, crossed});
+        turn.step(965'000, Peer{1, crossed});
         SUBCASE("local write is still pending") {
             CHECK(turn.step(poll, Peer{1, ack, 1'009'999}).result == Result::accept);
             CHECK(turn.next_deadline() == 1'025'000);

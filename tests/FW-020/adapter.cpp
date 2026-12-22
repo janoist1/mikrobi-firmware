@@ -40,6 +40,9 @@ void observe(const s::Action &action, h::Port &port) {
         return port({F::tool, t});
     case E::fence:
         return port({F::fence, t});
+    case E::retry_capture:
+        FAIL("upload overflow outside the projected writer scenarios");
+        return;
     case E::cancel:
         return port({F::cancel, t});
     case E::cancelled: {

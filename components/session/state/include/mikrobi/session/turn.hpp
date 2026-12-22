@@ -110,6 +110,9 @@ struct Stop {
     bool limit{};
 };
 enum class Cause { button, superseded, timeout, backpressure, media_gap, shutdown };
+// A button targets the committed turn across phase and stream changes.
+// Queued starts still require their capture token. Stream failures always
+// require the original live stream. No abort crosses a socket generation.
 struct Abort {
     Tag tag;
     Cause cause{};
@@ -155,6 +158,7 @@ enum class Effect {
     call,
     complete,
     fence,
+    retry_capture,
     cancel,
     cancelled,
     disconnect,
@@ -171,7 +175,7 @@ using Input =
 
 using Detail =
     std::variant<std::monostate, Count, wire::WakeEvent, wire::ListenOpen, wire::ListenClose,
-                 wire::SpeechProgress, wire::Playout, wire::Cancel, wire::Cancelled>;
+                 wire::SpeechProgress, wire::Playout, wire::Error, wire::Cancel, wire::Cancelled>;
 struct Action {
     Effect effect{};
     Tag tag;
@@ -182,6 +186,9 @@ struct Action {
 // Peer effects authorize use of the current event only. Retire burns a
 // crossed open in Streams without delivering it. Speaker is muted inside the fence.
 // On fence, purge, invalidate callbacks and stop owned work before any write.
+// Upload overflow withdraws all media. Send the session error retry_capture
+// immediately before cancel(backpressure) in the same control lane. Its
+// write is covered by the cancel deadline through the last byte of cancel.
 // Close carries the transport code (zero for immediate abort).
 struct Actions {
     Result result = Result::accept;
@@ -204,18 +211,21 @@ struct Actions {
 // Withdrawing a queued start consumes only its unique capture token.
 // Abort fences once -> waiting for our ack, peer-only cancel -> idle.
 // Repeats do nothing. Crossed cancels require both answers before reuse.
+// A button Start while waiting returns retry without allocating a token.
+// Resubmit after settlement and obtain a fresh clean-tail check.
 // A valid Commit blocked by the writer or an unfinished answer returns
 // retry. Recheck tail clearance with the same tag after writer progress.
 // An ack before cancel commit is discarded and leaves its write pending.
 // After every step arm the owner timer at next_deadline(), even when blocked.
-// The local trigger reserves time for wake lag and transport abort.
+// The local trigger reserves time for wake lag, ready queue and transport abort.
 // A matching answer observed in [cancel commit, commit + 1 s) settles
 // even on a later poll. It never extends a pending local write deadline.
 class Turn {
   public:
     explicit Turn(Speaker &speaker) noexcept : speaker_(&speaker) {}
     static constexpr Clock local_limit_us = 100'000, ack_limit_us = 1'000'000;
-    static constexpr Clock local_margin_us = 25'000;
+    static constexpr Clock wake_lag_us = 20'000, dispatch_us = 10'000, transport_abort_us = 10'000;
+    static constexpr Clock local_margin_us = wake_lag_us + dispatch_us + transport_abort_us;
     static constexpr Clock local_trigger_us = local_limit_us - local_margin_us;
     // Earliest absolute monotonic trigger in microseconds, or none when
     // disarmed. Local time starts at abort receipt, ack time at cancel commit.

@@ -226,7 +226,13 @@ void Turn::write(Action action, Actions &out) noexcept {
         return;
     }
     if (count_ == pending_.size() || (action.effect == E::upload && count_ >= capacity_)) {
-        cancel("backpressure", now_, out);
+        fence(out);
+        if (action.effect == E::upload) {
+            // The fence freed the queue. ERR-3 must not name the retired turn.
+            pending_[count_++] = {
+                E::retry_capture, {state_.generation}, wire::Error{"retry_capture", false, {}}};
+        }
+        urgent({E::cancel, tag(), wire::Cancel{"backpressure"}}, now_, out);
         return;
     }
     pending_[count_++] = action;
@@ -287,10 +293,14 @@ void Turn::rejected(const Rejected &event, Actions &out) noexcept {
 }
 
 void Turn::start(const Input &input, Actions &out) noexcept {
+    const auto *request = std::get_if<Start>(&input);
     if (state_.phase != P::idle) {
+        if (state_.phase == P::waiting && request && request->origin == Origin::button) {
+            out.result = Result::retry;
+        }
         return;
     }
-    if (const auto *request = std::get_if<Start>(&input)) {
+    if (request) {
         if (request->origin == Origin::resume &&
             (state_.next != Next::listen || !matches(request->advice))) {
             return;
@@ -375,7 +385,10 @@ void Turn::local(const Input &input, Actions &out) noexcept {
     if (const auto *abort = std::get_if<Abort>(&input)) {
         constexpr wire::Text reasons[]{"button",       "superseded", "timeout",
                                        "backpressure", "media_gap",  "shutdown"};
-        if (matches(abort->tag)) {
+        const bool button = abort->cause == Cause::button && active();
+        const auto key = abort->tag;
+        const bool same_turn = key.generation == state_.generation && key.turn == state_.turn;
+        if (button ? same_turn : matches(key)) {
             cancel(reasons[static_cast<unsigned>(abort->cause)], abort->detected_us.value_or(now_),
                    out);
         }

@@ -238,6 +238,7 @@ TEST_CASE("session fences withdrawn tokens and lost generations") {
     CHECK(r.tag().turn == up.turn);
     CHECK(r.tag().stream == up.stream);
     CHECK(r.tag().token > up.token);
+    expect(r.send(Abort{up}), {});
     expect(r.send(Upload{up, 1}), {});
     expect(r.send(Disconnected{1}), {});
     expect(r.send(Writer{1, true}), {});
@@ -325,8 +326,8 @@ TEST_CASE("session full writer retains the cancel lane") {
     SUBCASE("overflow") {
         expect(r.send(Upload{r.tag(), 10}), {E::fence});
         const auto batch = r.send(Writer{1, false});
-        expect(batch, {E::cancel});
-        CHECK(std::get<w::Cancel>(batch.items[0].detail).reason == "backpressure");
+        expect(batch, {E::retry_capture, E::cancel});
+        CHECK(std::get<w::Cancel>(batch.items[1].detail).reason == "backpressure");
     }
 }
 TEST_CASE("session rejects old resume advice and terminal repeats") {
@@ -413,7 +414,7 @@ TEST_CASE("session scopes media gaps and rejects premature settlement") {
         CHECK(r.send(Upload{r.tag(), i}).result == Result::queued);
     }
     expect(r.send(Upload{r.tag(), 3}), {E::fence});
-    expect(r.send(Writer{2, false}), {E::cancel});
+    expect(r.send(Writer{2, false}), {E::retry_capture, E::cancel});
 }
 
 TEST_CASE("session exposes the earliest pending trigger") {
@@ -423,7 +424,7 @@ TEST_CASE("session exposes the earliest pending trigger") {
     r.now = 37;
     r.send(Writer{1, true});
     r.send(Abort{r.tag()});
-    CHECK(r.turn.next_deadline() == 75'037);
+    CHECK(r.turn.next_deadline() == 37 + Turn::local_trigger_us);
     r.now += 10'000;
     r.send(Writer{1, false});
     CHECK(r.turn.next_deadline() == 1'010'037);
@@ -431,14 +432,14 @@ TEST_CASE("session exposes the earliest pending trigger") {
     SUBCASE("blocked answer expires first") {
         r.now = 100'000;
         r.peer(w::Cancel{"timeout"});
-        CHECK(r.turn.next_deadline() == 175'000);
+        CHECK(r.turn.next_deadline() == 100'000 + Turn::local_trigger_us);
         r.send(Writer{1, false});
         CHECK(r.turn.next_deadline() == 1'010'037);
         r.peer(w::Cancelled{});
         CHECK_FALSE(r.turn.next_deadline().has_value());
     }
     SUBCASE("outstanding cancel expires first") {
-        r.now = 950'000;
+        r.now = 960'000;
         r.peer(w::Cancel{"timeout"});
         CHECK(r.turn.next_deadline() == 1'010'037);
         r.now = 1'010'037;
