@@ -167,11 +167,14 @@ def reconcile(entries, expected):
     return by_path
 
 
+# Options that bring in further options, which an audit of the command line would not see.
+INJECTED = ("@", "--config", "-Xclang", "-Xpreprocessor", "-Xassembler", "-Xarch", "-fplugin", "-specs=")
+
+
 def warning_override(flag):
     return (
-        flag in {"-w", "-trigraphs", "-fms-extensions", "-Xclang", "-Xpreprocessor",
-                 "-Xassembler", "-Qunused-arguments", "-isystem-after", "-fpermissive", "-ansi", "-x"}
-        or flag.startswith(("-Wno", "-fplugin", "-specs=", "@", "--config", "-fmodules", "--system-header-prefix",
+        flag in {"-w", "-trigraphs", "-fms-extensions", "-Qunused-arguments", "-isystem-after", "-fpermissive", "-ansi", "-x"}
+        or flag.startswith(("-Wno", *INJECTED, "-fmodules", "--system-header-prefix",
                             "--no-system-header-prefix", "--sysroot", "-target", "--target"))
     )
 
@@ -207,6 +210,8 @@ def check_profile(compiled, preset):
     """The sanitizer and assertion flags that authored and vendor code share."""
     flags = compiled.command[1:]
     name = compiled.path.name
+    if any(f.startswith(INJECTED) for f in flags):
+        raise ValueError(f"{name}: indirect compiler options")
     sanitizer = SANITIZERS[preset]
     expected = [f"-fsanitize={sanitizer}"] if sanitizer else []
     if [f for f in flags if f.startswith(("-fsanitize=", "-fno-sanitize="))] != expected:

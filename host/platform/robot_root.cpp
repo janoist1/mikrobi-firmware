@@ -9,6 +9,7 @@
 #include <array>
 #include <cerrno>
 #include <climits>
+#include <cstdio>
 #include <cstdlib>
 #include <string_view>
 #include <vector>
@@ -152,6 +153,13 @@ Status status_of(StepFault fault) noexcept {
         break;
     }
     return Status::unavailable;
+}
+
+// The host cannot produce the requested crash state, so no later result would mean anything.
+// The backup stays in place for inspection.
+[[noreturn]] void stop_simulation(const char *reason) noexcept {
+    static_cast<void>(std::fprintf(stderr, "storage simulation stopped: %s\n", reason));
+    std::_Exit(kSimulationStopped);
 }
 
 bool remove_work_files(int root) noexcept {
@@ -314,8 +322,11 @@ RobotRoot::Replacement RobotRoot::replace(const char *name, const std::uint8_t *
     const auto sync = run(StorageStep::sync_root, [] { return true; });
     if (fault == StepFault::power_loss_unpublished) {
         // The simulated directory comes back without the rename.
-        static_cast<void>(replaces ? ::renameat(root, kBackupName, root, name)
-                                   : ::unlinkat(root, name, 0));
+        const auto undone =
+            replaces ? ::renameat(root, kBackupName, root, name) : ::unlinkat(root, name, 0);
+        if (undone != 0) {
+            stop_simulation("cannot undo the rename for a simulated power loss");
+        }
     }
     static_cast<void>(remove_work_files(root));
     return {Status::ok, sync == Status::ok, sync == Status::unavailable};

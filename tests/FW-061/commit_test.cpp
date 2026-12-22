@@ -1,6 +1,9 @@
 #include <doctest.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <optional>
 #include <random>
 
@@ -46,6 +49,7 @@ TEST_CASE("power loss at any commit step leaves one whole record") {
             const auto published = step > kPublishIndex;
             const TempDirectory temp;
             write_old(temp.path());
+            const auto files = file_count(temp.path());
             {
                 Device device(temp.path(), mikrobi::host::storage_fault_at(step, fault));
                 // Publication fixes the result, whatever happens to the device next.
@@ -61,6 +65,7 @@ TEST_CASE("power loss at any commit step leaves one whole record") {
             // The rename is in the simulated directory only after its sync.
             const auto kept = published && fault == StepFault::power_loss;
             Device restarted(temp.path());
+            CHECK(file_count(temp.path()) == files); // Before another write can tidy up.
             CHECK(restarted.read(1) == (kept ? kNew : kOld));
             CHECK(restarted.write(1, kNew) == Status::ok);
             CHECK(restarted.read(1) == kNew);
@@ -71,6 +76,28 @@ TEST_CASE("power loss at any commit step leaves one whole record") {
                                                               StepFault::power_loss_unpublished))
               .write(1, kNew) == Status::ok);
     CHECK(Device(temp.path()).read(1) == "<not_found>"); // There was no earlier record.
+}
+
+TEST_CASE("a crash state that the host cannot establish ends the simulation") {
+    const TempDirectory temp;
+    write_old(temp.path());
+    const auto child = ::fork();
+    REQUIRE(child >= 0);
+    if (child == 0) {
+        Device device(temp.path(), [&temp](StorageStep step) {
+            if (step != StorageStep::sync_root) {
+                return StepFault::none;
+            }
+            std::filesystem::remove(temp.path() + "/previous.tmp"); // Nothing to go back to.
+            return StepFault::power_loss_unpublished;
+        });
+        static_cast<void>(device.write(1, kNew));
+        std::_Exit(0);
+    }
+    int state = 0;
+    REQUIRE(::waitpid(child, &state, 0) == child);
+    CHECK(WIFEXITED(state));
+    CHECK(WEXITSTATUS(state) == mikrobi::host::kSimulationStopped);
 }
 
 TEST_CASE("failed commits keep the previous record and leave no debris") {

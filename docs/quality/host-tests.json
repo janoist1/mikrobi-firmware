@@ -176,7 +176,8 @@
     "platform::the failure of the latest wake block outlives earlier blocks",
     "socket::the network counts as occupied until its old work has returned",
     "socket::an abort whose drain ends late times out",
-    "socket::a connect without memory for its stream fails without ending the process"
+    "socket::a connect without memory for its stream fails without ending the process",
+    "platform::a crash state that the host cannot establish ends the simulation"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",

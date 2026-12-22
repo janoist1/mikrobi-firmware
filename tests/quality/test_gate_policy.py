@@ -386,6 +386,9 @@ class GatePolicyTest(unittest.TestCase):
             ([entry(one, "-fsanitize=thread")], "sanitizer runtime safety"),
             ([entry(one, safe + " -fsanitize-ignorelist=list")], "sanitizer override"),
             ([entry(one, safe, "/other/clang")], "unreviewed compiler"),
+            *(([entry(one, f"{safe} {hidden}")], "indirect compiler options") for hidden in (
+                "@flags.rsp", "--config=flags.cfg", "-Xclang -fno-sanitize=all",
+                "-Xarch_arm64 -fno-sanitize=all")),
         ):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 audit(*entries)

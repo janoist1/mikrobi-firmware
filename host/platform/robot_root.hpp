@@ -12,6 +12,9 @@
 
 namespace mikrobi::host {
 
+// Exit code of the process when the host cannot establish a requested crash state.
+constexpr int kSimulationStopped = 70;
+
 // The only door from the simulator to the file system: one existing directory per robot.
 //
 // open accepts an absolute path without `.`, `..`, empty or symlink components. It refuses the
@@ -33,7 +36,8 @@ class RobotRoot {
     // the rename and the directory after it. The status is ok exactly if the file was published.
     // After that only durability can fail: a power loss can still bring back the old file. Until
     // then the old file has a second name, which needs a file system with hard links. A name that
-    // read would refuse is not replaced and fails with the same status.
+    // read would refuse is not replaced and fails with the same status. If the host cannot undo
+    // the rename for power_loss_unpublished, the process ends with kSimulationStopped.
     struct Replacement {
         hal::Status status = hal::Status::io_error; // unavailable for an earlier power loss.
         bool durable = false;
