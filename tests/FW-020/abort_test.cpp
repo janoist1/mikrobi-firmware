@@ -267,7 +267,7 @@ TEST_CASE("session intents follow a start through its commit") {
         REQUIRE(t.state().turn == queued.turn + 1);
         // The previous turn and failures of the queued start stay without effect.
         CHECK(t.step(5, Abort{first}).size == 0);
-        CHECK(t.step(5, Abort{ack}).size == 0);
+        CHECK(t.step(5, Abort{ack, Cause::timeout}).size == 0);
         CHECK(t.step(5, Abort{queued, Cause::timeout}).size == 0);
         REQUIRE(t.state().phase == Phase::capture);
         SUBCASE("button") { cancelled(queued, Cause::button, "button"); }

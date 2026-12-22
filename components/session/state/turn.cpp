@@ -12,6 +12,9 @@ Clock deadline(Clock start, Clock interval) noexcept {
     constexpr auto last = std::numeric_limits<Clock>::max();
     return start > last - interval ? last : start + interval;
 }
+bool intent(Cause cause) noexcept {
+    return cause == Cause::button || cause == Cause::superseded || cause == Cause::shutdown;
+}
 } // namespace
 
 bool State::invariant() const noexcept {
@@ -53,6 +56,9 @@ Actions Turn::step(Clock now, const Input &input) noexcept {
     }
     if (was_active != active()) {
         ++epoch_;
+        if (!std::holds_alternative<Abort>(input)) {
+            spared_.reset();
+        }
     }
     MIKROBI_ENSURE(state_.token >= previous.token);
     MIKROBI_ENSURE(state_.generation > previous.generation ||
@@ -87,19 +93,56 @@ bool Turn::matches(Tag key) const noexcept {
 }
 
 bool Turn::targets(const Abort &abort) const noexcept {
-    const bool intent = abort.cause == Cause::button || abort.cause == Cause::superseded ||
-                        abort.cause == Cause::shutdown;
     const auto &key = abort.tag;
-    const bool resume = origin_ == Origin::resume;
-    const bool advised = state_.phase == P::idle && state_.next == Next::listen;
-    if (!intent || (!active() && !advised && !(state_.phase == P::queued && resume))) {
-        return matches(key);
+    const bool queued = state_.phase == P::queued;
+    if (!intent(abort.cause)) {
+        return (queued || active()) && matches(key);
     }
-    // A tag from before the commit names the previous turn. It counts if it is of
-    // this very start, or if this turn only resumed the one that the tag names.
-    const bool before = active() && turn_.start && key.turn == state_.turn - 1 &&
-                        (resume || key.token == turn_.start);
-    return key.generation == state_.generation && (key.turn == state_.turn || before);
+    if (key.generation != state_.generation) {
+        return false;
+    }
+    // Observed after the opener of this start or turn, even if both saw the same idle.
+    const bool later = key.epoch >= opener_epoch_ && abort.detected_us.value_or(now_) >= opener_us_;
+    if (queued) {
+        return later || (origin_ == Origin::resume && key.turn == state_.turn);
+    }
+    if (active()) {
+        return later || key.turn == state_.turn || (turn_.resumed && key.turn == state_.turn - 1);
+    }
+    // Nothing is open, but advice or openers on their way may be older than the stop.
+    return key.epoch == epoch_ || key.epoch == spared_ ||
+           (state_.next == Next::listen && key.turn == state_.turn);
+}
+
+void Turn::interrupt(const Abort &event, Actions &out) noexcept {
+    constexpr wire::Text reasons[]{"button",       "superseded", "timeout",
+                                   "backpressure", "media_gap",  "shutdown"};
+    const auto detected = event.detected_us.value_or(now_);
+    if (detected > now_ || !targets(event)) {
+        out.result = Result::discard;
+        return;
+    }
+    const bool was_active = active();
+    const bool was_queued = state_.phase == P::queued;
+    cancel(reasons[static_cast<unsigned>(event.cause)], detected, out);
+    if (!intent(event.cause)) {
+        epoch_ += was_queued ? 1 : 0;
+        spared_.reset();
+    } else if (was_active) {
+        spared_ = opener_epoch_;
+        stopped_us_ = detected;
+    } else if (event.tag.epoch == epoch_) {
+        // The stop and openers of this epoch crossed. Only a later one survives.
+        spared_ = epoch_++;
+        stopped_us_ = detected;
+    } else if (event.tag.epoch == spared_ && detected > stopped_us_) {
+        stopped_us_ = detected;
+    }
+}
+
+bool Turn::fresh(const Tag &seen, std::optional<Clock> observed) const noexcept {
+    return seen.generation == state_.generation && observed.value_or(now_) <= now_ &&
+           (seen.epoch == epoch_ || (seen.epoch == spared_ && observed.value_or(0) > stopped_us_));
 }
 
 Clock Turn::observation(const Input &input) const noexcept {
@@ -178,12 +221,11 @@ void Turn::disconnect(Actions &out, int code) noexcept {
 void Turn::fatal(Actions &out) noexcept { disconnect(out, 1002); }
 
 void Turn::cancel(wire::Text reason, Clock detected, Actions &out) noexcept {
-    // Not on the wire yet, so there is nothing to cancel there.
-    const bool unsent = state_.phase == P::queued || state_.next == Next::listen;
-    if (detected > now_ || (!unsent && !active())) {
+    if (detected > now_) {
         out.result = Result::discard;
-    } else if (unsent) {
-        state_.phase = P::idle;
+    } else if (!active()) {
+        // A start or advice is not on the wire yet, so nothing is cancelled there.
+        state_.phase = state_.phase == P::queued ? P::idle : state_.phase;
         state_.next = Next::idle;
     } else {
         const bool lost_speech =
@@ -314,16 +356,15 @@ void Turn::dispatch(const Input &input, Actions &out) noexcept {
 }
 
 void Turn::rejected(const Rejected &event, Actions &out) noexcept {
-    if (event.tag.generation != state_.generation || event.status == wire::Status::discard) {
-        out.result = Result::discard;
-    } else if (event.status == wire::Status::media_gap) {
-        if (matches(event.tag) && (output() || state_.phase == P::capture)) {
-            cancel("media_gap", event.detected_us.value_or(now_), out);
-        } else {
-            out.result = Result::discard;
-        }
-    } else if (const int code = wire::close_code(event.status)) {
+    const bool current = event.tag.generation == state_.generation;
+    const int code = wire::close_code(event.status);
+    if (current && event.status == wire::Status::media_gap && matches(event.tag) &&
+        (output() || state_.phase == P::capture)) {
+        cancel("media_gap", event.detected_us.value_or(now_), out);
+    } else if (current && code) {
         disconnect(out, code);
+    } else {
+        out.result = Result::discard;
     }
 }
 
@@ -331,21 +372,29 @@ void Turn::start(const Input &input, Actions &out) noexcept {
     const auto *request = std::get_if<Start>(&input);
     const auto *wake = std::get_if<Wake>(&input);
     const auto *notice = std::get_if<Notice>(&input);
-    const auto *seen = request  ? &request->tag
-                       : wake   ? &wake->tag
-                       : notice ? &notice->tag
-                                : nullptr;
+    if (!request && !wake && !notice) {
+        out.result = Result::discard;
+        return;
+    }
+    const auto &seen = request ? request->tag : wake ? wake->tag : notice->tag;
+    const auto observed = request ? request->observed_us
+                          : wake  ? wake->observed_us
+                                  : notice->observed_us;
     const bool ready = state_.phase == P::idle || state_.phase == P::waiting;
     // Only a completed turn sets next, so a cancelled one cannot resume.
     const bool resume = request && request->origin == Origin::resume;
-    const bool fresh =
-        seen && (resume ? state_.next == Next::listen && matches(*seen)
-                        : seen->generation == state_.generation && seen->epoch == epoch_);
-    if (fresh && request && !resume && state_.phase == P::queued && origin_ == Origin::resume) {
-        origin_ = Origin::button; // The user wants this capture now, so no older press ends it.
+    const bool resumes =
+        state_.phase == P::queued ? origin_ == Origin::resume : active() && turn_.resumed;
+    if (request && !resume && resumes && seen.generation == state_.generation &&
+        seen.epoch == opener_epoch_ && observed.value_or(now_) <= now_) {
+        // The user wants this capture now, so no older press ends it.
+        origin_ = Origin::button;
+        turn_.resumed = false;
+        opener_us_ = observed.value_or(0);
         return;
     }
-    if (!fresh || !ready) {
+    if (!ready ||
+        !(resume ? state_.next == Next::listen && matches(seen) : fresh(seen, observed))) {
         out.result = Result::discard;
         return;
     }
@@ -359,6 +408,8 @@ void Turn::start(const Input &input, Actions &out) noexcept {
             return;
         }
         origin_ = request->origin;
+        opener_epoch_ = resume ? epoch_ : seen.epoch;
+        opener_us_ = resume ? 0 : observed.value_or(0);
         state_.next = Next::idle;
         state_.phase = P::queued;
         ++state_.token;
@@ -371,6 +422,8 @@ void Turn::start(const Input &input, Actions &out) noexcept {
     ++state_.turn;
     turn_ = {};
     turn_.base = state_.playback;
+    opener_epoch_ = seen.epoch;
+    opener_us_ = observed.value_or(0);
     state_.next = Next::idle;
     state_.phase = P::thinking;
     if (wake) {
@@ -407,7 +460,7 @@ void Turn::commit(const Commit &open, Actions &out) noexcept {
         ++state_.turn;
         turn_ = {};
         turn_.base = state_.playback;
-        turn_.start = state_.token;
+        turn_.resumed = origin_ == Origin::resume;
     }
     state_.upload = state_.upload ? state_.upload + 2 : 1;
     turn_.up = state_.upload;
@@ -430,19 +483,9 @@ void Turn::report(const Report &event, Actions &out) noexcept {
 }
 
 void Turn::local(const Input &input, Actions &out) noexcept {
-    if (const auto *abort = std::get_if<Abort>(&input)) {
-        constexpr wire::Text reasons[]{"button",       "superseded", "timeout",
-                                       "backpressure", "media_gap",  "shutdown"};
-        if (targets(*abort)) {
-            const bool own = state_.phase == P::queued && abort->tag.token == state_.token;
-            cancel(reasons[static_cast<unsigned>(abort->cause)], abort->detected_us.value_or(now_),
-                   out);
-            if (own && state_.phase == P::idle) {
-                ++epoch_; // Withdrawn as such, so an opener observed before is stale.
-            }
-        } else {
-            out.result = Result::discard;
-        }
+    const bool opener = std::holds_alternative<Start>(input); // May take over an open resume.
+    if (const auto *stop = std::get_if<Abort>(&input)) {
+        interrupt(*stop, out);
     } else if (const auto *open = std::get_if<Commit>(&input)) {
         commit(*open, out);
     } else if (const auto *packet = std::get_if<Packet>(&input)) {
@@ -455,9 +498,9 @@ void Turn::local(const Input &input, Actions &out) noexcept {
         } else {
             out.result = Result::discard;
         }
-    } else if (state_.phase == P::capture) {
+    } else if (state_.phase == P::capture && !opener) {
         capture(input, out);
-    } else if (output()) {
+    } else if (output() && !opener) {
         playback(input, out);
     } else {
         start(input, out);

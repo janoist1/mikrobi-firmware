@@ -42,7 +42,7 @@ void Turn::peer(const Peer &message, Actions &out) noexcept {
         (ack && (event.stream || ack->playback_stream || ack->played))) {
         return fatal(out);
     }
-    if (ack && awaiting_ && message.observed_us.value_or(now_) < sent_at_) {
+    if (ack && awaiting_ && event.turn && message.observed_us.value_or(now_) < sent_at_) {
         out.result = Result::discard;
     } else if (std::holds_alternative<wire::Goodbye>(body) || (error && error->fatal)) {
         disconnect(out, -1);

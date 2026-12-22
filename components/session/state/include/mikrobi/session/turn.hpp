@@ -31,8 +31,8 @@ struct Tag {
     Clock generation{};
     Count turn{}, stream{};
     Clock token{};
-    // Advances when a turn opens or ends and when a start is withdrawn by its own
-    // token. Only openers compare it.
+    // Advances when a turn opens or ends, when a stop meets openers of its own
+    // epoch and when a queued start fails. It orders openers and intents, nothing else compares it.
     Clock epoch{};
 };
 // Outlives Turn. Synchronously mute the tagged output, returning the final
@@ -98,18 +98,24 @@ struct Packet {
 struct Tick {};
 // Openers carry tag() as it was when the press, wake or notice was observed.
 // One from another connection or epoch is stale and discarded. A button Start
-// takes over a queued resume, which then no longer yields to an older press.
+// takes over a resume, which then no longer yields to an older press.
+// A stop and an opener that saw the same epoch are ordered by observation time,
+// in either order of dispatch. An opener without observed_us counts as the older.
+// A wish deferred over an active turn needs a new tag() when it is offered.
 struct Start {
     Tag tag; // For resume, the tag of the complete action instead.
     Origin origin = Origin::button;
+    std::optional<Clock> observed_us{};
 };
 struct Wake {
     Tag tag;
     Detector detector{};
     bool greeting{};
+    std::optional<Clock> observed_us{};
 };
 struct Notice {
     Tag tag;
+    std::optional<Clock> observed_us{};
 };
 struct Commit {
     Tag tag;
@@ -126,9 +132,10 @@ enum class Cause { button, superseded, timeout, backpressure, media_gap, shutdow
 // button, superseded and shutdown are intents. They target the turn across its
 // phases and streams, also when the tag was taken while its start was queued.
 // They reach the automatic resume of that turn too, whether it is still advice,
-// queued or committed. Any other queued start is withdrawn only by its own capture token.
+// queued or committed, and every opener observed before them, dispatched or not.
 // timeout, backpressure and media_gap are failures of what the tag names. They
-// need that stream (or none) to be live still. No abort crosses a generation.
+// need that stream (or none) of an open or queued turn to be live still.
+// No abort crosses a generation.
 struct Abort {
     Tag tag;
     Cause cause{};
@@ -203,9 +210,10 @@ struct Action {
 // Peer effects authorize use of the current event only. Retire burns a
 // crossed open in Streams without delivering it. Speaker is muted inside the fence.
 // On fence, purge, invalidate callbacks and stop owned work before any write.
-// Backpressure before the upload closed lost speech, from Abort or a full writer
-// alike. speech_lost follows the fence at once, for local feedback even if the
-// writer never recovers. retry_capture is the session error on the wire. Send it
+// Backpressure in an open turn before its upload closed lost speech, from Abort or
+// a full writer alike. A start that was only queued ends without either effect.
+// speech_lost follows the fence at once, for local feedback even if the writer
+// never recovers. retry_capture is the session error on the wire. Send it
 // immediately before the cancel in the same control lane. The cancel deadline
 // covers both through its last byte.
 // Close carries the transport code (zero for immediate abort).
@@ -267,7 +275,7 @@ class Turn {
         bool manual{}, final_text{}, answered{}, peer_cancel{}, peer_done{};
         std::optional<wire::ListenClose> endpoint;
         Phase crossing{};
-        Clock start{}; // Token of the queued start that became this turn.
+        bool resumed{}; // Opened by the advice of the turn before, not by the user.
     };
     Speaker *speaker_;
     State state_;
@@ -284,6 +292,10 @@ class Turn {
     bool blocked_{}, awaiting_{};
     Count capacity_{};
     Origin origin_{};
+    // Observation of the opener behind the queued start or latest turn. A time of
+    // zero means unknown and yields to every stop.
+    Clock opener_epoch_{}, opener_us_{}, stopped_us_{};
+    std::optional<Clock> spared_{}; // Older epoch whose openers survive if after stopped_us_.
     std::array<Action, Actions::capacity> pending_{};
     std::size_t count_{};
     std::optional<Clock> write_deadline() const noexcept;
@@ -294,6 +306,8 @@ class Turn {
     bool output() const noexcept;
     bool matches(Tag key) const noexcept;
     bool targets(const Abort &abort) const noexcept;
+    bool fresh(const Tag &seen, std::optional<Clock> observed) const noexcept;
+    void interrupt(const Abort &event, Actions &out) noexcept;
     bool owns(Count stream) const noexcept;
     void dispatch(const Input &input, Actions &out) noexcept;
     void rejected(const Rejected &event, Actions &out) noexcept;

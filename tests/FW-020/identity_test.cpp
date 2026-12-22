@@ -1,5 +1,9 @@
 #include "device.hpp"
 
+#include <algorithm>
+#include <array>
+#include <string>
+
 using namespace mikrobi::session;
 namespace w = mikrobi::wire;
 using session_test::closed;
@@ -150,6 +154,165 @@ TEST_CASE("session stop press ends the advice before the resume asks for it") {
     discarded(t.step(3, press));
     discarded(t.step(4, Start{advice, Origin::resume}));
     CHECK(t.step(5, Start{idle}).result == Result::accept);
+}
+
+TEST_CASE("session late failure leaves the resume advice alone") {
+    Device d;
+    auto &t = d.turn;
+    t.step(1, Stop{t.tag()});
+    const auto thinking = t.tag();
+    const auto advice = advised(d, 2);
+    for (const auto cause : {Cause::timeout, Cause::backpressure, Cause::media_gap}) {
+        discarded(t.step(3, Abort{thinking, cause}));
+        discarded(t.step(3, Abort{t.tag(), cause}));
+    }
+    CHECK(t.step(4, Start{advice, Origin::resume}).result == Result::accept);
+    CHECK(t.step(5, Commit{t.tag(), true}).size == 1);
+}
+
+TEST_CASE("session late failure after an answer leaves the resume advice alone") {
+    Device d;
+    auto &t = d.turn;
+    const auto playing = drained(d);
+    REQUIRE(t.state().phase == Phase::reply);
+    const auto reply = t.tag();
+    const auto advice = advised(d, 2);
+    for (const auto cause : {Cause::timeout, Cause::backpressure, Cause::media_gap}) {
+        discarded(t.step(3, Abort{reply, cause}));
+        discarded(t.step(3, Abort{playing, cause}));
+    }
+    CHECK(t.step(4, Start{advice, Origin::resume}).result == Result::accept);
+}
+
+TEST_CASE("session failed start leaves no older opener behind") {
+    Device d;
+    auto &t = d.turn;
+    advised(d, 1);
+    const auto idle = t.tag();
+    REQUIRE(t.step(2, Start{idle}).result == Result::accept);
+    REQUIRE(t.step(3, Abort{t.tag(), Cause::timeout}).result == Result::accept);
+    openers(t, 4, idle, Result::discard);
+    CHECK(t.step(5, Start{t.tag()}).result == Result::accept);
+}
+
+TEST_CASE("session early or foreign cancelled still needs its turn") {
+    Device d;
+    auto &t = d.turn;
+    const auto cancel = t.step(1'000, Abort{t.tag(), Cause::button, 1'000}).items[1];
+    REQUIRE(cancel.effect == Effect::cancel);
+    REQUIRE(t.step(1'000, Written{cancel.tag, Effect::cancel, 1'000}).result == Result::accept);
+    const w::Event early{"s1", 1, 0, w::Cancelled{}};
+    discarded(t.step(1'001, Peer{1, early, 500}));
+    REQUIRE(t.state().online);
+    const w::Event bare{"s1", 0, 0, w::Cancelled{}};
+    const auto out = t.step(1'002, Peer{1, bare, 500});
+    REQUIRE(out.size == 1);
+    CHECK(out.items[0].effect == Effect::close);
+    CHECK(std::get<Count>(out.items[0].detail) == 1002);
+}
+
+TEST_CASE("session rejection without a close code changes nothing") {
+    Device d;
+    const auto seen = d.turn.tag();
+    for (const auto status : {w::Status::accept, w::Status::capacity}) {
+        discarded(d.turn.step(1, Rejected{seen, status}));
+        CHECK(d.turn.state().phase == Phase::capture);
+    }
+}
+
+namespace {
+enum class Opener { wake, notice, button };
+enum class Move { stop, open, resume, commit };
+struct Crossing {
+    Opener opener{};
+    Cause cause{};
+    bool stop_last{}, timed{}, stop_saw_turn{}, advice{};
+    std::array<Move, 4> order{Move::stop, Move::open, Move::resume, Move::commit};
+};
+
+// Observe a stop and an opener after the same finished turn at 11 and 12, or the
+// other way round. Then dispatch them in any order around the automatic resume.
+void cross(const Crossing &c) {
+    Device d;
+    auto &t = d.turn;
+    const auto playing = drained(d);
+    const auto advice = d.peer(10, w::TurnEnd{"ok", c.advice ? "listen" : "idle"}, 10).items[0].tag;
+    const auto idle = t.tag();
+    const Clock stop_us = c.stop_saw_turn ? 9 : c.stop_last ? 12 : 11;
+    const std::optional<Clock> open_us =
+        c.timed ? std::optional<Clock>{c.stop_last ? 11 : 12} : std::nullopt;
+    Clock now = 20;
+    auto opened = Result::discard;
+    const auto offer = [&] {
+        return c.opener == Opener::wake     ? t.step(++now, Wake{idle, {}, false, open_us})
+               : c.opener == Opener::notice ? t.step(++now, Notice{idle, open_us})
+                                            : t.step(++now, Start{idle, Origin::button, open_us});
+    };
+    for (const auto move : c.order) {
+        if (move == Move::stop) {
+            t.step(++now, Abort{c.stop_saw_turn ? playing : idle, c.cause, stop_us});
+        } else if (move == Move::open) {
+            opened = offer().result;
+        } else if (move == Move::resume) {
+            t.step(++now, Start{advice, Origin::resume});
+        } else {
+            t.step(++now, Commit{t.tag(), true});
+        }
+    }
+    const auto phase = t.state().phase;
+    const bool closed_down = phase == Phase::idle || phase == Phase::waiting;
+    if (c.stop_last || (!c.timed && !c.stop_saw_turn)) {
+        CHECK(closed_down); // The stop is the last word, or could be.
+        return;
+    }
+    if (opened == Result::accept) {
+        CHECK_FALSE(closed_down);
+    } else if (c.opener == Opener::button && c.timed) {
+        CHECK(opened == Result::retry); // Only the settlement is in the way.
+        CHECK(phase == Phase::waiting);
+        CHECK(offer().result == Result::retry);
+    }
+}
+} // namespace
+
+TEST_CASE("session orders stops and openers by observation in every dispatch order") {
+    unsigned cases = 0;
+    for (const auto opener : {Opener::wake, Opener::notice, Opener::button}) {
+        for (const auto cause : {Cause::button, Cause::superseded, Cause::shutdown}) {
+            for (unsigned bits = 0; bits < 16; ++bits) {
+                Crossing c{opener,          cause,           (bits & 1) != 0,
+                           (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0};
+                if (c.stop_last && c.stop_saw_turn) {
+                    continue; // It saw the turn, so it is older than any idle opener.
+                }
+                do {
+                    CAPTURE(static_cast<int>(opener));
+                    CAPTURE(bits);
+                    CAPTURE(static_cast<int>(c.order[0]) * 1000 +
+                            static_cast<int>(c.order[1]) * 100 + static_cast<int>(c.order[2]) * 10 +
+                            static_cast<int>(c.order[3]));
+                    cross(c);
+                    ++cases;
+                } while (std::next_permutation(c.order.begin(), c.order.end()));
+            }
+        }
+    }
+    CHECK(cases == 3 * 3 * 12 * 24);
+}
+
+TEST_CASE("session keeps the latest of several crossed stops") {
+    Device d;
+    auto &t = d.turn;
+    advised(d, 1);
+    const auto idle = t.tag();
+    const auto wake = [&](Clock seen) { return Wake{idle, {}, false, seen}; };
+    CHECK(t.step(20, Abort{idle, Cause::button, 5}).result == Result::accept);
+    CHECK(t.step(20, Abort{idle, Cause::button, 9}).result == Result::accept);
+    CHECK(t.step(20, Abort{idle, Cause::button, 7}).result == Result::accept);
+    discarded(t.step(21, wake(8)));
+    discarded(t.step(21, wake(9)));
+    discarded(t.step(21, wake(22)));
+    CHECK(t.step(21, wake(10)).items[0].effect == Effect::reserve);
 }
 
 TEST_CASE("session judges crossed writes by completion however late they arrive") {
