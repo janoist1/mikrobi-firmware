@@ -84,3 +84,16 @@ A vendor entry may name a `digest_list`, a `sha256sum` file inside the vendor di
 The hosted macOS and Ubuntu jobs run on every push to `main`. The sim dialogue, golden media, wire vectors, N-client isolation, stack, actual target maps, packaged size and partition fit remain under their owning tasks. FW-066 owns `.github/workflows/t25s.yml` and qualifies the map parser on both real ESP-IDF profiles. Bench and release measurements are outside FW-049's smoke scope.
 
 To undo this pass, restore the gate code, configuration, tests and docs from the owner's pre-pass snapshot. The ignored tool environment and build evidence can be recreated. The replay used no board, app deployment or live service.
+
+## Review of FW-049
+
+Author model `gpt-6.1-sol`, committed as `dcb9e5e`. The first four rounds reviewed the working tree before that commit.
+
+| Round | Reviewer model | Score |
+|---|---|---|
+| 1 | gpt-6.3-astra | 6/10, changes requested |
+| 2 | Gemini Neon | 7/10, changes requested |
+| 3 | Gemini Neon | 8/10, changes requested |
+| 4 | Gemini Neon | closing check, approved without a score |
+
+W0 tasks extended the gates with their own reviews. Hosted run 50945667178 on `350e1e4` passed on Ubuntu and macOS.

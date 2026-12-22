@@ -3,10 +3,13 @@
 **Revision** `hal-v1.0`, frozen at the W0 boundary together with the source list in
 `components/portable_sources.txt`.
 
-A change to a port signature, ownership, cancellation or timing rule needs a new
-revision here, the contract cases of `tests/FW-058` and `tests/FW-061` updated in the
-same commit, and a review by a different model. New portable components extend the
-source list through the registration below and keep this revision.
+Port signatures, ownership, cancellation and timing rules, the dependency direction and
+the source list change only through the contract-change task of the
+[quality rules](QUALITY.md): affected owners, revised interfaces and failure vectors, a
+compatibility decision, a new revision here and an undo procedure. The contract cases of
+`tests/FW-058` and `tests/FW-061` change with it. A task card that already names its new
+component extends the list by registering its sources below, as long as it adds only
+dependency edges that point towards the contract and HAL layers.
 
 FW-058 defines the boundary between the portable C++17 core and host or ESP-IDF
 adapters. The composition supplies the port instances, clocks and pool storage
