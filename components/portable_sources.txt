@@ -5,3 +5,7 @@ components/resources/lease_owner.cpp
 components/store/record.cpp
 components/store/store.cpp
 components/ui/boot/boot.cpp
+components/wire/codec.cpp
+components/wire/json.cpp
+components/wire/media.cpp
+components/wire/schema.cpp

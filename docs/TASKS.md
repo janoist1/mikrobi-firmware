@@ -228,6 +228,8 @@ Draw local eyes and status through the display HAL with bounded flush requests. 
 
 **Own** `components/wire/`
 
+**Status** Implemented in W1, see [evidence](evidence/FW-018.md).
+
 Implement directional hello, bounded JSON, sample counters, binary header and strict stream checks. Validate the C++ binding against the pinned PR-028 schema. Consume shared vectors without editing them.
 
 - **Accept** All mandatory vectors pass. Reject wrong kind, length, direction, sample count, wrap and unnegotiated overlap before decode. Version downgrade, resume and terminal event rules match PR-005.

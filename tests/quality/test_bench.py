@@ -22,7 +22,7 @@ TARGET = dict(target="host_sim", previous=1, recovery=True, exclusive=True, appr
 class BenchTest(unittest.TestCase):
     def test_contract_digests(self):
         lock = FIXTURES / "lock.json"
-        self.assertEqual(sha256(lock.read_bytes()).hexdigest(), "84926a391ab3401d366720940da7c4edc589d17aaf466560d40c40489d282bbb")
+        self.assertEqual(sha256(lock.read_bytes()).hexdigest(), "6bbb04b0c92767dba887547505740c159b3ffd05ac473888e13257dddde6f619")
         metadata = json.loads(lock.read_bytes())
         self.assertIn("v1_manifest_digest", metadata.keys())
         self.assertNotIn("voice_digest", metadata.keys())

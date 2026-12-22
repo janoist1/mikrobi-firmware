@@ -235,7 +235,19 @@
     "harness::power interruption persists only a torn prefix across reset",
     "harness::release follows every pinned server crash boundary",
     "harness::device vectors check Turn verdicts close numbers and effects on all three implementations",
-    "harness::device vectors check Resume confirmation on all three implementations"
+    "harness::device vectors check Resume confirmation on all three implementations",
+    "wire::bounded JSON validates ignored values and decoded names",
+    "wire::typed control writer preserves values and fails closed",
+    "wire::hello confirmation binds offers to the new socket",
+    "wire::Opus framing checks VBR padding and all TOC families",
+    "wire::stream fences preserve parity and reset duplicate history",
+    "wire::silence ledger saturation preserves committed prefixes",
+    "wire::negotiation and terminal errors cannot cross sessions",
+    "wire::service fields enforce caps and opaque object boundaries",
+    "wire::exclusive boundaries survive rejected media and late reports",
+    "wire::all frozen v1 outcomes in both directions",
+    "wire::stream identifiers and sequence never roll over",
+    "wire::directional binding matches schema v1"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",
@@ -247,7 +259,8 @@
     "audio/audio_test": "audio::",
     "platform_test": "platform::",
     "socket_test": "socket::",
-    "harness_test": "harness::"
+    "harness_test": "harness::",
+    "tests/FW-018/wire_test": "wire::"
   },
   "host-debug": [],
   "host-tsan": [],

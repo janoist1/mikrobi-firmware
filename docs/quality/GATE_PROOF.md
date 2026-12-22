@@ -12,6 +12,7 @@ The first review mutations ran in an isolated repository-local copy with synthet
 
 | Gate | Command | Mutation and observed result |
 |---|---|---|
+| FW-018 fixture inventory | `test_contract_digests` and `wire::all frozen v1 outcomes in both directions` | Refreshed the exact FW-050 lock checksum for the two missing PR-005 files. The digest check still requires the complete inventory and each file hash. Replay requires the count of every file. |
 | Wheel approvals and lock | `py tools/gates/dependencies.py`, `uv lock --check` | Change the clang-format pin, remove its direct requirement or declare an incorrect SPDX value. Each exited 1. |
 | Notices and dependency acquisition | `py tools/gates/dependencies.py --installed`, gate regression suite | An absent distribution-level notice exited 1. The regressions also reject an empty installation, wrong artifact digest, an unrelated suffix-matching notice, a blank notice, undeclared CMake FetchContent and an invalid Clang identity. |
 | FW-059 and FW-060 optional SDL | `test_only_pinned_opt_in_host_sdl_lookup_is_approved` | The old desktop exception accepted forced activation and directory redirection. Only the exact default-off block in `host/CMakeLists.txt` passes with the 3.4.22 policy and both registered headers. Missing headers, wrong paths or pins, unconditional or repeated lookup, extra packages, option overrides, SDL directory or root assignments and CMake prefix redirects via `set` or `list` fail. |
