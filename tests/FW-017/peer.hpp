@@ -151,7 +151,10 @@ struct App final : Session {
             return {Action::retry, 1002};
         }
         auto *profile = std::get_if<wire::Ack>(&event.body);
-        negotiated = profile && wire::confirm(offer, event.sid, *profile) == wire::Status::accept;
+        if (!profile) {
+            return {Action::retry, 1002};
+        }
+        negotiated = wire::confirm(offer, event.sid, *profile) == wire::Status::accept;
         return negotiated ? Decision{Action::confirmed, 0, 0,
                                      static_cast<std::uint16_t>(profile->max_payload)}
                           : Decision{Action::deny, 1002};

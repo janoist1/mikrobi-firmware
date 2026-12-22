@@ -14,6 +14,9 @@ inline constexpr std::size_t text_limit = 8192, packet_limit = 16 + 1275;
 inline constexpr std::size_t send_capacity = text_limit + 8;
 // A cancel or cancelled carries only identifiers and counts.
 inline constexpr std::size_t urgent_limit = 512;
+// The longest Retry-After or retry_ms that is honored. PROTOCOL sets no bound,
+// and a mistaken value must not keep the robot offline.
+inline constexpr Time delay_limit = 3'600'000'000;
 
 enum class State { off, waiting, connecting, upgrading, hello, ready, closing, draining, denied };
 enum class Action { accept, confirmed, retry, deny };
@@ -132,6 +135,7 @@ class Client {
     // start is idempotent. Explicitly stop and start after correcting a denial.
     // The latest of start, stop and an accepted goodbye decides what follows
     // the current drain, so a start during it reconnects. Only a denial holds.
+    // stop also drops a pending server delay, but keeps our own backoff.
     void start() noexcept;
     void stop() noexcept;
     void poll() noexcept;
@@ -165,6 +169,8 @@ class Client {
     // Tag a new turn as turn_open. For listen_open supply the odd stream ID
     // and use stream_open instead if wake_event already reserved the turn.
     // Cancelling an unseen opener releases only the IDs it would consume.
+    // A turn or upload that the peer ended unseen is a peer fault. Its opener
+    // returns as withdrawn, but the turn stays fenced. Drop the session then.
     // An accepted goodbye ends in off or denied until the owner starts again.
     hal::Status enqueue(Time socket_id, Kind kind, Bytes data, std::uint32_t turn = 0,
                         Time detected = 0, std::uint32_t stream = 0) noexcept;
@@ -237,7 +243,7 @@ class Client {
     Slot tx_, rx_;
     Counts counts_;
     State state_{State::off}, next_{State::off};
-    Time generation_{}, sequence_{}, retry_{}, phase_due_{}, abort_due_{};
+    Time generation_{}, sequence_{}, retry_{}, backoff_{}, phase_due_{}, abort_due_{};
     Time window_{1'000'000}, repoll_{}, idle_{}, pong_due_{}, write_due_{}, delay_{};
     Pending<hal::ConnectResult> connection_;
     Pending<hal::BufferCompletion> reading_, writing_;

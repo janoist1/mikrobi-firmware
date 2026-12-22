@@ -182,15 +182,13 @@ struct Headers {
             // Publish only a complete delta in seconds, the longest if repeated.
             // Dates and malformed values leave the transient response on normal
             // jittered backoff.
+            constexpr Time most = delay_limit / 1'000'000;
             Time seconds = 0;
             for (char c : value) {
                 if (c < '0' || c > '9') {
                     return true;
                 }
-                seconds = seconds * 10 + static_cast<unsigned>(c - '0');
-                if (seconds > UINT64_MAX / 1'000'000) {
-                    return true;
-                }
+                seconds = std::min(most, seconds * 10 + static_cast<unsigned>(c - '0'));
             }
             delay = std::max(delay, seconds * 1'000'000);
         }
@@ -198,21 +196,30 @@ struct Headers {
     }
 };
 
+bool control(char c) {
+    const auto byte = static_cast<unsigned char>(c); // Bytes above 127 are legal text.
+    return byte < ' ' || byte == 127;
+}
+
 State parse(Bytes response, Bytes expected_accept, Time &delay) {
     auto end = response.find("\r\n");
-    auto status = response.substr(0, end);
-    if (status.size() < 13 || status.substr(0, 9) != "HTTP/1.1 " || status[12] != ' ' ||
-        std::any_of(status.begin(), status.end(), [](char c) { return c < ' ' || c == 127; })) {
+    const auto status = response.substr(0, end);
+    const auto version = status.substr(0, 9);
+    if ((version != "HTTP/1.1 " && version != "HTTP/1.0 ") || status.size() < 12 ||
+        (status.size() > 12 && status[12] != ' ') ||
+        std::any_of(status.begin(), status.end(), control)) {
         return State::denied;
     }
     Headers fields;
-    bool valid = true;
-    response.remove_prefix(end + 2);
+    // An overlong response lacks its blank line. Judge only complete fields.
+    bool valid = version == "HTTP/1.1 " && response.substr(response.size() - 4) == "\r\n\r\n";
+    response = response.substr(0, response.rfind("\r\n") + 2);
+    response.remove_prefix(std::min(response.size(), status.size() + 2));
     while (response.size() > 2) {
         end = response.find("\r\n");
         auto line = response.substr(0, end);
-        const bool clean = std::none_of(line.begin(), line.end(),
-                                        [](char c) { return (c < ' ' && c != '\t') || c == 127; });
+        const bool clean =
+            std::none_of(line.begin(), line.end(), [](char c) { return control(c) && c != '\t'; });
         valid = clean && fields.field(line) && valid;
         response.remove_prefix(end + 2);
     }

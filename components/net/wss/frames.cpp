@@ -166,7 +166,8 @@ void Client::frame(Opcode code, Bytes payload, Time deadline) noexcept {
         std::memcpy(out + base + 4, payload.data(), n);
     }
     if (!session_.random(out + base, 4)) {
-        retire(State::denied, clock_.now().us);
+        const bool refused = state_ == State::closing && next_ == State::denied;
+        retire(ending_ && !refused ? State::off : State::denied, clock_.now().us);
         return;
     }
     for (std::size_t i = 0; i < n; ++i) {
@@ -198,11 +199,11 @@ void Client::input() noexcept {
         auto b = rx_.data[i];
         if (state_ == State::upgrading) {
             response_[response_size_++] = static_cast<char>(b);
-            if (response_size_ >= 4 &&
-                Bytes(response_.data() + response_size_ - 4, 4) == "\r\n\r\n") {
+            // An overlong response is never accepted, but its status still counts.
+            const bool full = response_size_ == response_.size();
+            if (full || (response_size_ >= 4 &&
+                         Bytes(response_.data() + response_size_ - 4, 4) == "\r\n\r\n")) {
                 upgrade();
-            } else if (response_size_ == response_.size()) {
-                retire(State::denied, clock_.now().us);
             }
         } else {
             dispatch(decoder_.feed(b, packet_cap_));

@@ -59,7 +59,7 @@ TEST_CASE("start during a drain reconnects after stop goodbye or corrected denia
     }
 }
 
-TEST_CASE("the latest owner intent wins and a server delay binds a restart") {
+TEST_CASE("the latest owner intent wins and stop drops a server delay") {
     Robot r;
     r.ready();
     r.client.stop();
@@ -81,10 +81,6 @@ TEST_CASE("the latest owner intent wins and a server delay binds a restart") {
     busy.client.stop();
     busy.client.start();
     busy.pump();
-    CHECK(busy.client.next_due() == 45'000'000);
-    busy.step(44'999'999);
-    CHECK(busy.peer.connects == 1);
-    busy.step(1);
     CHECK(busy.peer.connects == 2);
 }
 
@@ -128,6 +124,16 @@ TEST_CASE("a late fence asks for bounded repolls") {
         CHECK(r.client.next_due() == due + 10'000);
     }
     CHECK(r.client.state() == State::draining);
+    // A poll just ahead of the trigger leaves the wakeup in place.
+    Robot early;
+    early.ready();
+    early.peer.hold_fence = true;
+    early.client.abort(early.client.generation(), 0);
+    for (Time wait : {50'001U, 4'999U, 4'999U}) {
+        early.peer.clock.advance(wait);
+        early.pump(1);
+        CHECK(early.client.next_due() == 60'000);
+    }
     // An owner that detects late is asked to poll at once, then paced.
     Robot late;
     late.ready();
@@ -159,15 +165,137 @@ TEST_CASE("backoff grows across short sessions and resets after a stable one") {
     };
     Time window = 1'000'000;
     for (int i = 0; i < 8; ++i) {
-        const auto delay = drop(i % 2 ? 1 : 59'999'999);
+        const auto delay = drop(i % 2 ? 1 : 4'999'999);
         CHECK(delay >= window / 2);
         CHECK(delay <= window);
         window = std::min<Time>(30'000'000, window * 2);
         r.peer.clock.advance(delay);
     }
-    const auto delay = drop(60'000'000);
+    const auto delay = drop(5'000'000);
     CHECK(delay >= 500'000);
     CHECK(delay <= 1'000'000);
+}
+
+namespace {
+void grow_backoff(Robot &r) {
+    for (int i = 0; i < 6; ++i) {
+        r.ready();
+        r.peer.input = packet(136, "\x03\xf4");
+        r.pump();
+        REQUIRE(r.client.state() == State::waiting);
+        r.peer.clock.advance(r.client.retry_at() - r.peer.clock.now().us);
+    }
+}
+} // namespace
+
+TEST_CASE("one loss after healthy sessions retries soon") {
+    Robot r;
+    grow_backoff(r);
+    for (int i = 0; i < 10; ++i) {
+        r.ready();
+        for (int part = 0; part < 5; ++part) {
+            r.peer.input = packet(130, "data");
+            r.step(10'000'000);
+        }
+        const bool lost = i == 9;
+        if (lost) {
+            r.peer.read_status = Status::disconnected;
+            r.peer.input = "x";
+        } else {
+            REQUIRE(r.client.enqueue(r.client.generation(), Kind::goodbye, "bye") == Status::ok);
+        }
+        r.pump();
+        REQUIRE(r.client.state() == (lost ? State::waiting : State::off));
+    }
+    CHECK(r.client.retry_at() - r.peer.clock.now().us <= 1'000'000);
+}
+
+TEST_CASE("a goodbye cut short is a clean end without backoff or entropy") {
+    for (int fault = 0; fault < 4; ++fault) {
+        Robot r;
+        grow_backoff(r);
+        r.ready();
+        auto &c = r.client;
+        REQUIRE(c.enqueue(c.generation(), Kind::goodbye, "bye") == Status::ok);
+        r.app.entropy = fault == 3;
+        r.peer.blocked = fault == 0;
+        if (fault == 1) {
+            r.peer.input = packet(136, "\x03\xe8");
+        } else if (fault == 2) {
+            r.peer.write_status = Status::disconnected;
+        } else if (fault == 3) {
+            r.peer.read_status = Status::disconnected;
+            r.peer.input = "x";
+        }
+        r.step(250'000);
+        CHECK(c.state() == State::off);
+        r.app.entropy = true;
+        r.peer.blocked = false;
+        r.peer.write_status = r.peer.read_status = Status::ok;
+        r.peer.input.clear();
+        const auto connects = r.peer.connects;
+        c.start();
+        r.pump();
+        CHECK(r.peer.connects == connects + 1);
+    }
+}
+
+TEST_CASE("a server delay is capped and never outlasts stop and start") {
+    for (auto value : {"3601", "86400", "18446744073709", "99999999999999999999999"}) {
+        Robot r;
+        r.begin();
+        r.peer.input = std::string("HTTP/1.1 503 Busy\r\nRetry-After: ") + value + "\r\n\r\n";
+        r.pump();
+        REQUIRE(r.client.state() == State::waiting);
+        CHECK(r.client.retry_at() == 3'600'000'000);
+        r.client.stop();
+        r.client.start();
+        // Only the jittered backoff of this failure is left.
+        CHECK(r.client.retry_at() >= 500'000);
+        CHECK(r.client.retry_at() <= 1'000'000);
+        r.step(1'000'000);
+        CHECK(r.peer.connects == 2);
+    }
+    Robot r;
+    r.begin();
+    r.peer.input = upgrade;
+    r.pump();
+    r.peer.input =
+        packet(129, R"({"v":1,"type":"error","fatal":true,"retry_ms":86400000,"code":"overload"})");
+    r.pump();
+    CHECK(r.client.retry_at() == 3'600'000'000);
+    r.step(3'600'000'000);
+    CHECK(r.peer.connects == 2);
+}
+
+TEST_CASE("an overlong or old style transient response still retries") {
+    const std::string wide(9'000, 'x');
+    std::string cookies;
+    for (int i = 0; i < 8; ++i) {
+        cookies += "Set-Cookie: " + std::string(1'100, 'c') + "\r\n";
+    }
+    const auto answer = [](const std::string &response) {
+        Robot r;
+        r.begin();
+        r.peer.input = response;
+        r.pump();
+        r.peer.input.clear();
+        return std::make_pair(r.client.state(), r.client.retry_at());
+    };
+    for (const auto &response :
+         {"HTTP/1.1 503 Busy\r\nX: " + wide, "HTTP/1.1 503 " + wide,
+          "HTTP/1.1 503 Busy\r\n" + cookies + "\r\n", std::string("HTTP/1.0 503 Busy\r\n\r\n"),
+          std::string("HTTP/1.1 503\r\n\r\n"), std::string("HTTP/1.1 503 \xc3\xa9\r\n\r\n")}) {
+        CHECK(answer(response).first == State::waiting);
+    }
+    CHECK(answer("HTTP/1.1 429 Busy\r\nRetry-After: 9\r\n" + cookies).second == 9'000'000);
+    // A size or version fault never turns a refusal or an upgrade into a retry.
+    const std::string fields(upgrade.substr(upgrade.find("\r\n") + 2));
+    for (const auto &response :
+         {"HTTP/1.1 401 Denied\r\n" + cookies, "HTTP/1.0 101 Switching Protocols\r\n" + fields,
+          "HTTP/1.1 101 Switching Protocols\r\n" + cookies + fields, wide}) {
+        CHECK(answer(response).first == State::denied);
+    }
 }
 
 TEST_CASE("transient HTTP failures survive unusual headers") {
@@ -197,6 +325,7 @@ TEST_CASE("a fenced opener is reported withdrawn and frees the next turn") {
     CHECK(r.app.withdrawn == 1);
     CHECK(r.app.streams_withdrawn == 1);
     CHECK(c.enqueue(id, Kind::turn_open, "again", 1) == Status::stale);
+    // Only the writer is under test. IDS-1 makes the gap fatal to a server.
     CHECK(c.enqueue(id, Kind::turn_open, "next", 2) == Status::ok);
     r.pump();
     CHECK(r.take(1, "reply"));

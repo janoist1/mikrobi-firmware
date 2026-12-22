@@ -462,8 +462,7 @@ TEST_CASE("a timely abort completion survives late drain processing") {
 }
 
 TEST_CASE("unparseable retry delays recover on normal jitter") {
-    for (auto value :
-         {"Fri, 01 Jan 2027 00:00:00 GMT", "12oops", "", "999999999999999999999999999"}) {
+    for (auto value : {"Fri, 01 Jan 2027 00:00:00 GMT", "12oops", ""}) {
         Robot r;
         r.begin();
         r.peer.input = std::string("HTTP/1.1 503 Busy\r\nRetry-After: ") + value + "\r\n\r\n";

@@ -18,9 +18,9 @@ constexpr Time abort_margin = wake_lag + ready_pass + teardown;
 constexpr Time abort_trigger(Time end) { return end == UINT64_MAX ? end : end - abort_margin; }
 // A fence can outlast its limit. Keep pumping it without spinning.
 constexpr Time drain_poll = 10'000;
-// Longer than the longest backoff, so a peer that accepts and then drops us
-// cannot keep the retry rate up.
-constexpr Time backoff_start = 1'000'000, backoff_limit = 30'000'000, stable_session = 60'000'000;
+// A session this long clears an old outage. A peer that accepts and drops us
+// sooner still meets a growing backoff.
+constexpr Time backoff_start = 1'000'000, backoff_limit = 30'000'000, stable_session = 5'000'000;
 bool live(State state) {
     return state == State::connecting || state == State::upgrading || state == State::hello ||
            state == State::ready || state == State::closing;
@@ -77,8 +77,10 @@ void Client::start() noexcept {
 }
 void Client::stop() noexcept {
     wanted_ = false;
+    // Drops a server delay. Our own backoff still binds the next start.
+    retry_ = std::min(retry_, backoff_);
     if (live(state_)) {
-        retire(State::off, clock_.now().us, delay_);
+        retire(State::off, clock_.now().us);
     } else if (state_ == State::draining) {
         next_ = State::off;
     } else {
@@ -152,17 +154,20 @@ void Client::retire(State next, Time detected, Time delay) noexcept {
         window_ = backoff_start;
     }
     ready_at_.reset();
-    if (next == State::waiting) {
+    delay = std::min(delay, delay_limit);
+    if (next == State::waiting && ending_) {
+        next_ = State::off; // Our goodbye is a clean end, however it was cut short.
+    } else if (next == State::waiting) {
         std::uint32_t random{};
         if (!session_.random(reinterpret_cast<std::uint8_t *>(&random), sizeof(random))) {
             next_ = State::denied;
         } else {
             const Time jitter = window_ / 2 + random % (window_ / 2 + 1);
+            backoff_ = plus(now, jitter);
             delay = std::max(delay, jitter);
             window_ = std::min(backoff_limit, window_ * 2);
         }
     }
-    // A server delay also binds an owner that stops and starts again.
     if (delay) {
         retry_ = plus(now, delay);
     }
@@ -273,7 +278,9 @@ void Client::poll() noexcept {
     net_.poll();
     if (state_ == State::draining) {
         drain();
-        repoll_ = plus(clock_.now().us, drain_poll);
+        // Pace only a late fence. Never move the wakeup past the trigger.
+        const auto now = clock_.now().us;
+        repoll_ = now >= abort_trigger(abort_due_) ? plus(now, drain_poll) : 0;
     }
     if (state_ == State::waiting && clock_.now().us >= retry_) {
         connect();

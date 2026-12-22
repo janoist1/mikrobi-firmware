@@ -460,7 +460,7 @@
     "wss::blocked and partial controls are reported at their last byte",
     "wss::a fence before the write callback leaves no written receipt",
     "wss::start during a drain reconnects after stop goodbye or corrected denial",
-    "wss::the latest owner intent wins and a server delay binds a restart",
+    "wss::the latest owner intent wins and stop drops a server delay",
     "wss::a cancel keeps its own slot behind two queued controls",
     "wss::a late fence asks for bounded repolls",
     "wss::backoff grows across short sessions and resets after a stable one",
@@ -469,7 +469,11 @@
     "wss::a repeated cancel keeps the first answer window",
     "wss::a fault after ready retries with growing backoff",
     "wss::a fault in hello retries unless it answers the offer",
-    "wss::a denial holds until stop and start"
+    "wss::a denial holds until stop and start",
+    "wss::one loss after healthy sessions retries soon",
+    "wss::a goodbye cut short is a clean end without backoff or entropy",
+    "wss::a server delay is capped and never outlasts stop and start",
+    "wss::an overlong or old style transient response still retries"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",
