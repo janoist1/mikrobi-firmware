@@ -306,6 +306,8 @@ Use a 500 ms ring with explicit playback contamination, acoustic tail cutoff and
 
 **Own** `components/audio/playout/`
 
+**Status** Implemented in W1, see [evidence](evidence/FW-022.md).
+
 Implement adaptive watermark, stream fencing, drain and played-sample reporting. Bound priming independently of DMA capacity.
 
 - **Accept** At 20 ms prime two packets normally, cap at 12 and handle a single-frame answer. Cancel mutes/drops stale playback within 100 ms of local receipt/detection and resets decoder state. Acknowledge actual played samples and stream ID.

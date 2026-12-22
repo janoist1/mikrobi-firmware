@@ -1,0 +1,318 @@
+#include "mikrobi/audio/playout.hpp"
+
+#include <algorithm>
+
+namespace mikrobi::audio {
+using hal::Status;
+
+namespace {
+constexpr auto down = opus::Direction::down;
+constexpr unsigned samples_per_ms = 24;
+constexpr unsigned block = 240;
+constexpr unsigned hot_samples = 80 * samples_per_ms;
+constexpr unsigned report_interval_us = 200000;
+constexpr unsigned progress_window_us = 1000000;
+// Leave a pump tick and a transport tick before the local FEN-7 limit.
+constexpr unsigned abort_margin_us = 20000;
+constexpr unsigned abort_watchdog_us = 100000 - abort_margin_us;
+} // namespace
+
+Playout::Playout(opus::Codec &codec, unsigned frame_ms, const hal::MonotonicClock &clock,
+                 hal::AudioPlayback &port, PlaybackPool &pool, hal::BufferHandle first) noexcept
+    : codec_(codec), frame_(frame_ms * samples_per_ms), clock_(clock), port_(port), pool_(pool),
+      first_(first) {
+    MIKROBI_REQUIRE(frame_ms == 20 || frame_ms == 40 || frame_ms == 60);
+    MIKROBI_REQUIRE(first.slot <= UINT16_MAX - (slots - 1));
+    check();
+}
+
+Playout::~Playout() { MIKROBI_INVARIANT(!live() && loans_ == 0); }
+
+unsigned Playout::prime_packets() const noexcept {
+    const auto ms = frame_ / samples_per_ms;
+    return std::min(100 / ms, (target_ms_ + ms - 1) / ms);
+}
+
+Status Playout::begin(PlaybackStream stream) noexcept {
+    if (!stream.generation.value || !stream.id || stream.id % 2) {
+        return Status::invalid;
+    }
+    if (stream.generation.value <= stream_.generation.value) {
+        return Status::stale;
+    }
+    if (live() || loans_ || codec_.depth(opus::Direction::up)) {
+        return Status::busy;
+    }
+    const auto result = codec_.open(down, stream.generation);
+    if (result != Status::ok) {
+        return result;
+    }
+    if (stream.id <= stream_.id) {
+        target_ms_ = 40;
+        stable_ = 0;
+    }
+    stream_ = stream;
+    phase_ = Phase::priming;
+    goal_ = prime_packets();
+    accepted_ = valid_ = submitted_ = played_ = head_ = 0;
+    padded_ = ended_ = sealed_ = false;
+    failure_ = Status::ok;
+    initial_gaps_ = gaps_ = pool_.underruns();
+    report_us_ = clock_.now().us;
+    MIKROBI_ENSURE(live() && !loans_ && codec_.depth(down) == 0);
+    check();
+    return Status::ok;
+}
+
+// Freeze each prime goal. Grow by a tick pair on late arrivals and reduce
+// only after eight paced intervals. An initial burst is no proof of stability.
+void Playout::arrival(std::uint64_t now) noexcept {
+    if (accepted_) {
+        const auto period = frame_ / samples_per_ms * 1000;
+        const auto elapsed = now - arrival_us_;
+        if (elapsed > period + 5000) {
+            target_ms_ = std::min(100U, target_ms_ + 20);
+            stable_ = 0;
+        } else if (elapsed < period - 5000) {
+            stable_ = 0;
+        } else if (++stable_ == 8) {
+            target_ms_ = std::max(20U, target_ms_ - 20);
+            stable_ = 0;
+        }
+    }
+    arrival_us_ = now;
+}
+
+Status Playout::packet(hal::Generation generation, wire::Header header,
+                       const opus::Packet &data) noexcept {
+    if (!live() || !matches({generation, header.stream})) {
+        return Status::stale;
+    }
+    if (ended_ || padded_ || header.seq != accepted_ || header.sample != valid_) {
+        return fail(Status::invalid);
+    }
+    if (accepted_ - played_ / frame_ >= max_samples / frame_) {
+        ++overflows_;
+        return Status::busy;
+    }
+    const auto result = codec_.download(generation, data, header.final);
+    if (result != Status::ok) {
+        return fail(result);
+    }
+    const auto now = clock_.now().us;
+    if (played_ == valid_) {
+        progress_us_ = now;
+    }
+    arrival(now);
+    ++accepted_;
+    padded_ = header.final;
+    if (!padded_) {
+        valid_ += frame_;
+    }
+    MIKROBI_ENSURE(accepted_ == header.seq + 1);
+    check();
+    return Status::ok;
+}
+
+void Playout::seal() noexcept {
+    if (ended_ && submitted_ == valid_ && !sealed_) {
+        if (submitted_) {
+            pool_.seal();
+            // A late media_end may follow the very last TX callback.
+            // Let the port retire this generation before the drain report.
+            if (!loans_) {
+                port_.poll();
+            }
+        }
+        sealed_ = true;
+    }
+}
+
+Status Playout::end(PlaybackStream stream, wire::MediaEnd boundary) noexcept {
+    if (!live() || !matches(stream)) {
+        return Status::stale;
+    }
+    if (ended_ || boundary.packets != accepted_) {
+        return fail(Status::invalid);
+    }
+    const auto result = codec_.finish(stream.generation, {boundary.samples});
+    if (result != Status::ok) {
+        return fail(result);
+    }
+    valid_ = boundary.samples;
+    ended_ = true;
+    padded_ = false;
+    seal();
+    check();
+    return Status::ok;
+}
+
+Status Playout::cancel(PlaybackStream stream, hal::MonotonicTime detected) noexcept {
+    if (!stream.id || !matches(stream)) {
+        return Status::stale;
+    }
+    if (live()) {
+        MIKROBI_REQUIRE(detected.us <= clock_.now().us);
+        phase_ = Phase::fenced;
+        abort_us_ = detected.us;
+        port_.cancel(stream.generation);
+        codec_.cancel(down, stream.generation);
+        decoded_.valid = {};
+        port_.poll();
+        MIKROBI_ENSURE(!live() && codec_.depth(down) == 0);
+        check();
+    }
+    return loans_ && clock_.now().us - abort_us_ >= abort_watchdog_us ? Status::timed_out
+                                                                      : Status::ok;
+}
+
+std::optional<wire::Cancelled> Playout::cancelled(PlaybackStream stream) const noexcept {
+    if (!matches(stream) || live() || loans_ || !stream.id) {
+        return std::nullopt;
+    }
+    return wire::Cancelled{stream.id, played_};
+}
+
+Status Playout::fail(Status why) noexcept {
+    MIKROBI_REQUIRE(live() && why != Status::ok);
+    cancel(stream_, clock_.now());
+    return why;
+}
+
+void Playout::complete(void *owner, const hal::PlayedAudio &event) noexcept {
+    auto &p = *static_cast<Playout *>(owner);
+    const auto &result = event.transfer.result;
+    const auto &loan = p.queue_[p.head_];
+    if (!p.loans_ || !(loan.op == result.operation)) {
+        return;
+    }
+    MIKROBI_REQUIRE(
+        event.transfer.buffer ==
+        (hal::BufferHandle{p.first_.pool, static_cast<std::uint16_t>(p.first_.slot + p.head_)}));
+    MIKROBI_REQUIRE(hal::pcm16_extent_matches(event.transfer.bytes, event.rendered));
+    MIKROBI_REQUIRE(event.rendered.value <= loan.samples);
+    MIKROBI_REQUIRE(result.status != Status::ok || event.rendered.value == loan.samples);
+    p.played_ += static_cast<wire::Count>(event.rendered.value);
+    p.head_ = (p.head_ + 1) % slots;
+    --p.loans_;
+    if (p.live()) {
+        if (result.status == Status::ok) {
+            p.progress_us_ = p.clock_.now().us;
+        } else {
+            p.failure_ = result.status;
+        }
+    }
+    p.check();
+}
+
+Status Playout::submit() noexcept {
+    const auto slot = (head_ + loans_) % slots;
+    const hal::BufferHandle handle{first_.pool, static_cast<std::uint16_t>(first_.slot + slot)};
+    MIKROBI_REQUIRE(loans_ < slots && decoded_.first.value <= submitted_);
+    const auto offset = submitted_ - decoded_.first.value;
+    MIKROBI_REQUIRE(offset < decoded_.valid.value);
+    const auto n = std::min(block, static_cast<unsigned>(decoded_.valid.value - offset));
+    std::copy_n(decoded_.pcm.data() + offset, n, pool_.samples(handle).data());
+    const hal::AudioBlock audio{{handle, n * 2}, {submitted_}, {n}, {24000}};
+    const hal::Operation op{stream_.generation, submitted_ / block + 1};
+    // The progress watchdog applies to the whole FIFO, not each request's age.
+    const auto status = port_.play({op, {{UINT64_MAX}}}, audio, {this, complete});
+    if (status == Status::ok) {
+        queue_[slot] = {op, n};
+        ++loans_;
+        submitted_ += n;
+        if (offset + n == decoded_.valid.value) {
+            decoded_.valid = {};
+        }
+    }
+    MIKROBI_ENSURE(status != Status::ok || (loans_ && submitted_ <= valid_));
+    return status;
+}
+
+Status Playout::refill() noexcept {
+    while (loans_ < slots && submitted_ < valid_) {
+        if (!decoded_.valid.value) {
+            const auto playable = submitted_ - played_;
+            if (playable + frame_ > hot_samples) {
+                break;
+            }
+            const auto status = codec_.step({playable}, decoded_);
+            if (status != Status::ok) {
+                return fail(status);
+            }
+            MIKROBI_REQUIRE(decoded_.direction == down && decoded_.first.value == submitted_);
+            MIKROBI_REQUIRE(decoded_.valid.value == std::min(frame_, valid_ - submitted_));
+            MIKROBI_REQUIRE(decoded_.generation.value == stream_.generation.value);
+        }
+        const auto status = submit();
+        if (status == Status::busy) {
+            break;
+        }
+        if (status != Status::ok) {
+            return fail(status);
+        }
+    }
+    seal();
+    check();
+    return Status::ok;
+}
+
+void Playout::observe_gaps() noexcept {
+    const auto count = pool_.underruns();
+    MIKROBI_REQUIRE(count >= gaps_);
+    if (count > gaps_ && phase_ == Phase::playing && !ended_) {
+        stable_ = 0;
+        target_ms_ = std::min(100U, target_ms_ + 20);
+        if (!loans_) {
+            phase_ = Phase::priming;
+            goal_ = prime_packets();
+        }
+    }
+    gaps_ = count;
+}
+
+Status Playout::poll() noexcept {
+    if (!live() && !loans_) {
+        return Status::ok;
+    }
+    const auto pending = played_ < valid_ || padded_;
+    if (live() && pending && clock_.now().us - progress_us_ >= progress_window_us) {
+        return fail(Status::timed_out);
+    }
+    port_.poll();
+    const auto now = clock_.now().us;
+    if (!live()) {
+        return loans_ && now - abort_us_ >= abort_watchdog_us ? Status::timed_out : Status::ok;
+    }
+    if (failure_ != Status::ok) {
+        return fail(failure_);
+    }
+    observe_gaps();
+    if (phase_ == Phase::priming && !ended_ && valid_ - played_ < goal_ * frame_) {
+        return Status::ok;
+    }
+    phase_ = Phase::playing;
+    return refill();
+}
+
+std::optional<Report> Playout::report() noexcept {
+    if (!live()) {
+        return std::nullopt;
+    }
+    const bool drained = sealed_ && !loans_ && played_ == valid_;
+    const auto elapsed = clock_.now().us - report_us_;
+    if (!drained && elapsed < report_interval_us) {
+        return std::nullopt;
+    }
+    report_us_ += elapsed - elapsed % report_interval_us;
+    if (drained) {
+        phase_ = Phase::drained;
+        codec_.cancel(down, stream_.generation);
+    }
+    check();
+    const auto gaps = std::min<std::uint64_t>(UINT32_MAX, gaps_ - initial_gaps_);
+    return Report{stream_,
+                  {accepted_, played_, (valid_ - played_) / samples_per_ms,
+                   static_cast<wire::Count>(gaps), drained}};
+}
+} // namespace mikrobi::audio
