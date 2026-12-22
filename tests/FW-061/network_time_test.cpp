@@ -194,10 +194,6 @@ TEST_CASE("an abort whose drain ends late times out") {
 }
 
 TEST_CASE("a connect without memory for its stream fails without ending the process") {
-    if (!kReplacesNew) {
-        MESSAGE("not measured with this sanitizer runtime");
-        return;
-    }
     TestPki pki(21);
     Link link(pki);
     link.connects.all.reserve(16);

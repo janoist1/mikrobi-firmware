@@ -60,6 +60,10 @@ if(BUILD_TESTING)
     set(platform_tests "${repo}/tests/FW-061")
     add_library(platform_test_main STATIC "${platform_tests}/allocation.cpp" "${platform_tests}/main.cpp")
     target_include_directories(platform_test_main SYSTEM PRIVATE "${repo}/third_party/doctest")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND MIKROBI_SANITIZER STREQUAL "thread")
+        target_compile_definitions(platform_test_main PRIVATE MIKROBI_TEST_WRAPS_NEW)
+        target_link_options(platform_test_main INTERFACE "LINKER:--wrap=_Znwm,--wrap=_ZnwmRKSt9nothrow_t")
+    endif()
     add_executable(platform_test "${platform_tests}/allocation_test.cpp" "${platform_tests}/ble_test.cpp" "${platform_tests}/commit_test.cpp"
                                  "${platform_tests}/contract_test.cpp" "${platform_tests}/core_test.cpp"
                                  "${platform_tests}/doubles_test.cpp"
