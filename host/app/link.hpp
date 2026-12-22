@@ -1,0 +1,196 @@
+#ifndef MIKROBI_HOST_APP_LINK_HPP
+#define MIKROBI_HOST_APP_LINK_HPP
+
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <optional>
+#include <string>
+#include <variant>
+
+#include "events.hpp"
+#include "line.hpp"
+#include "media.hpp"
+#include "mikrobi/session/turn.hpp"
+#include "mikrobi/wss/client.hpp"
+
+namespace mikrobi::app {
+
+// The only class that knows the socket client (FW-017) and the turn owner (FW-020). A change of
+// either header stops here.
+//
+// Order inside one poll:
+//  1. The client polls. Its hooks run here. A completed cancel or cancelled is dispatched before
+//     any message that was delivered after it. Fences and mutes take effect at once, but nothing
+//     is written, because the hooks must not call back into the client.
+//  2. The remaining completed writes, then transport loss, then the turn timer.
+//  3. The outbox moves to the client, first in, first out. A nonempty outbox blocks the turn.
+//  4. Playback, the queued start and the upload run while the writer has room.
+class Link final : private wss::Session, private session::Speaker {
+  public:
+    struct Config {
+        hal::TlsEndpoint endpoint;
+        std::string bearer;
+        std::string build = "sim";
+        wire::Durations up_ms{{20, 60}, 2};
+        wire::Durations down_ms{{20, 60}, 2};
+        bool resume = true;  // Offer the previous session after a reconnect.
+        bool follow = true;  // Reopen the microphone when the server asks to listen.
+        bool manual = false; // Push to talk: only the user or a timeout ends the capture.
+    };
+    // Fill with unpredictable bytes. A scenario may inject a seeded generator.
+    using Random = std::function<bool(std::uint8_t *, std::size_t)>;
+
+    struct Ports {
+        hal::Network &network;
+        const hal::MonotonicClock &clock;
+        Media &media;
+        Observer &observer;
+        wss::Slot tx;
+        wss::Slot rx;
+    };
+    Link(const Ports &ports, Config config, Random random);
+    ~Link() override = default;
+
+    void start() noexcept { client_.start(); }
+    void poll() noexcept;
+    // Cancel a live turn, say goodbye and close. Poll until closed.
+    void stop() noexcept;
+    bool closed() const noexcept;
+    // Lose the connection on purpose. The client reconnects on its own.
+    void drop() noexcept;
+
+    // The talk button. Opens a turn, ends the capture or interrupts the reply.
+    void talk() noexcept;
+    void finish() noexcept;
+    void cancel() noexcept;
+    // An injected wake. It never comes from a detector, whatever source the scenario names.
+    bool wake(session::Detector source, bool greeting) noexcept;
+
+    bool online() const noexcept { return turn_.state().online; }
+    bool denied() const noexcept { return client_.state() == wss::State::denied; }
+    const session::State &state() const noexcept { return turn_.state(); }
+    std::uint64_t next_due() const noexcept;
+
+    struct Counts {
+        std::uint32_t sessions{}, resumed{}, disconnects{}, completed{}, settled_cancels{};
+        std::uint32_t cancels{}, peer_cancels{}, uploads{}, packets_up{}, packets_down{};
+        std::uint32_t transcripts{}, scripted_wakes{}, withdrawn_opens{}, aborts{}, recoverable{};
+        std::uint32_t last_close{}; // The code of the last close that the robot decided.
+    };
+    const Counts &counts() const noexcept { return counts_; }
+    const wss::Counts &transport() const noexcept { return client_.counts(); }
+
+  private:
+    static constexpr unsigned control_slots = 2; // Of the client, besides the frame being sent.
+    struct Message {
+        wss::Kind kind{};
+        std::uint32_t turn{}, stream{};
+        std::uint64_t detected_us{};
+        std::string text;
+    };
+
+    using Wish = std::variant<session::Start, session::Wake>;
+    enum class Pace : std::uint8_t { none, silence, sound }; // What the turn is waiting for.
+
+    // wss::Session
+    bool random(std::uint8_t *out, std::size_t length) noexcept override;
+    wss::Bytes bearer() noexcept override { return config_.bearer; }
+    void handshake_power(bool) noexcept override {}
+    wss::Bytes hello() noexcept override;
+    wss::Decision before_hello(wss::Bytes bytes) noexcept override;
+    void turn_open(wss::Time socket, std::uint32_t turn, wss::OpenResult result) noexcept override;
+    void stream_open(wss::Time socket, std::uint32_t turn, std::uint32_t stream,
+                     wss::OpenResult result) noexcept override;
+    wss::Decision message(bool binary, wss::Bytes bytes) noexcept override;
+    // session::Speaker
+    session::Count mute(session::Tag output, session::Count reported) noexcept override;
+
+    std::uint64_t now() const noexcept { return clock_.now().us; }
+    void note(const char *name, std::uint32_t turn = 0, std::uint32_t stream = 0,
+              std::int64_t value = 0) noexcept;
+    wss::Decision negotiate(bool binary, wss::Bytes bytes) noexcept;
+    wss::Decision confirm(const wire::Event &event, const wire::Ack &ack) noexcept;
+    static wss::Decision terminal(const wire::Event &event) noexcept;
+    void control(wss::Bytes bytes, std::uint64_t at) noexcept;
+    void media_end(const wire::Event &event, std::uint64_t at) noexcept;
+    void packet(wss::Bytes bytes, std::uint64_t at) noexcept;
+
+    session::Result step(const session::Input &input, std::uint64_t detected_us,
+                         const wire::Event *event = nullptr) noexcept;
+    session::Result step(const session::Input &input) noexcept { return step(input, now()); }
+    void apply(const session::Action &action, const wire::Event *event) noexcept;
+    void apply_open(const session::Action &action) noexcept;
+    void apply_upload(const session::Action &action) noexcept;
+    void apply_stop(const session::Action &action) noexcept;
+    void apply_withdraw(const session::Action &action) noexcept;
+    void apply_reply(const session::Action &action, const wire::Event *event) noexcept;
+    void apply_control(const session::Action &action) noexcept;
+    template <class Detail> void session_error(const Detail &detail) noexcept;
+    void ended() noexcept;
+    void abort_turn(session::Cause cause, std::uint64_t detected_us) noexcept;
+
+    void send(wss::Kind kind, const wire::Event &event) noexcept;
+    void flush() noexcept;
+    bool submit(const Message &item) noexcept;
+    void purge(std::uint32_t turn, bool upload_only) noexcept;
+    void settle_writes(std::uint64_t order) noexcept;
+    void watch_transport() noexcept;
+    void lose(std::uint64_t detected_us) noexcept;
+    void settle_abort() noexcept;
+    bool offer(const Wish &wish) noexcept;
+    void offer_wanted() noexcept;
+    void playback() noexcept;
+    void open_capture() noexcept;
+    void capture() noexcept;
+    static Pace pace_of(session::Phase phase) noexcept;
+    void watch_progress() noexcept;
+    bool writable() const noexcept;
+
+    const hal::MonotonicClock &clock_;
+    Media &media_;
+    Observer &observer_;
+    const Config config_;
+    const Random random_;
+    Line line_;
+    wss::Client client_;
+    session::Turn turn_{*this};
+    wire::Codec codec_;
+    wire::Streams streams_{wire::Sender::device};
+    Counts counts_;
+
+    // Negotiation. The names in caps_ point at the literals of the offer.
+    wire::Hello offer_;
+    std::string text_ = std::string(wire::text_limit, '\0');
+    std::string sid_, previous_sid_;
+    std::uint32_t previous_turn_ = 0;
+    wire::Names caps_;
+
+    // One message or intent.
+    std::uint64_t detected_us_ = 0;
+    std::optional<session::Cause> fault_;
+    std::optional<wire::Status> violation_;
+    std::optional<session::Tag> advice_;
+    std::optional<std::uint32_t> close_;
+    bool receive_ = false;
+    wss::Decision decision_;
+
+    std::optional<Wish> wanted_; // A start that waits for the last turn to settle.
+    std::deque<Message> outbox_;
+    session::Tag cancel_tag_, cancelled_tag_;
+    bool blocked_ = false;
+    bool queued_ = false; // The client has work that it has not polled yet.
+    bool abort_ = false;
+    std::uint64_t abort_us_ = 0;
+
+    Upload packet_;
+    std::optional<std::uint32_t> opening_; // An open capture that the turn has not taken yet.
+    bool limit_ = false;
+    Pace pace_ = Pace::none;
+    std::uint64_t pace_us_ = 0;
+    std::optional<std::uint64_t> stopping_us_;
+};
+
+} // namespace mikrobi::app
+
+#endif

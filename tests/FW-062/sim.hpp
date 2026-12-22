@@ -1,0 +1,152 @@
+#ifndef MIKROBI_TESTS_FW062_SIM_HPP
+#define MIKROBI_TESTS_FW062_SIM_HPP
+
+#include <doctest.h>
+
+#include <chrono>
+#include <memory>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "clocks.hpp"
+#include "memory_network.hpp"
+#include "robot.hpp"
+
+namespace mikrobi::test {
+
+class SilentFace final : public app::Face {
+  public:
+    void show(app::Expression expression, std::string_view) noexcept override {
+        shown.push_back(expression);
+    }
+    void poll() noexcept override {}
+    bool close() noexcept override { return true; }
+    std::vector<app::Expression> shown;
+};
+
+inline app::Clip tone(unsigned ms) {
+    app::Clip clip(std::size_t{16} * ms);
+    for (std::size_t i = 0; i < clip.size(); ++i) {
+        clip[i] = static_cast<std::int16_t>((i / 20) % 2 ? 9000 : -9000); // 400 Hz square.
+    }
+    return clip;
+}
+
+inline app::Link::Random seeded(std::uint32_t seed) {
+    return [engine = std::minstd_rand(seed)](std::uint8_t *out, std::size_t size) mutable {
+        for (std::size_t i = 0; i < size; ++i) {
+            out[i] = static_cast<std::uint8_t>(engine() >> 8U);
+        }
+        return true;
+    };
+}
+
+struct Setup {
+    Plan plan{};
+    std::string script{}; // Empty for a test that drives the robot itself.
+    app::Link::Config link{};
+    std::uint32_t seed = 7;
+};
+
+// One robot against one synthetic server. Virtual time moves a millisecond per pass. In real time
+// the same passes follow the host clock.
+template <class Clock> struct Sim {
+    explicit Sim(Setup setup) : server(setup.plan) {
+        const std::string name = "sim.localhost";
+        std::copy(name.begin(), name.end(), setup.link.endpoint.host.begin());
+        setup.link.endpoint.port = 8443;
+        setup.link.bearer = "synthetic";
+        const app::Clips clips{{"tone", std::make_shared<const app::Clip>(tone(600))}};
+        auto scenario = app::parse_scenario(setup.script, clips);
+        REQUIRE(scenario.error_line == 0);
+        app::Robot::Config config;
+        config.link = setup.link;
+        config.steps = std::move(scenario.steps);
+        config.seed = setup.seed;
+        robot = std::make_unique<app::Robot>(
+            app::Robot::Parts{network, clock, track, sink, log, face, &track, slot(0), slot(1)},
+            std::move(config), seeded(setup.seed));
+        robot->start();
+    }
+    ~Sim() {
+        robot->quit();
+        for (int i = 0; i < 2000 && live; ++i) {
+            pass();
+        }
+        CHECK_FALSE(live);
+    }
+
+    wss::Slot slot(std::uint16_t index) {
+        const auto buffer = buffers.buffer(index);
+        return {buffer, buffers.core_data(buffer.handle)};
+    }
+    void pass() {
+        live = robot->poll();
+        if constexpr (std::is_same_v<Clock, host::SteppedClock>) {
+            clock.advance(1000);
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    // False if the time ran out first.
+    template <class Done> bool until(Done done, std::uint64_t ms = 20'000) {
+        const auto end = clock.now().us + ms * 1000;
+        while (!done() && clock.now().us < end) {
+            pass();
+        }
+        return done();
+    }
+    void run(std::uint64_t ms) {
+        until([] { return false; }, ms);
+    }
+    bool finish(std::uint64_t ms = 60'000) {
+        return until([this] { return !live; }, ms);
+    }
+    bool reaches(session::Phase phase) {
+        return until([this, phase] { return robot->link().state().phase == phase; });
+    }
+    bool online() {
+        return until([this] { return robot->link().online(); });
+    }
+    // Ordered names and values that do not depend on when a report happened to be due.
+    std::vector<std::string> events() const {
+        std::vector<std::string> out(log.events.size());
+        std::transform(log.events.begin(), log.events.end(), out.begin(), [](const auto &event) {
+            return std::string(event.name) + " " + std::to_string(event.turn) + " " +
+                   std::to_string(event.stream) + " " + std::to_string(event.value);
+        });
+        return out;
+    }
+    bool saw(const std::string &name) const {
+        return std::any_of(log.events.begin(), log.events.end(),
+                           [&name](const app::Event &event) { return name == event.name; });
+    }
+
+    Clock clock;
+    SyntheticServer server;
+    host::BufferPool buffers{2, 2, wss::send_capacity};
+    MemoryNetwork network{server, buffers, clock};
+    app::Track track;
+    audio::NumericSink sink{24000};
+    app::EventLog log;
+    SilentFace face;
+    std::unique_ptr<app::Robot> robot;
+    bool live = true;
+};
+using VirtualSim = Sim<host::SteppedClock>;
+using RealSim = Sim<host::HostMonotonicClock>;
+
+inline const char *const two_turns = "wait online\n"
+                                     "talk tone\n"
+                                     "wait playing\n"
+                                     "wait idle\n"
+                                     "sleep 100 50\n"
+                                     "wake tone\n"
+                                     "wait playing\n"
+                                     "wait idle\n";
+
+} // namespace mikrobi::test
+
+#endif

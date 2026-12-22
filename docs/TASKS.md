@@ -340,6 +340,8 @@ Port state, engine and raster to the shared C++ core. Drive emotions, sleep, thi
 
 **Own** `host/app/`
 
+**Status** Implemented in W1, see [evidence](evidence/FW-062.md).
+
 Link one portable session, media, wake-event and eyes implementation to the host HAL. Support interactive sound, scripted WAV and no-window modes with selectable loopback server and scenario seed.
 
 - **Accept** Both platforms open a v1 socket, listen, drain and resume against a synthetic peer, then stop cleanly on cancel or disconnect. A scripted wake is labeled and conveys no detector evidence.
