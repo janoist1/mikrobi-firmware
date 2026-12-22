@@ -2,7 +2,6 @@
 
 import hashlib
 import io
-import json
 import os
 import subprocess
 import sys
@@ -11,8 +10,6 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
-
-import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/gates"))
 from dependencies import load, validate_actions, validate_artifacts, validate_installation, validate_terms
@@ -474,30 +471,6 @@ class GatePolicyTest(unittest.TestCase):
             path.write_text("jobs: {fixture: {uses: approved/action@main}}\n")
             with self.assertRaisesRegex(ValueError, "unapproved workflow action"):
                 validate_actions(policy, [path])
-
-    def test_hosted_jobs_cover_the_whole_gate(self):
-        text = (ROOT / ".github/workflows/ci.yml").read_text()
-        workflow = yaml.safe_load(text)
-        self.assertEqual(workflow[True]["push"], {"branches": ["main", "gate/**"]})
-        self.assertEqual(workflow["permissions"], {"contents": "read"})
-        self.assertNotIn("secrets", text)
-        self.assertEqual(list(workflow["jobs"]), ["host"])
-        host = workflow["jobs"]["host"]
-        presets = sorted(p["name"] for p in json.loads(
-            (ROOT / "host/CMakePresets.json").read_text())["configurePresets"] if not p.get("hidden"))
-        self.assertEqual(host["strategy"], {"fail-fast": False, "matrix": {
-            "os": ["macos-15", "ubuntu-24.04"], "preset": presets}})
-        self.assertFalse({"if", "continue-on-error", "permissions"} & set(host))
-        gates = [s for s in host["steps"] if s.get("name") == "Run repository gates"]
-        self.assertEqual(gates, [{"name": "Run repository gates",
-                                  "run": "tools/ci.sh --preset ${{ matrix.preset }}"}])
-        script = (ROOT / "tools/ci.sh").read_text()
-        self.assertIn(f"presets=({' '.join(presets)})\n", script)
-        for arguments in (["--preset", "host"], ["--preset"], ["--preset", ""], ["host-debug"],
-                          ["--preset", "host-debug host-tsan"], ["--fast", "--preset"]):
-            result = subprocess.run(["bash", str(ROOT / "tools/ci.sh"), *arguments],
-                                    capture_output=True, text=True)
-            self.assertEqual(result.returncode, 2, arguments)
 
     def test_missing_disabled_and_skipped_ctest(self):
         build = ROOT / "build"

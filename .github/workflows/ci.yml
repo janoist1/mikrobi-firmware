@@ -46,13 +46,15 @@ jobs:
         run: |
           tools/ci.sh --fast
           read -r archive digest < <(.venv/bin/python tools/gates/toolchain.py --cppcheck-source)
-          printf 'archive=%s\ndigest=%s\n' "$archive" "$digest" >> "$GITHUB_OUTPUT"
+          compiler=$(c++ --version | cksum | cut -d' ' -f1)
+          printf 'archive=%s\ndigest=%s\ncompiler=%s\n' "$archive" "$digest" "$compiler" >> "$GITHUB_OUTPUT"
+      # Only main saves, right after the install and before repository code runs. Branches just read.
       - name: Reuse the cppcheck built from this digest
         id: cache
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/cppcheck
-          key: cppcheck-${{ matrix.os }}-${{ steps.cppcheck.outputs.digest }}
+          key: cppcheck-${{ matrix.os }}-${{ steps.cppcheck.outputs.compiler }}-${{ steps.cppcheck.outputs.digest }}-${{ hashFiles('.github/workflows/ci.yml') }}
       - name: Build and install pinned cppcheck in the runner
         if: steps.cache.outputs.cache-hit != 'true'
         env:
@@ -73,10 +75,26 @@ jobs:
             -DUSE_BUNDLED_TINYXML2=ON
           cmake --build build/cppcheck-tool --parallel 2
           cmake --install build/cppcheck-tool
+      - name: Keep the new cppcheck build for later runs
+        if: github.ref == 'refs/heads/main' && matrix.preset == 'host-debug' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/cppcheck
+          key: cppcheck-${{ matrix.os }}-${{ steps.cppcheck.outputs.compiler }}-${{ steps.cppcheck.outputs.digest }}-${{ hashFiles('.github/workflows/ci.yml') }}
       - name: Put cppcheck on the path
         run: printf '%s\n' "$RUNNER_TEMP/cppcheck/bin" >> "$GITHUB_PATH"
       - name: Run repository gates
         run: tools/ci.sh --preset ${{ matrix.preset }}
+      - name: Require gate evidence
+        run: |
+          for name in run toolchain map ${{ matrix.preset }}; do
+            file=build/gate-evidence/$name.json
+            test -f "$file" && test -s "$file" && test ! -L "$file" || {
+              echo "Missing or invalid gate evidence $file" >&2
+              exit 1
+            }
+          done
+          grep -qx '  "mode": "${{ matrix.preset }}",' build/gate-evidence/run.json
       - name: Archive gate evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

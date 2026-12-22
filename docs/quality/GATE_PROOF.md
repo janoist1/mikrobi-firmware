@@ -73,18 +73,19 @@ A vendor entry may name a `digest_list`, a `sha256sum` file inside the vendor di
 | FW-019 private Opus headers | The compile gate rejected the pinned `opus.h`. `test_opus_headers_are_private_to_the_codec_implementation` failed before the fix. Only `components/opus/codec.cpp` can include that approved header directly. Its two pinned transitive headers pass dependency resolution. Other vendor files, unregistered headers, public headers and consumers remain excluded. |
 | Vendor compile commands | `test_vendor_compile_commands_are_audited` accepts pinned units with the preset flags. It rejects a missing, planted or duplicate unit, missing or disabled sanitizer flags, an ignore list, a response or configuration file, `-Xclang`, `-Xarch` and another compiler. In the real build, removing `-fsanitize` from the vendor target failed the audit. |
 
+Hosted CI runs one job per system and preset. `test_presets_run_every_stage` runs `tools/ci.sh` with stub tools and compares every stage and command of the three `--preset` runs with the full run. The cppcheck build is cached by archive digest, compiler and workflow, and only `main` saves it, before repository code runs.
+
 ## Open items
 
 | Deferred finding | Owner | Suggested task |
 |---|---|---|
 | A raw Clang token can contain text resembling its location terminator | Firmware CI owner | Qualify a token format with unambiguous records and a synthetic location-like token regression. |
 | uv and CPython license and notice records are missing | FW-003 dependency owner | Record bootstrap tool terms and redistribution notices. |
-| Hosted cppcheck rebuilds on every job | Firmware CI owner | Cache the reviewed cppcheck build keyed by archive digest and runner toolchain. |
 | Staged-snapshot coverage is a manual replay | Firmware CI owner | Add a permanent `check_index` partial-staging regression. |
 | Gate self-linting is absent | Firmware CI owner | Pin and qualify Ruff, ShellCheck and actionlint. |
 | The TODO task-ID and 40-line report checks are absent | Firmware CI owner | Implement the two reporting checks from the quality policy. |
 
-The hosted macOS and Ubuntu jobs run on every push to `main`. The sim dialogue, golden media, wire vectors, N-client isolation, stack, actual target maps, packaged size and partition fit remain under their owning tasks. FW-066 owns `.github/workflows/t25s.yml` and qualifies the map parser on both real ESP-IDF profiles. Bench and release measurements are outside FW-049's smoke scope.
+The hosted macOS and Ubuntu jobs run on every push to `main` and to `gate/**` branches. The sim dialogue, golden media, wire vectors, N-client isolation, stack, actual target maps, packaged size and partition fit remain under their owning tasks. FW-066 owns `.github/workflows/t25s.yml` and qualifies the map parser on both real ESP-IDF profiles. Bench and release measurements are outside FW-049's smoke scope.
 
 To undo this pass, restore the gate code, configuration, tests and docs from the owner's pre-pass snapshot. The ignored tool environment and build evidence can be recreated. The replay used no board, app deployment or live service.
 
