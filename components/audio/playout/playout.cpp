@@ -54,7 +54,6 @@ Status Playout::begin(PlaybackStream stream) noexcept {
     padded_ = ended_ = sealed_ = abort_transport_ = false;
     failure_ = Status::ok;
     initial_gaps_ = gaps_ = pool_.underruns();
-    consumed_ = pool_.consumed();
     report_us_ = clock_.now().us;
     MIKROBI_ENSURE(live() && !loans_ && codec_.depth(down) == 0);
     check();
@@ -97,6 +96,7 @@ Status Playout::packet(hal::Generation generation, wire::Header header,
         return fail(result);
     }
     const auto now = clock_.now().us;
+    // The hold for a prime or media_end starts here. Later arrivals never extend it.
     if (played_ == valid_) {
         progress_us_ = now;
     }
@@ -159,8 +159,13 @@ Status Playout::cancel(PlaybackStream stream, hal::MonotonicTime detected) noexc
         MIKROBI_ENSURE(!live() && codec_.depth(down) == 0);
         return poll();
     }
+    if (phase_ == Phase::stopping) {
+        // A local failure can fence between an earlier detection and its cancel.
+        abort_us_ = std::min(abort_us_, detected.us);
+        return abort_status(abort_us_);
+    }
     // A crossed peer cancel can require a new write after local TX has stopped.
-    return abort_status(phase_ == Phase::stopping ? abort_us_ : detected.us);
+    return abort_status(detected.us);
 }
 
 Status Playout::abort_status(std::uint64_t detected_us) noexcept {
@@ -219,6 +224,11 @@ Status Playout::submit() noexcept {
     // The progress watchdog applies to the whole FIFO, not each request's age.
     const auto status = port_.play({op, {{UINT64_MAX}}}, audio, {this, complete});
     if (status == Status::ok) {
+        // An idle device gets its full window from the first block it may play.
+        // Each such restart needs an admitted loan, so it cannot repeat without TX.
+        if (!loans_) {
+            progress_us_ = clock_.now().us;
+        }
         queue_[slot] = {op, n};
         ++loans_;
         submitted_ += n;

@@ -66,15 +66,15 @@ struct Pump final : PlaybackPool, hal::MonotonicClock, opus::Meter {
         return port.counts().host_frames - static_cast<unsigned>(speaker.pending);
     }
 
-    Status send(PlaybackStream to, bool padded = false) {
+    Status send(bool padded = false) {
         const auto toc = static_cast<std::uint8_t>(ms == 60 ? 0x18 : (ms == 40 ? 0x10 : 0x08));
-        const wire::Header header{to.id, accepted, 24 * ms * accepted, padded};
+        const wire::Header header{stream.id, accepted, 24 * ms * accepted, padded};
         ++accepted;
-        return player.packet(to.generation, header, {{toc}, 1});
+        return player.packet(stream.generation, header, {{toc}, 1});
     }
-    void push(unsigned count, PlaybackStream to = stream) {
+    void push(unsigned count) {
         for (unsigned i = 0; i < count; ++i) {
-            REQUIRE(send(to) == Status::ok);
+            REQUIRE(send() == Status::ok);
         }
     }
 
@@ -147,20 +147,60 @@ TEST_CASE("a partial device pull restarts the stall window without a completion"
     CHECK(p.player.poll() == Status::timed_out);
     REQUIRE(p.player.cancelled(stream));
     CHECK(p.player.cancelled(stream)->played == 120);
-    // Samples purged with the old stream are no progress of the next one.
-    REQUIRE(p.player.begin(next) == Status::ok);
-    p.accepted = 0;
-    p.push(2, next);
-    p.advance_to(2499999);
+}
+
+TEST_CASE("media held almost one second still gives the device its full window") {
+    enum class Answer { end, padded_end, packet };
+    for (const auto answer : {Answer::end, Answer::padded_end, Answer::packet}) {
+        for (const unsigned at : {985000U, 995000U, 999999U}) {
+            Pump p;
+            REQUIRE(p.player.begin(stream) == Status::ok);
+            REQUIRE(p.send(answer == Answer::padded_end) == Status::ok);
+            p.advance_to(at);
+            REQUIRE(p.player.poll() == Status::ok);
+            REQUIRE(p.port.state() == State::idle);
+            if (answer == Answer::packet) {
+                p.push(1);
+            } else {
+                const auto samples = answer == Answer::end ? 480U : 479U;
+                REQUIRE(p.player.end(stream, {1, samples}) == Status::ok);
+            }
+            // The first pump hands over a full second for the first render.
+            p.advance_to(1005000);
+            REQUIRE(p.player.poll() == Status::ok);
+            p.advance_to(2004999);
+            REQUIRE(p.player.poll() == Status::ok);
+            p.advance_to(2005000);
+            CHECK(p.player.poll() == Status::timed_out);
+        }
+    }
+}
+
+TEST_CASE("a late media end drains silence queued past the stall window") {
+    Pump p;
+    p.start();
+    for (unsigned at = 10; at <= 1500; at += 10) {
+        p.advance_to(at * 1000);
+        p.speaker.pull(240);
+        REQUIRE(p.player.poll() == Status::ok);
+    }
+    REQUIRE(p.speaker.pending == 240);
+    REQUIRE(p.player.end(stream, {2, 960}) == Status::ok);
     REQUIRE(p.player.poll() == Status::ok);
-    p.advance_to(2500000);
-    CHECK(p.player.poll() == Status::timed_out);
+    CHECK_FALSE(p.player.report()->counts.drained);
+    p.advance_to(1510000);
+    p.speaker.pull(240);
+    REQUIRE(p.player.poll() == Status::ok);
+    const auto drain = p.player.report();
+    REQUIRE(drain);
+    CHECK(drain->counts.drained);
+    CHECK(drain->counts.played == 960);
 }
 
 TEST_CASE("underrun silence cannot hide a missing media end") {
     Pump p;
     p.start();
-    REQUIRE(p.send(stream, true) == Status::ok);
+    REQUIRE(p.send(true) == Status::ok);
     // Speech ends at 40 ms, then the device plays only silence.
     for (unsigned at = 10; at < 1040; at += 10) {
         p.advance_to(at * 1000);
@@ -250,7 +290,7 @@ TEST_CASE("a packet that beats the pump to a dry device needs no silence") {
     CHECK(p.player.cancel(stream, p.now()) == Status::ok);
 }
 
-TEST_CASE("a completed prime resumes before more silence and raises the target once") {
+TEST_CASE("a completed prime resumes before more silence and keeps the target") {
     Pump p;
     p.start();
     p.advance_to(40000);

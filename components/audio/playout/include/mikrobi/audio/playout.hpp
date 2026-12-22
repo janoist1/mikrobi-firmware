@@ -69,8 +69,10 @@ class Playout {
     hal::Status end(PlaybackStream stream, wire::MediaEnd boundary) noexcept;
 
     // Pump every 10 ms independently of the writer, including while reclaiming
-    // cancelled loans. Errors fence locally and require turn cancellation. Take reports
-    // only with writer capacity, discarding uncommitted reports on a fence.
+    // cancelled loans. Errors fence locally and require turn cancellation. A
+    // timed_out from the poll that fences is a media stall, not a transport verdict.
+    // Call cancel, whose result decides about the transport. Take reports only with writer
+    // capacity, discarding uncommitted reports on a fence.
     hal::Status poll() noexcept;
     std::optional<Report> report() noexcept;
 
