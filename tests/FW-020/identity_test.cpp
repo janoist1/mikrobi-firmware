@@ -222,17 +222,21 @@ TEST_CASE("session rejection without a close code changes nothing") {
 
 namespace {
 enum class Opener { wake, notice, button };
-enum class Move { stop, open, resume, commit };
+enum class Move { stop, open, resume, commit, again };
+// A second stop: none, at idle before or after the others, or in the turn that opened.
+enum class Second { none, early, late, live };
 struct Crossing {
     Opener opener{};
     Cause cause{};
     bool stop_last{}, timed{}, stop_saw_turn{}, advice{};
-    std::array<Move, 4> order{Move::stop, Move::open, Move::resume, Move::commit};
+    Second second{};
+    std::array<Move, 5> order{Move::stop, Move::open, Move::resume, Move::commit, Move::again};
 };
 
 // Observe a stop and an opener after the same finished turn at 11 and 12, or the
-// other way round. Then dispatch them in any order around the automatic resume.
-void cross(const Crossing &c) {
+// other way round. Then dispatch them in any order around the automatic resume,
+// settle and offer the opener again. False if the second stop saw no open turn.
+bool cross(const Crossing &c) {
     Device d;
     auto &t = d.turn;
     const auto playing = drained(d);
@@ -242,62 +246,119 @@ void cross(const Crossing &c) {
     const std::optional<Clock> open_us =
         c.timed ? std::optional<Clock>{c.stop_last ? 11 : 12} : std::nullopt;
     Clock now = 20;
-    auto opened = Result::discard;
-    const auto offer = [&] {
-        return c.opener == Opener::wake     ? t.step(++now, Wake{idle, {}, false, open_us})
-               : c.opener == Opener::notice ? t.step(++now, Notice{idle, open_us})
-                                            : t.step(++now, Start{idle, Origin::button, open_us});
+    std::optional<Abort> live;
+    std::optional<Action> cancel;
+    const auto run = [&](const Input &input) {
+        const auto out = t.step(++now, input);
+        for (std::size_t i = 0; i < out.size; ++i) {
+            if (out.items[i].effect == Effect::cancel) {
+                cancel = out.items[i];
+            }
+        }
+        return out.result;
     };
+    const auto offer = [&] {
+        return c.opener == Opener::wake     ? run(Wake{idle, {}, false, open_us})
+               : c.opener == Opener::notice ? run(Notice{idle, open_us})
+                                            : run(Start{idle, Origin::button, open_us});
+    };
+    const auto closed_down = [&] {
+        return t.state().phase == Phase::idle || t.state().phase == Phase::waiting;
+    };
+    auto opened = Result::discard;
     for (const auto move : c.order) {
         if (move == Move::stop) {
-            t.step(++now, Abort{c.stop_saw_turn ? playing : idle, c.cause, stop_us});
+            run(Abort{c.stop_saw_turn ? playing : idle, c.cause, stop_us});
         } else if (move == Move::open) {
-            opened = offer().result;
+            opened = offer();
         } else if (move == Move::resume) {
-            t.step(++now, Start{advice, Origin::resume});
-        } else {
-            t.step(++now, Commit{t.tag(), true});
+            run(Start{advice, Origin::resume});
+        } else if (move == Move::commit) {
+            run(Commit{t.tag(), true});
+        } else if (c.second == Second::live) {
+            if (!live) {
+                return false;
+            }
+            run(*live);
+        } else if (c.second != Second::none) {
+            run(Abort{idle, Cause::shutdown, c.second == Second::early ? 10 : 13});
+        }
+        if (!live && !closed_down() && t.state().phase != Phase::queued) {
+            live = Abort{t.tag(), Cause::shutdown, now};
         }
     }
-    const auto phase = t.state().phase;
-    const bool closed_down = phase == Phase::idle || phase == Phase::waiting;
-    if (c.stop_last || (!c.timed && !c.stop_saw_turn)) {
-        CHECK(closed_down); // The stop is the last word, or could be.
-        return;
-    }
-    if (opened == Result::accept) {
-        CHECK_FALSE(closed_down);
+    // The last word is a stop, or could be.
+    const bool dead = c.stop_last || c.second == Second::late || c.second == Second::live ||
+                      (!c.timed && (!c.stop_saw_turn || c.second == Second::early));
+    if (dead) {
+        CHECK(closed_down());
+    } else if (opened == Result::accept) {
+        CHECK_FALSE(closed_down());
+        return true;
     } else if (c.opener == Opener::button && c.timed) {
         CHECK(opened == Result::retry); // Only the settlement is in the way.
-        CHECK(phase == Phase::waiting);
-        CHECK(offer().result == Result::retry);
+        CHECK(t.state().phase == Phase::waiting);
+        CHECK(offer() == Result::retry);
     }
+    if (t.state().phase == Phase::waiting) {
+        REQUIRE(cancel);
+        ++now;
+        t.step(now, Written{cancel->tag, Effect::cancel, now});
+        d.peer(now, w::Cancelled{}, now);
+        REQUIRE(t.state().phase == Phase::idle);
+    }
+    if (dead) {
+        CHECK(offer() == Result::discard);
+        CHECK(run(Commit{t.tag(), true}) == Result::discard);
+    } else if (c.timed && closed_down()) {
+        CHECK(offer() == Result::accept);
+    }
+    return true;
+}
+
+unsigned cross_all(Crossing c) {
+    unsigned cases = 0;
+    const auto last = c.order.end() - (c.second == Second::none ? 1 : 0);
+    do {
+        unsigned order = 0;
+        for (std::size_t i = 0; i < c.order.size(); ++i) {
+            order = order * 10 + static_cast<unsigned>(c.order[i]);
+        }
+        CAPTURE(order);
+        cases += cross(c) ? 1 : 0;
+    } while (std::next_permutation(c.order.begin(), last));
+    return cases;
 }
 } // namespace
 
 TEST_CASE("session orders stops and openers by observation in every dispatch order") {
-    unsigned cases = 0;
+    unsigned single = 0, twice = 0, live = 0;
     for (const auto opener : {Opener::wake, Opener::notice, Opener::button}) {
-        for (const auto cause : {Cause::button, Cause::superseded, Cause::shutdown}) {
-            for (unsigned bits = 0; bits < 16; ++bits) {
-                Crossing c{opener,          cause,           (bits & 1) != 0,
-                           (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0};
-                if (c.stop_last && c.stop_saw_turn) {
-                    continue; // It saw the turn, so it is older than any idle opener.
-                }
-                do {
-                    CAPTURE(static_cast<int>(opener));
-                    CAPTURE(bits);
-                    CAPTURE(static_cast<int>(c.order[0]) * 1000 +
-                            static_cast<int>(c.order[1]) * 100 + static_cast<int>(c.order[2]) * 10 +
-                            static_cast<int>(c.order[3]));
-                    cross(c);
-                    ++cases;
-                } while (std::next_permutation(c.order.begin(), c.order.end()));
+        for (unsigned bits = 0; bits < 16; ++bits) {
+            Crossing c{opener,          Cause::button,   (bits & 1) != 0,
+                       (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0};
+            if (c.stop_last && c.stop_saw_turn) {
+                continue; // It saw the turn, so it is older than any idle opener.
             }
+            CAPTURE(static_cast<int>(opener));
+            CAPTURE(bits);
+            for (const auto cause : {Cause::button, Cause::superseded, Cause::shutdown}) {
+                c.cause = cause;
+                single += cross_all(c);
+            }
+            c.cause = Cause::button;
+            for (const auto second : {Second::early, Second::late}) {
+                CAPTURE(static_cast<int>(second));
+                c.second = second;
+                twice += cross_all(c);
+            }
+            c.second = Second::live;
+            live += cross_all(c);
         }
     }
-    CHECK(cases == 3 * 3 * 12 * 24);
+    CHECK(single == 2'592);
+    CHECK(twice == 8'640);
+    CHECK(live == 1'386);
 }
 
 TEST_CASE("session keeps the latest of several crossed stops") {

@@ -110,7 +110,7 @@ bool Turn::targets(const Abort &abort) const noexcept {
         return later || key.turn == state_.turn || (turn_.resumed && key.turn == state_.turn - 1);
     }
     // Nothing is open, but advice or openers on their way may be older than the stop.
-    return key.epoch == epoch_ || key.epoch == spared_ ||
+    return key.epoch == epoch_ || (spared_ && key.epoch >= *spared_) ||
            (state_.next == Next::listen && key.turn == state_.turn);
 }
 
@@ -135,7 +135,7 @@ void Turn::interrupt(const Abort &event, Actions &out) noexcept {
         // The stop and openers of this epoch crossed. Only a later one survives.
         spared_ = epoch_++;
         stopped_us_ = detected;
-    } else if (event.tag.epoch == spared_ && detected > stopped_us_) {
+    } else if (spared_ && event.tag.epoch >= *spared_ && detected > stopped_us_) {
         stopped_us_ = detected;
     }
 }
