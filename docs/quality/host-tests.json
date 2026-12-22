@@ -282,7 +282,7 @@
   "host-tsan": [],
   "host-release": [],
   "python": {
-    "minimum": 76,
+    "minimum": 77,
     "suites": [
       "test_gate_policy.GatePolicyTest",
       "test_tidy_cache.TidyCacheTest",

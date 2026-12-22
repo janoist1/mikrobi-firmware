@@ -401,11 +401,19 @@ def header_profile(header, owner, compiled, targets, compilers, override, preset
                                    *sdk, *profile, *cxx_flags])], language
 
 
+def analyzer_files():
+    """Files that identify the analyzer and the system headers. Only macOS pins the headers as one SDK."""
+    if sys.platform != "darwin":
+        return None
+    package = next(TOOL_BIN.parent.glob("lib/python*/site-packages/clang_tidy/data/bin/clang-tidy"))
+    return package, mac_sdk() / "SDKSettings.json"
+
+
 def run_each(commands):
     """Run independent checks a few at a time. Finish all of them, then fail if any failed."""
     def run(job):
-        command, directory, *unit = job
-        entry = tidy_cache.entry(command, *unit, ROOT) if unit else None
+        command, directory, *cached = job
+        entry = tidy_cache.entry(*cached, ROOT) if cached else None
         if entry and entry.exists():
             return subprocess.CompletedProcess(command, 0, "")
         result = subprocess.run(command, cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -442,7 +450,7 @@ def analysis(database, preset):
     edges = portable_edges()
     compilers = {var: selected_compiler(os.environ[var]) for var in ("CC", "CXX")}
     tidy = [TOOL_BIN / "clang-tidy", f"--config-file={ROOT / '.clang-tidy'}", "--warnings-as-errors=*"]
-    lint = []
+    lint, files, tools = [], [ROOT / path for path in git_paths()], analyzer_files()
     for path, item in compiled.items():
         language = "c" if path.suffix == ".c" else "c++"
         if Path(item.command[0]).resolve() != compilers["CC" if language == "c" else "CXX"]:
@@ -450,7 +458,7 @@ def analysis(database, preset):
         check_flags(item, expected[path], preset, system_dirs)
         if expected[path] == "portable":
             check_portable(item, language, headers, edges)
-        lint.append(([*tidy, "-p", database.parent, path], ROOT, item))
+        lint.append(([*tidy, "-p", database.parent, path], ROOT, [*item.command, *tidy], path, files, tools))
     overrides = policy.get("header_languages", {})
     for source in sources:
         if source.path.suffix.lower() in TUS or source.category not in {"portable", "host-platform"}:
@@ -466,8 +474,8 @@ def analysis(database, preset):
                 for directive in directives(header, item.command[0], lang):
                     check_pragma(header, directive)
             if header.suffix.lower() in HEADERS:
-                lint.append(([*tidy, header, "--", "-x", f"{lang}-header", *item.command[1:]], item.directory,
-                             Compile(header, item.directory, [item.command[0], "-x", f"{lang}-header", *item.command[1:]])))
+                command = [*tidy, header, "--", "-x", f"{lang}-header", *item.command[1:]]
+                lint.append((command, item.directory, command, header, files, tools))
     if overrides:
         raise ValueError("unused header language overrides")
     graph = json.loads(subprocess.check_output([TOOL_BIN / "ninja", "-t", "compdb"], cwd=database.parent))

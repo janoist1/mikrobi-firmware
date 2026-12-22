@@ -1,59 +1,84 @@
-"""Skip clang-tidy for inputs it already passed. Opt-in through MIKROBI_TIDY_CACHE (a local directory).
+"""Skip clang-tidy for inputs it already passed. Opt-in through MIKROBI_TIDY_CACHE, never under CI.
 
-The key covers everything the analysis reads: the preprocessed input with comments, line markers
-and macro definitions, the analysis arguments, the configuration and the analyzer binary. Only clean
-results are remembered. Hosted CI leaves the variable unset and always analyzes every file.
+The key covers raw bytes, never preprocessed text: macro provenance and inactive branches change
+diagnostics too. It holds the source, every repository file that any include in it could name in any
+branch, the arguments, the configuration, the SDK and the analyzer binary. Only clean results are kept.
 """
 import hashlib
 import os
-import subprocess
+import re
 from functools import cache
 from pathlib import Path
 
-DEPENDENCY_FLAGS = {"-MD", "-MMD"}
-DEPENDENCY_VALUES = {"-MF", "-MT", "-MQ", "-o"}
+# Matches every place a file name can enter, including inactive branches and __has_include.
+NAMED = re.compile(rb'(?:include|include_next|import|embed|has_embed|has_include|has_include_next)(?:__)?\s*\(?\s*(["<])([^">\n]+)[">]')
+# A computed include, a trigraph or a spliced directive cannot be followed by the pattern above.
+OPAQUE = re.compile(rb'(?:#|%:)\s*(?:include|include_next|import|embed)\s+[^"<\s]|\?\?=|include[^\n]*\\\n|\\\r?\n[^\n]*include')
 
 
 def directory():
     value = os.environ.get("MIKROBI_TIDY_CACHE")
-    return Path(value) if value else None
+    return Path(value) if value and not (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")) else None
+
+
+@cache
+def file_bytes(path):
+    return Path(path).read_bytes()
 
 
 @cache
 def file_digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    return hashlib.sha256(file_bytes(path)).digest()
 
 
-def preprocess_command(command, source):
-    """Turn one compile command into its preprocessing twin, without output or dependency files."""
-    result, skip = [str(command[0])], False
-    for argument in map(str, command[1:]):
-        if skip:
-            skip = False
-        elif argument in DEPENDENCY_VALUES:
-            skip = True
-        elif argument not in DEPENDENCY_FLAGS | {"-c", str(source)}:
-            result.append(argument)
-    return [*result, "-E", "-C", "-dD", str(source)]
+def reachable(source, files, vendor):
+    """Return the source and every known file an include could reach, or None if one cannot be followed.
+
+    Reviewed vendor files may name absent optional headers: one that appears later becomes an input.
+    Their computed includes make every repository header an input.
+    """
+    by_name = {}
+    for path in files:
+        by_name.setdefault(path.name, []).append(path)
+    headers = [path for path in files if path.suffix in {".h", ".hh", ".hpp", ".inc", ".inl"}]
+    found, pending = {source}, [source]
+    while pending:
+        path = pending.pop()
+        text, reviewed, candidates = file_bytes(path), path.is_relative_to(vendor), []
+        if OPAQUE.search(text):
+            if not reviewed:
+                return None
+            candidates += headers
+        for quote, name in NAMED.findall(text):
+            # Any file with this name counts. Search paths can only narrow the choice.
+            named = by_name.get(name.decode(errors="replace").rsplit("/", 1)[-1], [])
+            if quote == b'"' and not named and not reviewed:
+                return None
+            candidates += named
+        pending += set(candidates) - found
+        found.update(candidates)
+    return sorted(found)
 
 
-def entry(tidy, unit, root):
-    """Return where a clean result of this exact input is remembered, or None without a usable key."""
-    store = directory()
-    if store is None:
-        return None
-    command = preprocess_command(unit.command, unit.path)
-    run = subprocess.run(command, cwd=unit.directory, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    if run.returncode or run.stderr:
+def entry(command, source, files, tools, root):
+    """Return where a clean result of this exact input is remembered, or None if it has no sound key."""
+    store = directory() if tools else None
+    inputs = reachable(source, files, root / "third_party") if store else None
+    if inputs is None:
         return None
     digest = hashlib.sha256()
-    # The macro dump carries the compiler version, so the analyzer and its configuration complete the key.
-    tools = [file_digest(Path(tidy[0]).resolve()), file_digest(root / ".clang-tidy")]
-    for part in (*tools, *tidy, *command, run.stdout):
-        data = part if isinstance(part, bytes) else str(part).encode()
-        # Worktrees of one repository share results, their location is not an input.
-        data = data.replace(str(root).encode(), b"<root>")
-        digest.update(len(data).to_bytes(8, "big") + data)
+    place = str(root)
+    if any(b"__FILE__" in file_bytes(path) for path in inputs):
+        digest.update(place.encode())
+    header_filter = re.search(rb"HeaderFilterRegex: '([^']+)'", file_bytes(root / ".clang-tidy"))
+    parts = [str(bool(header_filter and re.search(header_filter[1].decode(), place + "/"))).encode()]
+    # Worktrees of one repository share results. Only argument and file names are made relative.
+    parts += [str(part).replace(place, "<root>").encode() for part in command]
+    for path in inputs:
+        parts += [str(path).replace(place, "<root>").encode(), file_digest(path)]
+    parts += [file_digest(tool) for tool in (*tools, root / ".clang-tidy")]
+    for part in parts:
+        digest.update(len(part).to_bytes(8, "big") + part)
     return store / digest.hexdigest()
 
 
