@@ -1,0 +1,239 @@
+#pragma once
+
+#include "mikrobi/wire/streams.hpp"
+
+namespace mikrobi::session {
+using wire::Clock;
+using wire::Count;
+
+// Single control owner, one instance per robot for its process lifetime.
+// Offline is independent of the local idle/wake monitor. Only a confirmed
+// socket can open turns. Its increasing generation names its unique sid,
+// including on callbacks where the borrowed wire string is unavailable.
+enum class Phase {
+    idle,
+    queued,
+    reserved,
+    capture,
+    thinking,
+    reply,
+    buffering,
+    playing,
+    draining,
+    waiting
+};
+enum class Origin { button, resume };
+enum class Detector { model_a, model_b, button };
+enum class Next { idle, listen, sleep };
+enum class Result { accept, discard, queued, close };
+struct Tag {
+    Clock generation{};
+    Count turn{}, stream{};
+    Clock token{};
+};
+struct State {
+    Phase phase{};
+    bool online{};
+    Clock generation{}, token{};
+    Count turn{}, upload{}, playback{}, settled{};
+    Next next{};
+    bool invariant() const noexcept;
+};
+
+// Connected.sid is stable until disconnect. All other views expire at step
+// return. Peer is decoded S->D, Packet follows header validation. Feed codec
+// rejection through Rejected. FW-018 Streams owns sample and packet validation.
+// Writer{generation,false} grants synchronous commit for the entire batch.
+// The owner must report blockage before handing us work. While blocked,
+// the machine holds only indexes and small descriptors, never media bytes.
+struct Connected {
+    Clock generation{};
+    wire::Text sid;
+    Count up_ms = 20;
+};
+struct Disconnected {
+    Clock generation{};
+};
+struct Writer {
+    Clock generation{};
+    bool blocked{};
+};
+struct Rejected {
+    Clock generation{};
+    wire::Status status{};
+};
+struct Peer {
+    Clock generation{};
+    const wire::Event &event;
+};
+struct Packet {
+    Clock generation{};
+    wire::Header header;
+};
+struct Tick {};
+struct Start {
+    Origin origin = Origin::button;
+    Tag advice{}; // For resume, the tag of the complete action.
+};
+struct Wake {
+    Detector detector{};
+    bool greeting{};
+};
+struct Notice {};
+struct Commit {
+    Tag tag;
+    bool tail_clear{};
+    bool manual{};
+    Count pre_samples{};
+};
+struct Stop {
+    Tag tag;
+    Count packets{}, samples{};
+    bool limit{};
+};
+enum class Cause { button, superseded, timeout, backpressure, media_gap, shutdown };
+struct Abort {
+    Tag tag;
+    Cause cause{};
+};
+struct Vad {
+    Tag tag;
+    wire::SpeechProgress hint;
+};
+struct Upload {
+    Tag tag;
+    Count slot{};
+};
+struct Play {
+    Tag tag;
+    Count slot{};
+};
+struct Rendered {
+    Tag tag;
+    Count played{};
+};
+struct Report {
+    Tag tag;
+    wire::Playout report;
+};
+using Input = std::variant<Connected, Disconnected, Writer, Rejected, Peer, Packet, Tick, Start,
+                           Wake, Notice, Commit, Stop, Abort, Vad, Upload, Play, Rendered, Report>;
+
+enum class Effect {
+    reserve,
+    greeting,
+    notice,
+    open,
+    upload,
+    hint,
+    stop,
+    withdraw,
+    transcript,
+    begin,
+    retire,
+    receive,
+    cue,
+    play,
+    end,
+    report,
+    call,
+    complete,
+    fence,
+    cancel,
+    cancelled,
+    disconnect,
+    close
+};
+using Detail =
+    std::variant<std::monostate, Count, wire::WakeEvent, wire::ListenOpen, wire::ListenClose,
+                 wire::SpeechProgress, wire::Playout, wire::Cancel, wire::Cancelled>;
+struct Action {
+    Effect effect{};
+    Tag tag;
+    Detail detail{};
+};
+// Consume in order before another step. A slot stays with its pool owner
+// until handoff, withdraw (all unsent upload), fence or disconnect (all).
+// Peer effects authorize use of the current event only. Retire burns a
+// crossed open in Streams without delivering it. Fence MUST synchronously
+// mute, purge, invalidate callbacks and stop owned work before any write.
+// Close carries the transport code (zero for immediate abort).
+struct Actions {
+    Result result = Result::accept;
+    static constexpr std::size_t capacity = 11; // Ten live uploads and their close.
+    std::array<Action, capacity> items{};
+    std::size_t size{};
+    void emit(Action action) noexcept;
+};
+
+// Legal paths (all other local intents are ignored):
+// idle -> queued (button or advised resume) or reserved (wake) -> capture
+// only on a clean commit. Greeting and notice go straight to thinking.
+// capture -> thinking on committed stop or authoritative close, never VAD.
+// thinking -> reply -> buffering -> playing -> draining -> reply. End may
+// precede first play. Only committed drain permits another stream. Only
+// fillers may precede the single answer. thinking/reply -> idle on turn_end.
+// No capture while output is live. Advice never opens a turn.
+// IDs advance only on commit (turn +1, odd up/even down +2), except FEN-5.
+// Withdrawing a queued start consumes only its unique capture token.
+// Abort fences once -> waiting for our ack, peer-only cancel -> idle.
+// Repeats do nothing. Crossed cancels require both answers before reuse.
+// Poll monotonic microseconds at or before each deadline, even when blocked.
+// At equality retire the socket before dispatch: 100 ms from first abort for
+// pending controls, 1 s from cancel commit for the answer. No waits or I/O.
+class Turn {
+  public:
+    static constexpr Clock local_us = 100'000, ack_us = 1'000'000;
+    const State &state() const noexcept { return state_; }
+    // Snapshot when starting work. Preserve unchanged through its callback.
+    // Only capture needs a token. Playback IDs are never given back.
+    Tag tag() const noexcept;
+    Actions step(Clock now, const Input &input) noexcept;
+
+  private:
+    enum class Kind { answer, story, greeting, notice };
+    struct Current {
+        Kind kind{};
+        Count up{}, base{}, latest{}, played{};
+        bool manual{}, final_text{}, answered{}, peer_cancel{}, peer_done{};
+        std::optional<wire::ListenClose> endpoint;
+        Phase crossing{};
+    };
+    State state_;
+    Current turn_;
+    wire::Text sid_;
+    Clock now_{}, abort_at_{}, written_at_{};
+    bool blocked_{}, awaiting_{};
+    Count capacity_{};
+    Origin origin_{};
+    std::array<Action, Actions::capacity> pending_{};
+    std::size_t count_{};
+    bool active() const noexcept;
+    bool output() const noexcept;
+    bool matches(Tag key) const noexcept;
+    bool owns(Count stream) const noexcept;
+    bool expired() const noexcept;
+    void dispatch(const Input &input, Actions &out) noexcept;
+    void start(const Input &input, Actions &out) noexcept;
+    void commit(const Commit &open, Actions &out) noexcept;
+    void local(const Input &input, Actions &out) noexcept;
+    void capture(const Input &input, Actions &out) noexcept;
+    void playback(const Input &input, Actions &out) noexcept;
+    void report(const Report &event, Actions &out) noexcept;
+    void write(Action action, Actions &out) noexcept;
+    void publish(Action action, Actions &out) noexcept;
+    void fence(Actions &out) noexcept;
+    void cancel(wire::Text reason, Actions &out) noexcept;
+    void disconnect(Actions &out, int code) noexcept;
+    void fatal(Actions &out) noexcept;
+    void peer(const wire::Event &event, Actions &out) noexcept;
+    void acknowledge(Count stream, Actions &out) noexcept;
+    void control(const wire::Event &event, Actions &out) noexcept;
+    void endpoint(Count stream, wire::ListenClose close, Actions &out) noexcept;
+    void begin(Count stream, wire::Text role, Actions &out) noexcept;
+    void finish(const wire::TurnEnd &end, Actions &out) noexcept;
+    void retired(const wire::Event &event, Actions &out) noexcept;
+    wire::Text role() const noexcept;
+    bool reply(wire::Text kind) noexcept;
+};
+} // namespace mikrobi::session

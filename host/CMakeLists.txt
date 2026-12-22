@@ -95,6 +95,7 @@ if(BUILD_TESTING)
     target_include_directories(harness_test PRIVATE "${repo}/tests" "${harness}")
     target_include_directories(harness_test SYSTEM PRIVATE "${repo}/third_party/doctest")
     target_link_libraries(harness_test PRIVATE host_platform platform_test_main Threads::Threads)
+    register_session_tests()
     doctest_discover_tests(harness_test TEST_PREFIX "harness::" PROPERTIES TIMEOUT 5)
 
     # These cases open loopback sockets, which some sandboxes forbid.

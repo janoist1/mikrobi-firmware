@@ -8,6 +8,8 @@ components/net/wss/frames.cpp
 components/net/wss/upgrade.cpp
 components/opus/codec.cpp
 components/resources/lease_owner.cpp
+components/session/state/peer.cpp
+components/session/state/turn.cpp
 components/store/record.cpp
 components/store/store.cpp
 components/ui/boot/boot.cpp

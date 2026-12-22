@@ -276,6 +276,8 @@ Use the portable audio HAL for bounded encode and decode, VBR cap, reset and pri
 
 **Own** `components/session/state/`
 
+**Status** Implemented in W1, see [evidence](evidence/FW-020.md).
+
 Implement event transitions, greeting vs ordinary capture, turn/stream fencing, button abort, resume and independent cloud status.
 
 - **Accept** Duplicate closes and late callbacks cannot play prior PCM or reopen listening. Cancellation invalidates IDs and stops local media within 100 ms of local receipt or detection, including crossed cancels and wedged writes. Reject overlapping capture and playback.
