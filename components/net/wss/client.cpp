@@ -1,0 +1,406 @@
+#include "mikrobi/wss/client.hpp"
+#include "mikrobi/contract/contract.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <type_traits>
+
+namespace mikrobi::wss {
+using hal::Status;
+namespace {
+using detail::abort_budget;
+using detail::plus;
+using detail::write_budget;
+bool live(State state) {
+    return state == State::connecting || state == State::upgrading || state == State::hello ||
+           state == State::ready || state == State::closing;
+}
+bool urgent(Kind kind) { return kind == Kind::cancel || kind == Kind::cancelled; }
+} // namespace
+
+Client::Client(hal::Network &net, const hal::MonotonicClock &clock, Session &session,
+               const hal::TlsEndpoint &endpoint, Slot tx, Slot rx) noexcept
+    : net_(net), clock_(clock), session_(session), endpoint_(endpoint), tx_(tx), rx_(rx) {
+    MIKROBI_REQUIRE(tx.data && rx.data && !(tx.buffer.handle == rx.buffer.handle));
+    MIKROBI_REQUIRE(tx.buffer.bytes >= send_capacity && rx.buffer.bytes);
+}
+Client::~Client() { MIKROBI_REQUIRE(!live(state_) && state_ != State::draining); }
+
+template <class T> hal::Receiver<T> Client::Pending<T>::arm(hal::Operation operation) noexcept {
+    MIKROBI_REQUIRE(!busy && !done);
+    id = operation;
+    busy = true;
+    return {this, [](void *context, const T &event) noexcept {
+                auto &pending = *static_cast<Pending *>(context);
+                const hal::Completion &result = [](const T &record) -> const hal::Completion & {
+                    if constexpr (std::is_same_v<T, hal::Completion>) {
+                        return record;
+                    } else {
+                        return record.result;
+                    }
+                }(event);
+                if (pending.busy && result.operation == pending.id) {
+                    pending.value = event;
+                    pending.busy = false;
+                    pending.done = true;
+                }
+            }};
+}
+
+hal::Request Client::request(Time deadline) noexcept {
+    MIKROBI_REQUIRE(sequence_ < UINT64_MAX);
+    return {{{generation_}, ++sequence_}, {{deadline}}};
+}
+
+void Client::start() noexcept {
+    if (state_ == State::off) {
+        state_ = State::waiting;
+    }
+}
+void Client::stop() noexcept {
+    if (live(state_)) {
+        retire(State::off, clock_.now().us);
+    } else if (state_ == State::draining) {
+        next_ = State::off;
+    } else {
+        state_ = State::off;
+    }
+}
+void Client::abort(Time socket_id, Time detected) noexcept {
+    if (socket_id == generation_ && live(state_)) {
+        detected = std::min(detected, clock_.now().us);
+        retire(state_ == State::closing ? next_ : State::waiting, detected, delay_);
+    }
+}
+void Client::power(bool hold) noexcept {
+    if (power_held_ != hold) {
+        power_held_ = hold;
+        session_.handshake_power(hold);
+    }
+}
+
+void Client::connect() noexcept {
+    MIKROBI_REQUIRE(state_ == State::waiting && generation_ <= UINT64_MAX - 3);
+    generation_ = generation_ ? generation_ + 2 : 1;
+    sequence_ = 0;
+    state_ = State::connecting;
+    hello_sent_ = ending_ = reply_ = false;
+    pong_due_ = reply_due_ = delay_ = fenced_turn_ = order_ = response_size_ = 0;
+    sending_ = Kind::control;
+    packet_cap_ = packet_limit;
+    decoder_.reset();
+    power(true);
+    phase_due_ = plus(clock_.now().us, 10'000'000);
+    auto r = request(phase_due_);
+    auto status = net_.connect(r, endpoint_, connection_.arm(r.operation));
+    if (status != Status::ok) {
+        connection_ = {};
+        fail(status);
+    }
+}
+
+void Client::fail(Status status) noexcept {
+    const bool denied = status == Status::verification_failed || status == Status::unsupported ||
+                        status == Status::invalid;
+    retire(state_ == State::closing ? next_
+           : denied                 ? State::denied
+                                    : State::waiting,
+           clock_.now().us, delay_);
+}
+
+void Client::retire(State next, Time detected, Time delay) noexcept {
+    MIKROBI_REQUIRE(live(state_));
+    state_ = State::draining;
+    next_ = next;
+    queue_ = {};
+    const hal::Generation through{generation_};
+    net_.cancel(through);
+    abort_due_ = plus(detected, abort_budget);
+    hal::Request r{{{generation_ + 1}, 1}, {{abort_due_}}};
+    if (clock_.now().us >= abort_due_ ||
+        net_.abort(r, through, fence_.arm(r.operation)) != Status::ok) {
+        fence_ = {};
+        ++counts_.abort_failures;
+    }
+    power(false);
+    if (next == State::waiting) {
+        std::uint32_t random{};
+        if (!session_.random(reinterpret_cast<std::uint8_t *>(&random), sizeof(random))) {
+            next_ = State::denied;
+        } else {
+            const Time jitter = window_ / 2 + random % (window_ / 2 + 1);
+            retry_ = plus(clock_.now().us, std::max(delay, jitter));
+            window_ = std::min<Time>(30'000'000, window_ * 2);
+        }
+    }
+    MIKROBI_ENSURE(!power_held_ && state_ == State::draining);
+}
+
+void Client::clear_tx() noexcept {
+    MIKROBI_REQUIRE(!writing_.busy);
+    std::fill_n(tx_.data, send_capacity, 0);
+    unsent_ = 0;
+}
+void Client::drain() noexcept {
+    if (connection_.busy || writing_.busy || reading_.busy || fence_.busy) {
+        return;
+    }
+    if (fence_.done && (fence_.value.status != Status::ok || clock_.now().us >= abort_due_)) {
+        ++counts_.abort_failures;
+    }
+    connection_ = {};
+    reading_ = {};
+    writing_ = {};
+    fence_ = {};
+    clear_tx();
+    state_ = next_;
+    MIKROBI_ENSURE(!live(state_));
+}
+
+void Client::check_time() noexcept {
+    const auto now = clock_.now().us;
+    if (state_ == State::closing) {
+        if (now >= write_due_) {
+            retire(next_, now, delay_);
+        }
+        return;
+    }
+    if (!live(state_)) {
+        return;
+    }
+    if (reply_due_ && now >= reply_due_) {
+        retire(State::waiting, reply_due_ - abort_budget);
+        return;
+    }
+    if ((state_ != State::ready && now >= phase_due_) || (pong_due_ && now >= pong_due_) ||
+        (unsent_ && now >= write_due_)) {
+        retire(State::waiting, unsent_ && urgent(sending_) ? write_due_ - abort_budget : now);
+        return;
+    }
+    auto expired = std::find_if(queue_.begin(), queue_.end(), [now](const Item &item) {
+        return item.order && item.due && now >= item.due;
+    });
+    if (expired != queue_.end()) {
+        retire(State::waiting, expired->due - abort_budget);
+    }
+}
+
+void Client::poll() noexcept {
+    check_time();
+    net_.poll();
+    check_time();
+    if (state_ == State::draining) {
+        drain();
+    }
+    if (state_ == State::waiting && clock_.now().us >= retry_) {
+        connect();
+        return;
+    }
+    if (!live(state_)) {
+        return;
+    }
+    completions();
+    check_time();
+    if (!live(state_) || state_ == State::connecting) {
+        return;
+    }
+    if (!unsent_ && (state_ == State::ready || state_ == State::hello)) {
+        write_next();
+    }
+    if (unsent_ && !writing_.busy && live(state_)) {
+        send();
+    }
+    if (!reading_.busy && (state_ == State::ready || state_ == State::hello ||
+                           (state_ == State::upgrading && !unsent_))) {
+        receive();
+    }
+    MIKROBI_INVARIANT(!writing_.busy || unsent_);
+}
+
+void Client::completions() noexcept {
+    if (connection_.done) {
+        connection_.done = false;
+        connected();
+    }
+    // A peer may send a final policy close and disconnect in the same
+    // poll. Preserve that verdict even when our concurrent write failed.
+    if (writing_.done && writing_.value.result.status == Status::ok) {
+        writing_.done = false;
+        sent();
+    }
+    if (reading_.done &&
+        (state_ == State::ready || state_ == State::hello || state_ == State::upgrading)) {
+        reading_.done = false;
+        input();
+    }
+    if (writing_.done && live(state_)) {
+        writing_.done = false;
+        fail(writing_.value.result.status);
+    }
+}
+
+void Client::receive() noexcept {
+    auto r = request(UINT64_MAX);
+    auto buffer = rx_.buffer;
+    buffer.bytes = std::min<std::uint32_t>(buffer.bytes, text_limit);
+    auto status = net_.receive(r, buffer, reading_.arm(r.operation));
+    if (status != Status::ok) {
+        reading_ = {};
+        fail(status);
+    }
+}
+
+void Client::input() noexcept {
+    const auto &event = reading_.value;
+    if (event.result.status != Status::ok || !(event.buffer == rx_.buffer.handle) ||
+        event.bytes == 0 || event.bytes > rx_.buffer.bytes || event.bytes > text_limit) {
+        fail(event.result.status);
+        return;
+    }
+    idle_ = clock_.now().us;
+    for (std::size_t i = 0; i < event.bytes; ++i) {
+        auto b = rx_.data[i];
+        if (state_ == State::upgrading) {
+            response_[response_size_++] = static_cast<char>(b);
+            if (response_size_ >= 4 &&
+                Bytes(response_.data() + response_size_ - 4, 4) == "\r\n\r\n") {
+                upgrade();
+            } else if (response_size_ == response_.size()) {
+                retire(State::denied, clock_.now().us);
+            }
+        } else {
+            dispatch(decoder_.feed(b, packet_cap_));
+        }
+        if (state_ == State::closing || state_ == State::draining) {
+            break;
+        }
+    }
+}
+
+void Client::send() noexcept {
+    auto r = request(write_due_);
+    auto status = net_.send(r, {tx_.buffer.handle, static_cast<std::uint32_t>(unsent_)},
+                            writing_.arm(r.operation));
+    if (status != Status::ok) {
+        writing_ = {};
+        fail(status);
+    }
+}
+
+void Client::sent() noexcept {
+    const auto &event = writing_.value;
+    if (event.result.status != Status::ok || !(event.buffer == tx_.buffer.handle) || !event.bytes ||
+        event.bytes > unsent_) {
+        fail(event.result.status);
+        return;
+    }
+    idle_ = clock_.now().us;
+    unsent_ -= event.bytes;
+    if (unsent_) {
+        std::memmove(tx_.data, tx_.data + event.bytes, unsent_);
+        return;
+    }
+    if (state_ == State::upgrading) {
+        clear_tx();
+    } else if (state_ == State::hello) {
+        hello_sent_ = true;
+    } else if (state_ == State::closing) {
+        retire(next_, idle_, delay_);
+    } else if (sending_ == Kind::goodbye) {
+        close(1000, State::off);
+    }
+    sending_ = Kind::control;
+}
+
+char *Client::storage(std::size_t index) noexcept {
+    MIKROBI_REQUIRE(index < queue_.size());
+    return index < media_.size() ? media_[index].data() : controls_[index - media_.size()].data();
+}
+
+Status Client::cancel_turn(std::uint32_t turn, Time detected) noexcept {
+    if (turn < fenced_turn_) {
+        return Status::stale;
+    }
+    auto now = clock_.now().us;
+    if (detected > now) {
+        return Status::invalid;
+    }
+    if ((unsent_ && !urgent(sending_)) || now >= plus(detected, abort_budget)) {
+        abort(generation_, detected);
+        return Status::cancelled;
+    }
+    fenced_turn_ = turn;
+    std::replace_if(
+        queue_.begin(), queue_.end(),
+        [turn](const Item &item) { return item.turn == turn && !urgent(item.kind); }, Item{});
+    return Status::ok;
+}
+
+Status Client::enqueue(Time socket_id, Kind kind, Bytes data, std::uint32_t turn,
+                       Time detected) noexcept {
+    if (socket_id != generation_ || state_ != State::ready || ending_) {
+        return Status::stale;
+    }
+    const bool media = kind == Kind::media;
+    if (data.empty() || data.size() > (media ? packet_cap_ : text_limit) ||
+        (!turn && (media || urgent(kind)))) {
+        return Status::invalid;
+    }
+    Time due = 0;
+    if (urgent(kind)) {
+        const auto status = cancel_turn(turn, detected);
+        if (status != Status::ok) {
+            return status;
+        }
+        due = plus(detected, abort_budget);
+        if (kind == Kind::cancelled && reply_due_) {
+            due = std::min(due, reply_due_);
+            reply_due_ = 0;
+        }
+    } else if (turn && turn <= fenced_turn_) {
+        return Status::stale;
+    }
+    for (std::size_t i = 0; i < queue_.size(); ++i) {
+        if (media == (i < media_.size()) && !queue_[i].order) {
+            std::memcpy(storage(i), data.data(), data.size());
+            queue_[i] = {++order_, due, kind, turn, data.size()};
+            ending_ = kind == Kind::goodbye;
+            return Status::ok;
+        }
+    }
+    ++counts_.overflow;
+    if (urgent(kind)) {
+        abort(socket_id, detected);
+    }
+    return Status::busy;
+}
+
+void Client::write_next() noexcept {
+    const auto now = clock_.now().us;
+    auto first = queue_.size();
+    for (std::size_t i = 0; i < queue_.size(); ++i) {
+        const auto &item = queue_[i];
+        if (item.order && (first == queue_.size() || item.order < queue_[first].order)) {
+            first = i;
+        }
+    }
+    if (reply_ && (first == queue_.size() || !urgent(queue_[first].kind))) {
+        reply_ = false;
+        frame(Opcode::pong, {pong_.data(), pong_size_}, plus(now, write_budget));
+    } else if (first != queue_.size()) {
+        const auto item = queue_[first];
+        queue_[first] = {};
+        sending_ = item.kind;
+        frame(item.kind == Kind::media ? Opcode::binary : Opcode::text, {storage(first), item.size},
+              item.due ? item.due : plus(now, write_budget));
+    } else if (state_ == State::ready && !pong_due_ && now - idle_ >= 20'000'000) {
+        if (!session_.random(reinterpret_cast<std::uint8_t *>(challenge_.data()),
+                             challenge_.size())) {
+            retire(State::denied, now);
+            return;
+        }
+        pong_due_ = plus(now, 10'000'000);
+        frame(Opcode::ping, {challenge_.data(), challenge_.size()}, plus(now, write_budget));
+    }
+}
+} // namespace mikrobi::wss

@@ -276,7 +276,27 @@
     "opus::crossed cancels fence held work and leave newer generations alone",
     "opus::independent owners copy inputs and release storage on destruction",
     "opus::full download still validates media and fences without wrap",
-    "opus::steady encode decode and reopen allocate nothing"
+    "opus::steady encode decode and reopen allocate nothing",
+    "wss::upgrade follows validated TLS and confirms hello before media",
+    "wss::missing trust and bad TLS never expose the bearer",
+    "wss::malformed upgrade or injected header fails closed",
+    "wss::hello and TLS deadlines restore handshake power at equality",
+    "wss::only successful TLS classifications count across retries",
+    "wss::media deadline survives prefix writes and expires at 250 ms",
+    "wss::abort fences immediately and drains late loans before reuse",
+    "wss::rejected fence and failed send still retire all work",
+    "wss::jitter grows within bounds and respects admission delay",
+    "wss::policy and version denial stop retries while overload defers",
+    "wss::bounded fragments preserve ping and adjacent messages",
+    "wss::malformed framing UTF8 and aggregate overflow close with exact codes",
+    "wss::one ordered writer reserves controls and rotates masks",
+    "wss::crossed cancels purge turn data and preserve original budget",
+    "wss::idle ping requires a matching timely pong even with traffic",
+    "wss::peer policy close stops and goodbye precedes normal close",
+    "wss::peer cancel fences before the writer selects another frame",
+    "wss::full controls abort and peer ping precedes queued media",
+    "wss::reconnect discards partial frames and clears the upgrade slot",
+    "wss::a simultaneous failed write cannot hide a peer denial"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",
@@ -291,7 +311,8 @@
     "socket_test": "socket::",
     "harness_test": "harness::",
     "tests/FW-018/wire_test": "wire::",
-    "tests/FW-019/opus_test": "opus::"
+    "tests/FW-019/opus_test": "opus::",
+    "tests/FW-017/wss_test": "wss::"
   },
   "host-debug": [],
   "host-tsan": [],

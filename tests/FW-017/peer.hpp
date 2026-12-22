@@ -1,0 +1,281 @@
+#pragma once
+#include "buffer_pool.hpp"
+#include "clocks.hpp"
+#include "mikrobi/wire/event.hpp"
+#include "mikrobi/wss/client.hpp"
+#include <doctest.h>
+
+#include <algorithm>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace fixture {
+using namespace mikrobi;
+using namespace mikrobi::wss;
+using hal::Status;
+inline constexpr Bytes upgrade =
+    "HTTP/1.1 101 Switching Protocols\r\nConnection: keep-alive, UpGrAdE\r\n"
+    "uPgRaDe: WebSocket\r\nSec-WebSocket-Protocol: mikrobi.v1\r\n"
+    "Sec-WebSocket-Accept: Bz3qJYTGdOe8gUSpLosEdiLKDrk=\r\n\r\n";
+inline constexpr Bytes ack =
+    R"({"type":"hello_ack","sid":"s","v":1,"minor":0,"up":20,"down":60,"max_payload":512,)"
+    R"("caps":["half_duplex","cancel","playout"],"utc_ms":0,"resume_state":"fresh"})";
+
+inline std::string packet(unsigned first, Bytes body) {
+    std::string out(1, static_cast<char>(first));
+    if (body.size() >= 126) {
+        out += char(126);
+        out += static_cast<char>(body.size() >> 8);
+    }
+    out += static_cast<char>(body.size());
+    out += body;
+    return out;
+}
+
+struct App final : Session {
+    bool power{}, entropy{true}, negotiated{}, bad_token{};
+    unsigned holds{}, releases{}, tokens{};
+    std::uint8_t seed{};
+    wire::Codec codec;
+    wire::Hello offer{};
+    std::array<char, text_limit> offer_text{};
+    std::vector<std::string> messages;
+    std::string token = std::string(9, 'x');
+
+    void handshake_power(bool hold) noexcept override {
+        power = hold;
+        ++(hold ? holds : releases);
+    }
+    Bytes bearer() noexcept override {
+        ++tokens;
+        return bad_token ? Bytes{"\r\n"} : Bytes{token};
+    }
+    bool random(std::uint8_t *out, std::size_t n) noexcept override {
+        for (std::size_t i = 0; i < n; ++i) {
+            out[i] = static_cast<std::uint8_t>(i + (n == 16 ? 0 : seed));
+        }
+        ++seed;
+        return entropy;
+    }
+    Bytes hello() noexcept override {
+        negotiated = false;
+        offer.board = "sim";
+        offer.build = "test";
+        std::size_t n{};
+        codec.encode(wire::Sender::device, {"sim", {}}, {{}, 0, 0, offer}, offer_text.data(),
+                     offer_text.size(), n);
+        return {offer_text.data(), n};
+    }
+    Decision message(bool binary, Bytes bytes) noexcept override {
+        if (negotiated) {
+            if (!binary && bytes == "cancel") {
+                return {Action::accept, 0, 0, 0, 1};
+            }
+            messages.emplace_back(bytes);
+            return {};
+        }
+        wire::Event event;
+        if (binary ||
+            codec.decode(wire::Sender::server, {}, bytes, event) != wire::Status::accept) {
+            return {Action::deny, 1002};
+        }
+        if (auto *error = std::get_if<wire::Error>(&event.body)) {
+            if (error->code == "overload") {
+                return {Action::retry, 1013, error->retry_ms.value_or(0)};
+            }
+            return {Action::deny, 1008};
+        }
+        auto *profile = std::get_if<wire::Ack>(&event.body);
+        negotiated = profile && wire::confirm(offer, event.sid, *profile) == wire::Status::accept;
+        return negotiated ? Decision{Action::confirmed, 0, 0,
+                                     static_cast<std::uint16_t>(profile->max_payload)}
+                          : Decision{Action::deny, 1002};
+    }
+};
+
+inline hal::TlsEndpoint endpoint() {
+    hal::TlsEndpoint ep;
+    ep.port = 8443;
+    constexpr char dns[] = "fixture.invalid";
+    std::copy_n(dns, sizeof(dns), ep.host.begin());
+    return ep;
+}
+struct Transfer {
+    hal::Request request;
+    hal::Buffer buffer;
+    hal::Receiver<hal::BufferCompletion> receiver;
+};
+
+struct Peer final : hal::Network {
+    host::SteppedClock clock;
+    host::BufferPool pool{1, 2, send_capacity};
+    Transfer tx{}, rx{};
+    hal::Receiver<hal::ConnectResult> tls{};
+    hal::Receiver<hal::Completion> fence{};
+    hal::Request opening{}, closing{};
+    hal::TlsResumption type{};
+    Status write_status{Status::ok}, validation{Status::ok}, admission{Status::ok},
+        abort_result{Status::ok};
+    std::string output, input;
+    bool blocked{}, delay{}, invalid{}, stalled_connect{};
+    Time retired{}, connects{}, aborts{};
+    hal::Operation last{};
+    std::uint32_t chunk = send_capacity;
+
+    Slot slot(std::uint16_t i) {
+        auto b = pool.buffer(i);
+        return {b, pool.core_data(b.handle)};
+    }
+    void check(hal::Operation op) {
+        invalid |= op.generation.value <= retired || op.generation.value < last.generation.value ||
+                   (op.generation.value == last.generation.value && op.sequence <= last.sequence) ||
+                   op.sequence == 0;
+        last = op;
+    }
+    Status connect(hal::Request r, const hal::TlsEndpoint &ep,
+                   hal::Receiver<hal::ConnectResult> done) noexcept override {
+        check(r.operation);
+        invalid |= ep.host != endpoint().host || ep.port != 8443 || tx.receiver.notify ||
+                   rx.receiver.notify || fence.notify;
+        ++connects;
+        opening = r;
+        tls = done;
+        return Status::ok;
+    }
+    Status submit(Transfer &t, const hal::Request &r, hal::Buffer b,
+                  hal::Receiver<hal::BufferCompletion> done) {
+        check(r.operation);
+        if (admission != Status::ok) {
+            return admission;
+        }
+        if (t.receiver.notify || !pool.valid(b) || !pool.acquire(b.handle)) {
+            invalid = true;
+            return Status::busy;
+        }
+        t = {r, b, done};
+        return Status::ok;
+    }
+    Status send(hal::Request r, hal::Buffer b,
+                hal::Receiver<hal::BufferCompletion> done) noexcept override {
+        return submit(tx, r, b, done);
+    }
+    Status receive(hal::Request r, hal::Buffer b,
+                   hal::Receiver<hal::BufferCompletion> done) noexcept override {
+        return submit(rx, r, b, done);
+    }
+    void cancel(hal::Generation through) noexcept override {
+        retired = std::max(retired, through.value);
+    }
+    Status abort(hal::Request r, hal::Generation through,
+                 hal::Receiver<hal::Completion> done) noexcept override {
+        check(r.operation);
+        invalid |= through.value != opening.operation.generation.value ||
+                   through.value >= r.operation.generation.value;
+        ++aborts;
+        closing = r;
+        if (abort_result == Status::ok) {
+            cancel(through);
+            fence = done;
+        }
+        return abort_result;
+    }
+    void advance(Transfer &t, bool sending) {
+        if (!t.receiver.notify) {
+            return;
+        }
+        const auto op = t.request.operation;
+        const bool cancelled = op.generation.value <= retired;
+        if (!cancelled && (sending ? blocked : input.empty())) {
+            return;
+        }
+        auto n = std::min(chunk, t.buffer.bytes);
+        auto *data = reinterpret_cast<char *>(pool.port_data(t.buffer.handle));
+        if (cancelled) {
+            n = 0;
+        } else if (sending) {
+            output.append(data, n);
+        } else {
+            n = static_cast<std::uint32_t>(std::min<std::size_t>(n, input.size()));
+            std::memcpy(data, input.data(), n);
+            input.erase(0, n);
+        }
+        pool.release(t.buffer.handle);
+        auto status = sending ? write_status : Status::ok;
+        t.receiver.notify(t.receiver.context,
+                          {{op, cancelled ? Status::cancelled : status}, t.buffer.handle, n});
+        t = {};
+    }
+    void poll() noexcept override {
+        if (delay) {
+            return;
+        }
+        if (tls.notify && (!stalled_connect || retired >= opening.operation.generation.value)) {
+            tls.notify(tls.context, {{opening.operation, validation}, type});
+            tls = {};
+        }
+        advance(rx, false);
+        advance(tx, true);
+        if (fence.notify) {
+            fence.notify(fence.context, {closing.operation, Status::ok});
+            fence = {};
+        }
+    }
+};
+
+struct Robot {
+    Peer peer;
+    App app;
+    Client client{peer, peer.clock, app, endpoint(), peer.slot(0), peer.slot(1)};
+    ~Robot() {
+        peer.delay = false;
+        client.stop();
+        pump();
+        CHECK_FALSE(peer.invalid);
+        CHECK_FALSE(app.power);
+        CHECK(app.holds == app.releases);
+        CHECK(client.state() == State::off);
+    }
+    void pump(unsigned n = 6) {
+        for (unsigned i = 0; i < n; ++i) {
+            client.poll();
+        }
+    }
+    void step(Time us) {
+        peer.clock.advance(us);
+        pump();
+    }
+    void begin() {
+        client.start();
+        pump();
+    }
+    void ready() {
+        begin();
+        peer.input = upgrade;
+        pump();
+        REQUIRE(client.state() == State::hello);
+        peer.input = packet(129, ack);
+        pump();
+        REQUIRE(client.state() == State::ready);
+        peer.output.clear();
+    }
+    // Return only a boolean to assertions. Never dump a header or message.
+    bool take(unsigned opcode, Bytes expected) {
+        auto &s = peer.output;
+        const auto header = packet(128 + opcode, expected);
+        const std::size_t base = header.size() - expected.size();
+        if (s.size() < header.size() + 4 || s[0] != header[0] ||
+            static_cast<unsigned char>(s[1]) != (128U | static_cast<unsigned char>(header[1])) ||
+            s.compare(2, base - 2, header, 2, base - 2) != 0) {
+            return false;
+        }
+        for (std::size_t i = 0; i < expected.size(); ++i) {
+            if ((s[base + 4 + i] ^ s[base + i % 4]) != expected[i]) {
+                return false;
+            }
+        }
+        s.erase(0, header.size() + 4);
+        return true;
+    }
+};
+} // namespace fixture

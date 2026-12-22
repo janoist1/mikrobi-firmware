@@ -2,6 +2,9 @@ components/audio/history/history.cpp
 components/dsp/front_end.cpp
 components/gate_smoke/gate_smoke.cpp
 components/hal/types.cpp
+components/net/wss/client.cpp
+components/net/wss/frames.cpp
+components/net/wss/upgrade.cpp
 components/opus/codec.cpp
 components/resources/lease_owner.cpp
 components/store/record.cpp

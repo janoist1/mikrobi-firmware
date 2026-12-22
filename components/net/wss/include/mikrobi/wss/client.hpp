@@ -1,0 +1,187 @@
+#pragma once
+
+#include <array>
+#include <string_view>
+
+#include "mikrobi/hal/monotonic_clock.hpp"
+#include "mikrobi/hal/network.hpp"
+
+namespace mikrobi::wss {
+using Bytes = std::string_view;
+using Time = std::uint64_t;
+inline constexpr std::size_t text_limit = 8192, packet_limit = 16 + 1275;
+inline constexpr std::size_t send_capacity = text_limit + 8;
+
+enum class State { off, waiting, connecting, upgrading, hello, ready, closing, draining, denied };
+enum class Action { accept, confirmed, retry, deny };
+struct Decision {
+    Action action{};
+    std::uint16_t close_code{};
+    std::uint32_t retry_ms{};
+    std::uint16_t payload_cap{};
+    // On a validated peer cancel, fence before this poll can write more media.
+    // The session supplies the matching cancelled control after local cleanup.
+    std::uint32_t fence_turn{};
+};
+struct Counts {
+    Time full{}, resumed{}, unknown{}, overflow{}, abort_failures{};
+};
+
+// Bind one authorized endpoint and its runtime bearer together. Provide fresh
+// unpredictable bytes for each call. Hooks are bounded, nonblocking and nonreentrant.
+// Hold the handshake power override until release, restoring the prior setting.
+// hello() returns the current encoded offer. Views survive until the next hook.
+// message() borrows one complete message only for the call. Use FW-018 to
+// decode and confirm against the offer. Only a valid ack returns confirmed.
+// Map policy and unsupported_profile to deny and overload to retry with retry_ms.
+struct Session {
+    virtual ~Session() = default;
+    virtual bool random(std::uint8_t *out, std::size_t length) noexcept = 0;
+    virtual Bytes bearer() noexcept = 0;
+    virtual void handshake_power(bool hold) noexcept = 0;
+    virtual Bytes hello() noexcept = 0;
+    virtual Decision message(bool binary, Bytes bytes) noexcept = 0;
+};
+
+// Two distinct, stable HAL pool mappings dedicated to this owner. Receive
+// requires at least one byte, send requires send_capacity. Neither slot may
+// be accessed during a loan, even after cancellation, until its callback.
+struct Slot {
+    hal::Buffer buffer;
+    std::uint8_t *data{};
+};
+
+namespace detail {
+constexpr Time plus(Time start, Time delta) noexcept {
+    return delta > UINT64_MAX - start ? UINT64_MAX : start + delta;
+}
+inline constexpr Time abort_budget = 100'000, write_budget = 250'000;
+enum class Opcode : std::uint8_t { continuation, text, binary, close = 8, ping, pong };
+struct Frame {
+    Opcode code{};
+    Bytes data{};
+    std::uint16_t error{};
+};
+
+// Feed in order. Only FIN publishes a message. Controls never touch the
+// fragmented payload. After error discard the stream. Returned views last
+// through the current byte only. Reset on each new connection.
+class Decoder {
+  public:
+    Frame feed(std::uint8_t byte, std::size_t binary_limit) noexcept;
+    void reset() noexcept;
+
+  private:
+    Frame length(std::size_t n, std::size_t binary_limit) noexcept;
+    Frame finish() noexcept;
+    std::array<char, text_limit> message_{};
+    std::array<char, 125> control_{};
+    std::size_t used_{}, count_{}, remaining_{};
+    enum class Part { first, size, short_size, long_size, body } part_{};
+    Opcode kind_{}, code_{};
+    bool final_{};
+};
+} // namespace detail
+
+enum class Kind { control, media, cancel, cancelled, goodbye };
+
+// One serialized I/O owner, fresh exclusive Network, provision off stack.
+// start -> waiting -> connecting -> upgrading -> hello -> ready. Every exit
+// from a live attempt drains before retry or shutdown. Only corrected policy
+// can rearm denied. Poll through drain before destruction and at all deadlines.
+// No generation, operation or clock wrap within a port lifetime.
+class Client {
+  public:
+    Client(hal::Network &net, const hal::MonotonicClock &clock, Session &session,
+           const hal::TlsEndpoint &endpoint, Slot tx, Slot rx) noexcept;
+    Client(const Client &) = delete;
+    Client &operator=(const Client &) = delete;
+    ~Client();
+
+    // start is idempotent. Explicitly stop and start after correcting a denial.
+    void start() noexcept;
+    void stop() noexcept;
+    void poll() noexcept;
+    State state() const noexcept { return state_; }
+    Time generation() const noexcept { return generation_; }
+    Time retry_at() const noexcept { return retry_; }
+    const Counts &counts() const noexcept { return counts_; }
+
+    // Only the active generation may abort. Detection and all deadlines are
+    // monotonic microseconds. Fence immediately, never restart the 100 ms budget.
+    void abort(Time socket_id, Time detected) noexcept;
+
+    // Enqueue copies one FW-018 validated message. Only poll writes. Tag turn
+    // data with its nonzero turn, session controls with zero. Three media
+    // slots (<=180 ms), two independent controls. FIFO across both lanes.
+    // FW-020 owns turn validity and duplicate suppression. On cancel/cancelled
+    // supply original detection time. Purge unsent turn work, keep crossed
+    // cancels, fence a blocked socket if the control cannot be sent in time.
+    hal::Status enqueue(Time socket_id, Kind kind, Bytes data, std::uint32_t turn = 0,
+                        Time detected = 0) noexcept;
+
+  private:
+    using Opcode = detail::Opcode;
+    struct Item {
+        Time order{}, due{};
+        Kind kind{};
+        std::uint32_t turn{};
+        std::size_t size{};
+    };
+    template <class T> struct Pending {
+        hal::Operation id{};
+        bool busy{}, done{};
+        T value{};
+        hal::Receiver<T> arm(hal::Operation operation) noexcept;
+    };
+    hal::Request request(Time deadline) noexcept;
+    void connect() noexcept;
+    void connected() noexcept;
+    void power(bool hold) noexcept;
+    void retire(State next, Time detected, Time delay = 0) noexcept;
+    void fail(hal::Status status) noexcept;
+    void drain() noexcept;
+    void check_time() noexcept;
+    void completions() noexcept;
+    void receive() noexcept;
+    void input() noexcept;
+    void upgrade() noexcept;
+    void dispatch(detail::Frame frame) noexcept;
+    void message(bool binary, Bytes bytes) noexcept;
+    void close(std::uint16_t code, State after, Time delay = 0) noexcept;
+    hal::Status cancel_turn(std::uint32_t turn, Time detected) noexcept;
+    void write_next() noexcept;
+    void send() noexcept;
+    void sent() noexcept;
+    void frame(Opcode code, Bytes payload, Time deadline) noexcept;
+    char *storage(std::size_t index) noexcept;
+    void clear_tx() noexcept;
+
+    hal::Network &net_;
+    const hal::MonotonicClock &clock_;
+    Session &session_;
+    const hal::TlsEndpoint endpoint_;
+    Slot tx_, rx_;
+    Counts counts_;
+    State state_{State::off}, next_{State::off};
+    Time generation_{}, sequence_{}, retry_{}, phase_due_{}, abort_due_{};
+    Time window_{1'000'000}, idle_{}, pong_due_{}, write_due_{}, delay_{};
+    Pending<hal::ConnectResult> connection_;
+    Pending<hal::BufferCompletion> reading_, writing_;
+    Pending<hal::Completion> fence_;
+    bool power_held_{}, hello_sent_{}, ending_{};
+    std::array<char, 28> accept_{};
+    detail::Decoder decoder_;
+    std::array<char, text_limit> response_{};
+    std::size_t response_size_{}, packet_cap_{}, unsent_{};
+    std::array<char, 125> pong_{};
+    std::size_t pong_size_{};
+    bool reply_{};
+    std::array<char, 4> challenge_{};
+    std::array<Item, 5> queue_{};
+    std::array<std::array<char, packet_limit>, 3> media_{};
+    std::array<std::array<char, text_limit>, 2> controls_{};
+    Time order_{}, fenced_turn_{}, reply_due_{};
+    Kind sending_{};
+};
+} // namespace mikrobi::wss

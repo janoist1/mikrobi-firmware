@@ -244,6 +244,8 @@ Implement directional hello, bounded JSON, sample counters, binary header and st
 
 **Own** `components/net/wss/`
 
+**Status** Implemented in W1, see [evidence](evidence/FW-017.md).
+
 Build a portable async WSS owner with keepalive, hello deadline, one ordered writer and reserved controls on the network HAL. Use FW-061 sockets now and FW-055 on the T25S. Track ready vs cold connection.
 
 - **Accept** Handshake stays outside media tasks. Normal 250 ms blocked media-write deadline fences the socket. An abort interrupts the blocked transport within the shared 100 ms local deadline. Denials do not cause retry storms. Count full vs confirmed-resumed handshakes separately.

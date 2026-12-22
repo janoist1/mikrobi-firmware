@@ -1,0 +1,5 @@
+add_executable(wss_test main.cpp client_test.cpp frames_test.cpp)
+target_include_directories(wss_test SYSTEM PRIVATE "${repo}/third_party/doctest")
+target_link_libraries(wss_test PRIVATE mikrobi::wss mikrobi::wire host_platform)
+include("${repo}/third_party/doctest/doctest.cmake")
+doctest_discover_tests(wss_test TEST_PREFIX "wss::" PROPERTIES TIMEOUT 20)
