@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mikrobi/wire/streams.hpp"
+#include <optional>
 
 namespace mikrobi::session {
 using wire::Clock;
@@ -43,6 +44,9 @@ struct State {
 // Connected.sid is stable until disconnect. All other views expire at step
 // return. Peer is decoded S->D, Packet follows header validation. Feed codec
 // rejection through Rejected. FW-018 Streams owns sample and packet validation.
+// A call without a turn keeps session scope even during a live turn. Only
+// live turns may authorize correlated calls. Jobs and job acknowledgements
+// may refer to retired turns and leave turn state unchanged (SES-4).
 // Writer{generation,false} grants synchronous commit for the entire batch.
 // The owner must report blockage before handing us work. While blocked,
 // the machine holds only indexes and small descriptors, never media bytes.
@@ -65,6 +69,9 @@ struct Rejected {
 struct Peer {
     Clock generation{};
     const wire::Event &event;
+    // Local monotonic observation of cancelled, defaulting to step time.
+    // Deliver observed answers in order before a late timeout poll.
+    std::optional<Clock> observed_us{};
 };
 struct Packet {
     Clock generation{};
@@ -178,12 +185,19 @@ struct Actions {
 // Withdrawing a queued start consumes only its unique capture token.
 // Abort fences once -> waiting for our ack, peer-only cancel -> idle.
 // Repeats do nothing. Crossed cancels require both answers before reuse.
-// Poll monotonic microseconds at or before each deadline, even when blocked.
-// At equality retire the socket before dispatch: 100 ms from first abort for
-// pending controls, 1 s from cancel commit for the answer. No waits or I/O.
+// An ack before cancel commit is discarded and leaves its write pending.
+// After every step arm the owner timer at next_deadline(), even when blocked.
+// The local trigger reserves time for wake lag and transport abort.
+// A matching answer observed in [cancel commit, commit + 1 s) settles
+// even on a later poll. It never extends a pending local write deadline.
 class Turn {
   public:
-    static constexpr Clock local_us = 100'000, ack_us = 1'000'000;
+    static constexpr Clock local_limit_us = 100'000, ack_limit_us = 1'000'000;
+    static constexpr Clock local_margin_us = 25'000;
+    static constexpr Clock local_trigger_us = local_limit_us - local_margin_us;
+    // Earliest absolute monotonic trigger in microseconds, or none when
+    // disarmed. Local time starts at abort receipt, ack time at cancel commit.
+    std::optional<Clock> next_deadline() const noexcept;
     const State &state() const noexcept { return state_; }
     // Snapshot when starting work. Preserve unchanged through its callback.
     // Only capture needs a token. Playback IDs are never given back.
@@ -208,11 +222,12 @@ class Turn {
     Origin origin_{};
     std::array<Action, Actions::capacity> pending_{};
     std::size_t count_{};
+    std::optional<Clock> write_deadline() const noexcept;
+    Clock answer_time(const Input &input) const noexcept;
     bool active() const noexcept;
     bool output() const noexcept;
     bool matches(Tag key) const noexcept;
     bool owns(Count stream) const noexcept;
-    bool expired() const noexcept;
     void dispatch(const Input &input, Actions &out) noexcept;
     void start(const Input &input, Actions &out) noexcept;
     void commit(const Commit &open, Actions &out) noexcept;

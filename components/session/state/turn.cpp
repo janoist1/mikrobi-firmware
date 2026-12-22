@@ -7,6 +7,13 @@ namespace mikrobi::session {
 using P = Phase;
 using E = Effect;
 
+namespace {
+Clock deadline(Clock start, Clock interval) noexcept {
+    constexpr auto last = std::numeric_limits<Clock>::max();
+    return start > last - interval ? last : start + interval;
+}
+} // namespace
+
 bool State::invariant() const noexcept {
     return (!online || generation != 0) && (online || phase == P::idle) &&
            (!upload || upload % 2 == 1) && playback % 2 == 0 && settled <= turn &&
@@ -26,8 +33,15 @@ Actions Turn::step(Clock now, const Input &input) noexcept {
     const auto previous = state_;
     now_ = now;
     Actions out;
-    if (expired()) {
+    const auto write_by = write_deadline();
+    const auto observed = answer_time(input);
+    const bool invalid_time = observed < written_at_ || observed > now;
+    const auto checked_at = invalid_time ? now : observed;
+    if ((write_by && now >= *write_by) ||
+        (awaiting_ && checked_at >= deadline(written_at_, ack_limit_us))) {
         disconnect(out, 0);
+    } else if (invalid_time) {
+        out.result = Result::discard;
     } else {
         dispatch(input, out);
     }
@@ -61,10 +75,35 @@ bool Turn::matches(Tag key) const noexcept {
            key.stream == live.stream && (output() || key.token == live.token);
 }
 
-bool Turn::expired() const noexcept {
-    const bool urgent =
-        count_ && (pending_[0].effect == E::cancel || pending_[0].effect == E::cancelled);
-    return (urgent && now_ - abort_at_ >= local_us) || (awaiting_ && now_ - written_at_ >= ack_us);
+Clock Turn::answer_time(const Input &input) const noexcept {
+    const auto *message = std::get_if<Peer>(&input);
+    if (!awaiting_ || !message || message->generation != state_.generation) {
+        return now_;
+    }
+    const auto &event = message->event;
+    if (event.sid != sid_ || event.turn != state_.turn ||
+        !std::holds_alternative<wire::Cancelled>(event.body)) {
+        return now_;
+    }
+    return message->observed_us.value_or(now_);
+}
+
+std::optional<Clock> Turn::write_deadline() const noexcept {
+    if (count_ && (pending_[0].effect == E::cancel || pending_[0].effect == E::cancelled)) {
+        return deadline(abort_at_, local_trigger_us);
+    }
+    return std::nullopt;
+}
+
+std::optional<Clock> Turn::next_deadline() const noexcept {
+    auto next = write_deadline();
+    if (awaiting_) {
+        const auto answer_by = deadline(written_at_, ack_limit_us);
+        if (!next || answer_by < *next) {
+            next = answer_by;
+        }
+    }
+    return next;
 }
 
 void Turn::fence(Actions &out) noexcept {

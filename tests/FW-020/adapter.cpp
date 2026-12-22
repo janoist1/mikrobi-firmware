@@ -182,11 +182,11 @@ struct Adapter {
             v.phase != s::Phase::idle) {
             deliver(device.step(now, s::Writer{v.generation, true}));
             deliver(device.step(now, s::Abort{device.tag()}));
-            now += s::Turn::local_us;
+            now += s::Turn::local_limit_us;
             deliver(device.step(now, s::Writer{v.generation, false}));
         } else if (e.action == A::timeout || e.action == A::blocked_abort) {
             if (e.action == A::timeout) {
-                now += s::Turn::ack_us;
+                now += s::Turn::ack_limit_us;
             }
             deliver(device.step(now, s::Tick{}));
         } else {

@@ -1,5 +1,6 @@
 #include "mikrobi/session/turn.hpp"
 #include <doctest.h>
+#include <limits>
 
 namespace {
 using namespace mikrobi::session;
@@ -165,28 +166,28 @@ TEST_CASE("session deadlines include equality and start at different edges") {
     const auto key = r.tag();
     SUBCASE("blocked local cancel") {
         expect(r.send(Abort{key}), {E::fence});
-        r.now += 99'999;
+        r.now += Turn::local_trigger_us - 1;
         expect(r.send(Abort{key}), {});
         ++r.now;
         expect(r.send(Writer{1, false}), {E::close});
     }
     SUBCASE("peer acknowledgement cannot wait behind media") {
         expect(r.peer(w::Cancel{"timeout"}), {E::fence});
-        r.now += 99'999;
+        r.now += Turn::local_trigger_us - 1;
         expect(r.peer(w::Cancel{"timeout"}), {});
         ++r.now;
         expect(r.send(Tick{}), {E::close});
     }
     SUBCASE("a crossing cannot extend a pending cancel") {
         expect(r.send(Abort{key}), {E::fence});
-        r.now += 99'999;
+        r.now += Turn::local_trigger_us - 1;
         expect(r.peer(w::Cancel{"button"}), {});
         ++r.now;
         expect(r.send(Writer{1, false}), {E::close});
     }
     SUBCASE("crossed and released just in time") {
         r.send(Abort{key});
-        r.now += 99'999;
+        r.now += Turn::local_trigger_us - 1;
         r.peer(w::Cancel{"button"});
         expect(r.send(Writer{1, false}), {E::cancel, E::cancelled});
         r.now += 999'999;
@@ -361,7 +362,7 @@ TEST_CASE("session preserves FIFO behind a blocked peer answer") {
     r.now = 200'000;
     r.send(Writer{1, true});
     r.peer(w::Cancel{"timeout"});
-    r.now += 99'999;
+    r.now += Turn::local_trigger_us - 1;
     expect(r.send(Writer{1, false}), {E::cancelled});
     CHECK(r.turn.state().phase == P::waiting);
     expect(r.peer(w::Cancelled{}), {});
@@ -390,8 +391,19 @@ TEST_CASE("session scopes media gaps and rejects premature settlement") {
     expect(r.send(Rejected{2, w::Status::media_gap}), {});
     r.send(Writer{1, true});
     expect(r.send(Rejected{1, w::Status::media_gap}), {E::fence});
-    expect(r.peer(w::Cancelled{}), {E::close});
-    CHECK_FALSE(r.turn.state().online);
+    const auto early = r.peer(w::Cancelled{});
+    expect(early, {});
+    CHECK(early.result == Result::discard);
+    CHECK(r.turn.state().phase == P::waiting);
+    CHECK(r.turn.state().settled == 0);
+    CHECK(r.turn.next_deadline() == Turn::local_trigger_us);
+    const auto sent = r.send(Writer{1, false});
+    expect(sent, {E::cancel});
+    CHECK(std::get<w::Cancel>(sent.items[0].detail).reason == "media_gap");
+    CHECK(r.turn.state().phase == P::waiting);
+    CHECK(r.peer(w::Cancelled{}).result == Result::accept);
+    CHECK(r.turn.state().settled == 1);
+    r.send(Disconnected{1});
     r.send(Connected{2, "s2", 60});
     r.capture();
     r.send(Writer{2, true});
@@ -400,4 +412,140 @@ TEST_CASE("session scopes media gaps and rejects premature settlement") {
     }
     expect(r.send(Upload{r.tag(), 3}), {E::fence});
     expect(r.send(Writer{2, false}), {E::cancel});
+}
+
+TEST_CASE("session exposes the earliest pending trigger") {
+    Robot r;
+    r.capture();
+    CHECK_FALSE(r.turn.next_deadline().has_value());
+    r.now = 37;
+    r.send(Writer{1, true});
+    r.send(Abort{r.tag()});
+    CHECK(r.turn.next_deadline() == 75'037);
+    r.now += 10'000;
+    r.send(Writer{1, false});
+    CHECK(r.turn.next_deadline() == 1'010'037);
+    r.send(Writer{1, true});
+    SUBCASE("blocked answer expires first") {
+        r.now = 100'000;
+        r.peer(w::Cancel{"timeout"});
+        CHECK(r.turn.next_deadline() == 175'000);
+        r.send(Writer{1, false});
+        CHECK(r.turn.next_deadline() == 1'010'037);
+        r.peer(w::Cancelled{});
+        CHECK_FALSE(r.turn.next_deadline().has_value());
+    }
+    SUBCASE("outstanding cancel expires first") {
+        r.now = 950'000;
+        r.peer(w::Cancel{"timeout"});
+        CHECK(r.turn.next_deadline() == 1'010'037);
+        r.now = 1'010'037;
+        expect(r.send(Tick{}), {E::close});
+    }
+    SUBCASE("the trigger cannot wrap") {
+        r.peer(w::Cancelled{});
+        r.send(Writer{1, false});
+        r.capture();
+        r.now = std::numeric_limits<w::Clock>::max() - 1;
+        r.send(Abort{r.tag()});
+        CHECK(r.turn.next_deadline() == std::numeric_limits<w::Clock>::max());
+        ++r.now;
+        expect(r.send(Tick{}), {E::close});
+    }
+}
+
+TEST_CASE("session calls keep their original scope") {
+    Robot r;
+    const w::Call call{"op", "status", {"{}"}, 100};
+    const w::Event unbound{"s1", 0, 0, call};
+    const w::Event first{"s1", 1, 0, call};
+    const auto session_call = [&] {
+        const auto out = r.send(Peer{1, unbound});
+        expect(out, {E::call});
+        CHECK(out.items[0].tag.generation == 1);
+        CHECK(out.items[0].tag.turn == 0);
+        CHECK(out.items[0].tag.stream == 0);
+    };
+    session_call();
+    r.capture();
+    session_call();
+    const auto active = r.send(Peer{1, first});
+    expect(active, {E::call});
+    CHECK(active.items[0].tag.turn == 1);
+    r.send(Abort{r.tag()});
+    session_call();
+    CHECK(r.send(Peer{1, first}).result == Result::discard);
+    CHECK(r.turn.state().phase == P::waiting);
+    r.peer(w::Cancelled{});
+    r.capture();
+    const auto retired = r.send(Peer{1, first});
+    expect(retired, {});
+    CHECK(retired.result == Result::discard);
+    const w::Event future{"s1", 3, 0, call};
+    expect(r.send(Peer{1, future}), {E::fence, E::close});
+}
+
+TEST_CASE("session job correlations survive retirement") {
+    for (const w::Body &body :
+         {w::Body{w::Job{"j", "running", 1, 10, {}}}, w::Body{w::JobAck{"j", 1}}}) {
+        Robot r;
+        const auto accept = [&](unsigned turn) {
+            const auto before = r.tag();
+            const auto phase = r.turn.state().phase;
+            const w::Event event{"s1", turn, 0, body};
+            const auto out = r.send(Peer{1, event});
+            expect(out, {});
+            CHECK(out.result == Result::accept);
+            CHECK(r.turn.state().phase == phase);
+            CHECK(r.tag().turn == before.turn);
+            CHECK(r.tag().stream == before.stream);
+        };
+        accept(0);
+        r.capture();
+        accept(0);
+        accept(1);
+        r.send(Abort{r.tag()});
+        accept(1);
+        r.peer(w::Cancelled{});
+        r.capture();
+        accept(1);
+        const w::Event future{"s1", 3, 0, body};
+        expect(r.send(Peer{1, future}), {E::fence, E::close});
+    }
+}
+
+TEST_CASE("session errors enforce severity and stream ownership") {
+    Robot r;
+    r.capture();
+    const w::Error info{"busy", false, {}};
+    const w::Event session{"s1", 0, 0, info};
+    const w::Event invalid{"s1", 0, 1, info};
+    const auto notice = r.send(Peer{1, session});
+    expect(notice, {});
+    CHECK(notice.result == Result::accept);
+    const auto owned = r.peer(info, 1);
+    expect(owned, {});
+    CHECK(owned.result == Result::accept);
+    CHECK(r.turn.state().phase == P::capture);
+    SUBCASE("fatal ends the session") {
+        expect(r.peer(w::Error{"invalid_control", true, {}}), {E::fence, E::disconnect});
+        CHECK_FALSE(r.turn.state().online);
+    }
+    SUBCASE("stream without turn") {
+        const auto out = r.send(Peer{1, invalid});
+        expect(out, {E::fence, E::close});
+        CHECK(std::get<w::Count>(out.items[1].detail) == 1002);
+    }
+    SUBCASE("unused stream") {
+        const auto out = r.peer(info, 2);
+        expect(out, {E::fence, E::close});
+        CHECK(std::get<w::Count>(out.items[1].detail) == 1002);
+    }
+    SUBCASE("retired") {
+        r.send(Abort{r.tag()});
+        const auto out = r.peer(info, 1);
+        expect(out, {});
+        CHECK(out.result == Result::discard);
+        CHECK(r.turn.state().phase == P::waiting);
+    }
 }

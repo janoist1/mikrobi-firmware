@@ -45,6 +45,16 @@ void Turn::peer(const wire::Event &event, Actions &out) noexcept {
         if (event.stream && (!event.turn || !owns(event.stream))) {
             fatal(out);
         }
+    } else if (std::holds_alternative<wire::Job>(body) ||
+               std::holds_alternative<wire::JobAck>(body)) {
+        // SES-4 permits correlation with any known turn, including retired ones.
+        return;
+    } else if (std::holds_alternative<wire::Call>(body)) {
+        if (event.turn && (event.turn != state_.turn || !active())) {
+            out.result = Result::discard;
+        } else {
+            out.emit({E::call, {state_.generation, event.turn}});
+        }
     } else if (!event.turn) {
         fatal(out);
     } else if (event.turn == state_.turn && std::holds_alternative<wire::Cancel>(body)) {
@@ -108,7 +118,7 @@ void Turn::retired(const wire::Event &event, Actions &out) noexcept {
         begin(event.stream, media->role, out);
     } else if (std::holds_alternative<wire::Cancelled>(event.body)) {
         if (!awaiting_) {
-            fatal(out);
+            // FEN-3 only settles a cancel already committed to the socket.
             return;
         }
         awaiting_ = false;
@@ -199,8 +209,6 @@ void Turn::control(const wire::Event &event, Actions &out) noexcept {
         begin(stream, media->role, out);
     } else if (const auto *end = std::get_if<wire::TurnEnd>(&body)) {
         finish(*end, out);
-    } else if (std::holds_alternative<wire::Call>(body)) {
-        out.emit({E::call, tag()});
     } else if (std::holds_alternative<wire::MediaEnd>(body) && stream && !(stream % 2) &&
                stream <= state_.playback) {
         if (!output() || stream != turn_.latest) {
