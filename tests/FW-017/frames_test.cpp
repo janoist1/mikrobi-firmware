@@ -173,10 +173,10 @@ TEST_CASE("peer cancel fences before the writer selects another frame") {
     CHECK(r.peer.output.empty());
     CHECK(c.enqueue(id, Kind::control, "late", 1) == Status::stale);
     r.peer.blocked = true;
-    r.step(75'000);
+    r.step(70'000);
     REQUIRE(c.enqueue(id, Kind::cancelled, "reply", 1, 0) == Status::ok);
     r.pump();
-    CHECK(r.peer.tx.request.deadline.at.us == 80'000);
+    CHECK(r.peer.tx.request.deadline.at.us == 75'000);
     r.step(4'999);
     CHECK(c.state() == State::ready);
     r.step(1);
@@ -214,7 +214,7 @@ TEST_CASE("cancel preserves a healthy committed write and purges the queue") {
     r.pump(2);
     REQUIRE(r.peer.output.size() == 1);
     REQUIRE(c.enqueue(id, Kind::cancel, "cancel", 1, 0) == Status::ok);
-    CHECK(c.next_due() == 80'000);
+    CHECK(c.next_due() == 75'000);
     r.pump(1);
     CHECK(r.peer.output.size() == 2);
     r.peer.chunk = send_capacity;
@@ -289,8 +289,8 @@ TEST_CASE("a committed prefix still respects the original abort tier") {
     r.peer.blocked = true;
     r.step(50'000);
     REQUIRE(c.enqueue(id, Kind::cancel, "cancel", 1, 0) == Status::ok);
-    CHECK(c.next_due() == 80'000);
-    r.step(29'999);
+    CHECK(c.next_due() == 75'000);
+    r.step(24'999);
     CHECK(c.state() == State::ready);
     r.step(1);
     CHECK(r.peer.retired == id);
@@ -304,7 +304,7 @@ TEST_CASE("withdrawn turn opener returns its IDs without a future cancel") {
         auto &c = r.client;
         auto id = c.generation();
         constexpr Bytes open = "listen_open 1 1";
-        REQUIRE(c.enqueue(id, Kind::turn_open, open, 1) == Status::ok);
+        REQUIRE(c.enqueue(id, Kind::turn_open, open, 1, 0, 1) == Status::ok);
         REQUIRE(c.enqueue(id, Kind::media, "old", 1) == Status::ok);
         r.pump(polls);
         CHECK(r.app.committed == 0);
@@ -315,11 +315,13 @@ TEST_CASE("withdrawn turn opener returns its IDs without a future cancel") {
         r.pump();
         CHECK(r.peer.output.empty());
         CHECK(c.next_due() == 20'000'000);
-        REQUIRE(c.enqueue(id, Kind::turn_open, open, 1) == Status::ok);
+        REQUIRE(c.enqueue(id, Kind::turn_open, open, 1, 0, 1) == Status::ok);
         r.pump();
         CHECK(r.take(1, open));
         CHECK(r.app.committed == 1);
         CHECK(r.app.withdrawn == 1);
+        CHECK(r.app.streams_withdrawn == 1);
+        CHECK(r.app.streams_committed == 1);
         CHECK(r.peer.output.empty());
     }
 }
@@ -331,7 +333,7 @@ TEST_CASE("one committed opener byte consumes the turn even before a reserved li
     auto id = c.generation();
     CHECK(c.enqueue(id, Kind::turn_open, "wake_event") == Status::invalid);
     REQUIRE(c.enqueue(id, Kind::turn_open, "wake_event", 1) == Status::ok);
-    REQUIRE(c.enqueue(id, Kind::control, "listen_open", 1) == Status::ok);
+    REQUIRE(c.enqueue(id, Kind::stream_open, "listen_open", 1, 0, 1) == Status::ok);
     r.peer.chunk = 1;
     r.pump(2);
     REQUIRE(r.peer.output.size() == 1);
@@ -464,4 +466,123 @@ TEST_CASE("a stale opener callback cannot commit a reused turn after reconnect")
     CHECK(r.take(1, "new"));
     CHECK(r.app.committed == 1);
     CHECK(r.app.opened_on == c.generation());
+}
+
+TEST_CASE("endpoint withdraws only upload work before reply selection") {
+    for (auto reason : {"endpoint", "timeout"}) {
+        Robot r;
+        r.ready();
+        auto &c = r.client;
+        const auto id = c.generation();
+        REQUIRE(c.enqueue(id, Kind::media, "audio", 1) == Status::ok);
+        REQUIRE(c.enqueue(id, Kind::upload, "listen_close", 1) == Status::ok);
+        REQUIRE(c.enqueue(id, Kind::control, "turn_status", 1) == Status::ok);
+        r.peer.input = packet(129, reason);
+        r.pump();
+        CHECK(r.take(1, "turn_status"));
+        CHECK(r.peer.output.empty());
+        CHECK(c.next_due() == 20'000'000);
+        CHECK(c.enqueue(id, Kind::media, "late", 1) == Status::stale);
+        CHECK(c.enqueue(id, Kind::upload, "speech_end", 1) == Status::stale);
+        CHECK(c.enqueue(id, Kind::control, "playout", 1) == Status::ok);
+        r.pump();
+        CHECK(r.take(1, "playout"));
+        CHECK(c.enqueue(id, Kind::media, "next", 2) == Status::ok);
+        CHECK(r.peer.aborts == 0);
+    }
+}
+
+TEST_CASE("endpoint respects committed prefixes and fences an unresolved upload") {
+    for (bool prefix : {false, true}) {
+        Robot r;
+        r.ready();
+        auto &c = r.client;
+        REQUIRE(c.enqueue(c.generation(), Kind::media, "audio", 1) == Status::ok);
+        REQUIRE(c.enqueue(c.generation(), Kind::upload, "silence", 1) == Status::ok);
+        r.peer.chunk = 1;
+        r.peer.blocked = !prefix;
+        r.pump(2);
+        r.peer.blocked = true;
+        r.peer.chunk = send_capacity;
+        r.peer.input = packet(129, "endpoint");
+        r.pump();
+        r.peer.blocked = false;
+        r.pump();
+        if (prefix) {
+            CHECK(r.take(2, "audio"));
+            CHECK(c.state() == State::ready);
+        } else {
+            CHECK(r.peer.aborts == 1);
+            CHECK(c.state() == State::waiting);
+        }
+        CHECK(r.peer.output.empty());
+    }
+}
+
+TEST_CASE("reserved listen resolves the stream separately from the turn") {
+    for (unsigned polls : {0U, 1U, 2U}) {
+        Robot r;
+        r.ready();
+        auto &c = r.client;
+        const auto id = c.generation();
+        REQUIRE(c.enqueue(id, Kind::turn_open, "wake_event", 1) == Status::ok);
+        r.pump();
+        REQUIRE(r.take(1, "wake_event"));
+        REQUIRE(r.app.committed == 1);
+        CHECK(c.enqueue(id, Kind::stream_open, "bad", 1, 0, 2) == Status::invalid);
+        REQUIRE(c.enqueue(id, Kind::stream_open, "listen_open", 1, 0, 1) == Status::ok);
+        r.peer.chunk = 1;
+        r.pump(polls);
+        const bool prefix = polls == 2;
+        CHECK(r.app.streams_committed == unsigned(prefix));
+        REQUIRE(c.enqueue(id, Kind::cancel, "cancel", 1) == Status::ok);
+        CHECK(r.app.streams_withdrawn == unsigned(!prefix));
+        CHECK(r.app.stream_socket == id);
+        CHECK(r.app.stream_turn == 1);
+        CHECK(r.app.stream_id == 1);
+        r.pump(50);
+        if (prefix) {
+            CHECK(r.take(1, "listen_open"));
+        }
+        CHECK(r.take(1, "cancel"));
+        CHECK(r.peer.output.empty());
+        CHECK(r.app.committed == 1);
+        CHECK(r.app.withdrawn == 0);
+        CHECK(r.app.streams_committed + r.app.streams_withdrawn == 1);
+    }
+}
+
+TEST_CASE("sixty millisecond upload cap includes staged blocked and partial frames") {
+    for (unsigned polls : {1U, 2U, 3U}) {
+        Robot r;
+        r.begin();
+        r.peer.input = upgrade;
+        r.pump();
+        std::string fallback(ack);
+        fallback.replace(fallback.find("20"), 2, "60");
+        r.peer.input = packet(129, fallback);
+        r.pump();
+        auto &c = r.client;
+        REQUIRE(c.state() == State::ready);
+        r.peer.output.clear();
+        const auto id = c.generation();
+        REQUIRE(c.enqueue(id, Kind::media, "first", 1) == Status::ok);
+        r.peer.blocked = polls == 2;
+        r.peer.chunk = 1;
+        r.pump(polls);
+        CHECK(c.enqueue(id, Kind::media, "second", 1) == Status::ok);
+        CHECK(c.enqueue(id, Kind::media, "third", 1) == Status::ok);
+        CHECK(c.enqueue(id, Kind::media, "fourth", 1) == Status::busy);
+        CHECK(c.counts().overflow == 1);
+        CHECK(c.enqueue(id, Kind::control, "control") == Status::ok);
+        r.peer.blocked = false;
+        r.peer.chunk = send_capacity;
+        r.pump(10);
+        CHECK(r.take(2, "first"));
+        CHECK(r.take(2, "second"));
+        CHECK(r.take(2, "third"));
+        CHECK(r.take(1, "control"));
+        CHECK(r.peer.output.empty());
+        CHECK(c.enqueue(id, Kind::media, "next", 1) == Status::ok);
+    }
 }

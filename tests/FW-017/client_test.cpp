@@ -308,7 +308,7 @@ void expire_window(Robot &r, Time end) {
     CHECK(c.state() == State::draining);
     CHECK(r.peer.aborts == 1);
     CHECK(r.peer.closing.deadline.at.us == end + 105'000);
-    CHECK(c.next_due() == end + 85'000);
+    CHECK(c.next_due() == end + 80'000);
     r.peer.hold_fence = false;
     r.step(94'000);
     CHECK(c.counts().abort_failures == 0);
@@ -319,15 +319,16 @@ void expire_window(Robot &r, Time end) {
 void late_wake(Robot &r, Time hard_limit) {
     const auto &c = r.client;
     const auto due = c.next_due();
-    REQUIRE(due == hard_limit - 20'000);
+    CHECK(due == hard_limit - 25'000);
     r.peer.hold_fence = true;
-    r.step(due - r.peer.clock.now().us + 19'000);
+    r.peer.cancel_cost = 1'000;
+    r.step(due - r.peer.clock.now().us + 20'000);
     CHECK(r.peer.aborts == 1);
     CHECK(r.peer.retired == c.generation());
     CHECK(c.state() == State::draining);
     CHECK(r.peer.closing.deadline.at.us == hard_limit);
     r.peer.hold_fence = false;
-    r.step(999);
+    r.step(3'999);
     CHECK(c.state() == State::waiting);
     CHECK(c.counts().abort_failures == 0);
     CHECK(r.peer.clock.now().us == hard_limit - 1);
@@ -535,4 +536,61 @@ TEST_CASE("pong window starts when the complete ping is written") {
     CHECK(r.client.state() == State::ready);
     r.step(1);
     CHECK(r.client.state() == State::waiting);
+}
+
+TEST_CASE("same poll hello acknowledgement follows callback order") {
+    for (bool write_first : {false, true}) {
+        Robot r;
+        r.begin();
+        r.peer.blocked = true;
+        r.peer.output.clear();
+        r.peer.input = upgrade;
+        r.pump();
+        REQUIRE(r.client.state() == State::hello);
+        REQUIRE(r.peer.output.empty());
+        r.peer.input = packet(129, ack);
+        r.peer.write_first = write_first;
+        r.peer.blocked = false;
+        r.pump();
+        CHECK(r.app.negotiated == write_first);
+        CHECK(r.client.state() == (write_first ? State::ready : State::denied));
+        CHECK(r.take(1, Bytes(r.app.offer_text.data(), r.app.offer_size)));
+        if (!write_first) {
+            CHECK(r.take(8, "\x03\xea"));
+        }
+    }
+    // Completing a later pong must not move the hello boundary.
+    Robot ping;
+    ping.begin();
+    ping.peer.input = upgrade;
+    ping.pump();
+    ping.peer.input = packet(137, "probe");
+    ping.pump(1);
+    ping.peer.input = packet(129, ack);
+    ping.pump();
+    CHECK(ping.client.state() == State::ready);
+}
+
+TEST_CASE("session timers cannot preempt a bounded protocol close") {
+    for (bool ping : {false, true}) {
+        Robot r;
+        r.ready();
+        auto &c = r.client;
+        if (ping) {
+            r.step(20'000'000);
+        } else {
+            REQUIRE(c.enqueue(c.generation(), Kind::cancel, "cancel", 1) == Status::ok);
+            r.pump();
+        }
+        r.peer.output.clear();
+        const auto due = c.next_due();
+        r.peer.clock.advance(due - r.peer.clock.now().us - 1);
+        r.peer.input = packet(131, "");
+        r.pump(1);
+        REQUIRE(c.state() == State::closing);
+        CHECK(c.next_due() == due - 1 + 250'000);
+        r.step(1);
+        CHECK(r.take(8, "\x03\xea"));
+        CHECK(c.state() == State::denied);
+    }
 }

@@ -37,12 +37,16 @@ struct App final : Session {
     bool power{}, entropy{true}, negotiated{}, bad_token{};
     unsigned holds{}, releases{}, tokens{};
     unsigned acknowledgements{}, committed{}, withdrawn{};
+    unsigned streams_committed{}, streams_withdrawn{};
+    std::uint32_t stream_turn{}, stream_id{};
+    Time stream_socket{};
     Time opened_on{};
     std::uint32_t opened_turn{};
     std::uint8_t seed{};
     wire::Codec codec;
     wire::Hello offer{};
     std::array<char, text_limit> offer_text{};
+    std::size_t offer_size{};
     std::vector<std::string> messages;
     std::string token = std::string(9, 'x');
 
@@ -65,19 +69,28 @@ struct App final : Session {
         negotiated = false;
         offer.board = "sim";
         offer.build = "test";
-        std::size_t n{};
         codec.encode(wire::Sender::device, {"sim", {}}, {{}, 0, 0, offer}, offer_text.data(),
-                     offer_text.size(), n);
-        return {offer_text.data(), n};
+                     offer_text.size(), offer_size);
+        return {offer_text.data(), offer_size};
     }
     void turn_open(Time socket, std::uint32_t turn, OpenResult result) noexcept override {
         opened_on = socket;
         opened_turn = turn;
         ++(result == OpenResult::committed ? committed : withdrawn);
     }
+    void stream_open(Time socket, std::uint32_t turn, std::uint32_t stream,
+                     OpenResult result) noexcept override {
+        stream_socket = socket;
+        stream_turn = turn;
+        stream_id = stream;
+        ++(result == OpenResult::committed ? streams_committed : streams_withdrawn);
+    }
     Decision before_hello(Bytes bytes) noexcept override { return negotiate(false, bytes, true); }
     Decision message(bool binary, Bytes bytes) noexcept override {
         if (negotiated) {
+            if (!binary && (bytes == "endpoint" || bytes == "timeout")) {
+                return {Action::accept, 0, 0, 0, 0, 0, 1};
+            }
             if (!binary && bytes == "cancel") {
                 return {Action::accept, 0, 0, 0, 1};
             }
@@ -143,7 +156,8 @@ struct Peer final : hal::Network {
     std::string output, input;
     bool blocked{}, delay{}, invalid{}, stalled_connect{};
     Time retired{}, connects{}, aborts{}, after_delivery{};
-    bool hold_fence{};
+    bool hold_fence{}, write_first{};
+    Time cancel_cost{};
     Time after_fence{}, before_delivery{};
     hal::Operation last{};
     std::uint32_t chunk = send_capacity;
@@ -190,6 +204,8 @@ struct Peer final : hal::Network {
         return submit(rx, r, b, done);
     }
     void cancel(hal::Generation through) noexcept override {
+        clock.advance(cancel_cost);
+        cancel_cost = 0;
         retired = std::max(retired, through.value);
     }
     Status abort(hal::Request r, hal::Generation through,
@@ -241,8 +257,13 @@ struct Peer final : hal::Network {
         }
         clock.advance(before_delivery);
         before_delivery = 0;
+        if (write_first) {
+            advance(tx, true);
+        }
         advance(rx, false);
-        advance(tx, true);
+        if (!write_first) {
+            advance(tx, true);
+        }
         clock.advance(after_delivery);
         after_delivery = 0;
         if (fence.notify && !hold_fence) {

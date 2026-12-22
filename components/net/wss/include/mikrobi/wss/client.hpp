@@ -26,6 +26,9 @@ struct Decision {
     std::uint32_t fence_turn{};
     // Only a validated cancelled from this session can answer a written cancel.
     std::uint32_t acknowledged_turn{};
+    // Validated endpoint or timeout. TRN-3 allows just one upload per turn.
+    // Drop its pending messages before writer selection and allow the reply.
+    std::uint32_t closed_upload_turn{};
 };
 struct Counts {
     Time full{}, resumed{}, unknown{}, overflow{}, abort_failures{};
@@ -44,12 +47,17 @@ struct Session {
     virtual Bytes bearer() noexcept = 0;
     virtual void handshake_power(bool hold) noexcept = 0;
     virtual Bytes hello() noexcept = 0;
-    // Validate text received before hello is written without installing an
-    // acknowledgement. Only a fatal error may select a terminal outcome.
+    // A receive callback before the final hello write callback is early,
+    // even on the same clock tick. Validate without installing an ack.
+    // Only a fatal error may select a terminal outcome.
     virtual Decision before_hello(Bytes bytes) noexcept = 0;
     // For this generation's new turn, consume its IDs on the first socket
     // byte or release them on local withdrawal. Transport loss ends all IDs.
     virtual void turn_open(Time socket_id, std::uint32_t turn, OpenResult result) noexcept = 0;
+    // Each listen_open also resolves its upload ID exactly once on first
+    // byte or withdrawal, independently of any preceding turn reservation.
+    virtual void stream_open(Time socket_id, std::uint32_t turn, std::uint32_t stream,
+                             OpenResult result) noexcept = 0;
     // No application message observed at or beyond the FEN-8 cutoff is delivered.
     virtual Decision message(bool binary, Bytes bytes) noexcept = 0;
 };
@@ -94,7 +102,7 @@ class Decoder {
 };
 } // namespace detail
 
-enum class Kind { control, media, cancel, cancelled, goodbye, turn_open };
+enum class Kind { control, media, cancel, cancelled, goodbye, turn_open, stream_open, upload };
 
 // One serialized I/O owner, fresh exclusive Network, provision off stack.
 // start -> waiting -> connecting -> upgrading -> hello -> ready. Every exit
@@ -128,27 +136,29 @@ class Client {
 
     // Enqueue copies one FW-018 validated message. Only poll writes. Tag turn
     // data with its nonzero turn, session controls with zero. Three media
-    // slots (<=180 ms), two independent controls. FIFO across both lanes.
+    // slots including the active frame (<=180 ms), two independent controls.
+    // FIFO across both lanes. Tag silence, speech_* and listen_close as upload.
     // FW-020 owns turn validity and duplicate suppression. On cancel/cancelled
     // supply original detection time. Purge unsent turn work, keep crossed
     // cancels, fence a blocked socket if the control cannot be sent in time.
     // A turn frame is withdrawable until submission. Only confirmed byte
     // progress commits it. Finish committed frames before sending a cancel.
     // An unresolved loan cannot be withdrawn separately under hal-v1.0.
-    // The local abort budget starts at detection. The peer's one-second
+    // The local abort budget includes wake lag, dispatch and teardown.
+    // It starts at detection. The peer's one-second
     // acknowledgement window starts when the complete cancel is written.
-    // Tag only an opener of a new turn as turn_open. A listen_open after
-    // a committed reservation is control. Cancelling an unseen opener
-    // succeeds locally, reports withdrawal and leaves its IDs reusable.
+    // Tag a new turn as turn_open. For listen_open supply the odd stream ID
+    // and use stream_open instead if wake_event already reserved the turn.
+    // Cancelling an unseen opener releases only the IDs it would consume.
     hal::Status enqueue(Time socket_id, Kind kind, Bytes data, std::uint32_t turn = 0,
-                        Time detected = 0) noexcept;
+                        Time detected = 0, std::uint32_t stream = 0) noexcept;
 
   private:
     using Opcode = detail::Opcode;
     struct Item {
         Time order{}, due{};
         Kind kind{};
-        std::uint32_t turn{};
+        std::uint32_t turn{}, stream{};
         std::size_t size{};
     };
     template <class T> struct Pending {
@@ -156,9 +166,9 @@ class Client {
         bool busy{}, done{};
         T value{};
         // Observe callback delivery, not the later return from Network::poll.
-        const hal::MonotonicClock *clock{};
-        Time observed{};
-        hal::Receiver<T> arm(hal::Operation operation, const hal::MonotonicClock &source) noexcept;
+        Client *owner{};
+        Time observed{}, delivery{};
+        hal::Receiver<T> arm(hal::Operation operation, Client &client) noexcept;
     };
     hal::Request request(Time deadline) noexcept;
     void connect() noexcept;
@@ -179,15 +189,19 @@ class Client {
     void upgrade() noexcept;
     void dispatch(detail::Frame frame) noexcept;
     void message(bool binary, Bytes bytes) noexcept;
-    // Drop unsubmitted work. For a committed frame finish its suffix before
-    // the close, bounded by the original write deadline and one flush budget.
+    // Retire session timers on close. A committed suffix and close share
+    // one flush budget, still subject to the write and local abort limits.
     void close(std::uint16_t code, State after, Time delay = 0) noexcept;
     void write_close(std::uint16_t code) noexcept;
-    void purge(std::uint32_t turn) noexcept;
+    // A false result means an unresolved HAL loan requires stream retirement.
+    bool purge(std::uint32_t turn, bool upload_only) noexcept;
+    void close_upload(std::uint32_t turn, Time received) noexcept;
+    hal::Status queue(Item item, Bytes data, Time detected) noexcept;
     hal::Status cancel_turn(std::uint32_t turn, Time detected, bool withdraw = false) noexcept;
     void write_next() noexcept;
     void send() noexcept;
     void sent() noexcept;
+    void frame_sent() noexcept;
     void frame(Opcode code, Bytes payload, Time deadline) noexcept;
     char *storage(std::size_t index) noexcept;
     void clear_tx() noexcept;
@@ -209,7 +223,8 @@ class Client {
     std::uint32_t pending_open_{};
     std::uint32_t awaiting_turn_{};
     bool committed_{}, ping_writing_{};
-    bool power_held_{}, hello_sent_{}, ending_{};
+    bool power_held_{}, ending_{};
+    Time deliveries_{}, hello_delivery_{};
     std::array<char, 28> accept_{};
     detail::Decoder decoder_;
     std::array<char, text_limit> response_{};
@@ -223,6 +238,6 @@ class Client {
     std::array<std::array<char, text_limit>, 2> controls_{};
     Time order_{}, fenced_turn_{}, reply_due_{};
     Kind sending_{};
-    std::uint32_t sending_turn_{};
+    std::uint32_t sending_turn_{}, sending_stream_{}, closed_upload_turn_{};
 };
 } // namespace mikrobi::wss

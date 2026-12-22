@@ -317,7 +317,13 @@
     "wss::early acknowledgement or nonfatal error never confirms hello",
     "wss::protocol close follows a progressing prefix and drops queued media",
     "wss::a stalled prefix cannot extend a protocol close flush",
-    "wss::a stale opener callback cannot commit a reused turn after reconnect"
+    "wss::a stale opener callback cannot commit a reused turn after reconnect",
+    "wss::same poll hello acknowledgement follows callback order",
+    "wss::session timers cannot preempt a bounded protocol close",
+    "wss::endpoint withdraws only upload work before reply selection",
+    "wss::endpoint respects committed prefixes and fences an unresolved upload",
+    "wss::reserved listen resolves the stream separately from the turn",
+    "wss::sixty millisecond upload cap includes staged blocked and partial frames"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",

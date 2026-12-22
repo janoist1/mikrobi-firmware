@@ -11,14 +11,18 @@ namespace {
 using detail::abort_budget;
 using detail::plus;
 using detail::write_budget;
-// Reserve the supported wake lag only for work we must finish locally.
-constexpr Time abort_margin = 20'000;
+// Local aborts need time for HAL dispatch and fence completion after wakeup.
+constexpr Time wake_lag = 20'000, teardown_reserve = 5'000;
+constexpr Time abort_margin = wake_lag + teardown_reserve;
 constexpr Time abort_trigger(Time end) { return end == UINT64_MAX ? end : end - abort_margin; }
 bool live(State state) {
     return state == State::connecting || state == State::upgrading || state == State::hello ||
            state == State::ready || state == State::closing;
 }
 bool urgent(Kind kind) { return kind == Kind::cancel || kind == Kind::cancelled; }
+bool upload(Kind kind, std::uint32_t stream) {
+    return kind == Kind::media || kind == Kind::upload || stream != 0;
+}
 } // namespace
 
 Client::Client(hal::Network &net, const hal::MonotonicClock &clock, Session &session,
@@ -30,9 +34,8 @@ Client::Client(hal::Network &net, const hal::MonotonicClock &clock, Session &ses
 Client::~Client() { MIKROBI_REQUIRE(!live(state_) && state_ != State::draining); }
 
 template <class T>
-hal::Receiver<T> Client::Pending<T>::arm(hal::Operation operation,
-                                         const hal::MonotonicClock &source) noexcept {
-    clock = &source;
+hal::Receiver<T> Client::Pending<T>::arm(hal::Operation operation, Client &client) noexcept {
+    owner = &client;
     MIKROBI_REQUIRE(!busy && !done);
     id = operation;
     busy = true;
@@ -46,7 +49,8 @@ hal::Receiver<T> Client::Pending<T>::arm(hal::Operation operation,
                     }
                 }(event);
                 if (pending.busy && result.operation == pending.id) {
-                    pending.observed = pending.clock->now().us;
+                    pending.observed = pending.owner->clock_.now().us;
+                    pending.delivery = ++pending.owner->deliveries_;
                     pending.value = event;
                     pending.busy = false;
                     pending.done = true;
@@ -91,19 +95,20 @@ void Client::connect() noexcept {
     generation_ = generation_ ? generation_ + 2 : 1;
     sequence_ = 0;
     state_ = State::connecting;
-    hello_sent_ = ending_ = reply_ = committed_ = ping_writing_ = false;
+    deliveries_ = hello_delivery_ = 0;
+    ending_ = reply_ = committed_ = ping_writing_ = false;
     pending_close_.reset();
     pending_open_ = 0;
     ack_due_ = awaiting_turn_ = 0;
     pong_due_ = reply_due_ = delay_ = fenced_turn_ = order_ = response_size_ = 0;
     sending_ = Kind::control;
-    sending_turn_ = 0;
+    sending_turn_ = sending_stream_ = closed_upload_turn_ = 0;
     packet_cap_ = packet_limit;
     decoder_.reset();
     power(true);
     phase_due_ = plus(clock_.now().us, 10'000'000);
     auto r = request(phase_due_);
-    auto status = net_.connect(r, endpoint_, connection_.arm(r.operation, clock_));
+    auto status = net_.connect(r, endpoint_, connection_.arm(r.operation, *this));
     if (status != Status::ok) {
         connection_ = {};
         fail(status);
@@ -129,8 +134,7 @@ void Client::retire(State next, Time detected, Time delay) noexcept {
     net_.cancel(through);
     const auto now = clock_.now().us;
     hal::Request r{{{generation_ + 1}, 1}, {{abort_due_}}};
-    if (now >= abort_due_ ||
-        net_.abort(r, through, fence_.arm(r.operation, clock_)) != Status::ok) {
+    if (now >= abort_due_ || net_.abort(r, through, fence_.arm(r.operation, *this)) != Status::ok) {
         fence_ = {};
         ++counts_.abort_failures;
     }
@@ -295,7 +299,7 @@ void Client::receive() noexcept {
     auto r = request(state_ == State::ready ? UINT64_MAX : phase_due_);
     auto buffer = rx_.buffer;
     buffer.bytes = std::min<std::uint32_t>(buffer.bytes, text_limit);
-    auto status = net_.receive(r, buffer, reading_.arm(r.operation, clock_));
+    auto status = net_.receive(r, buffer, reading_.arm(r.operation, *this));
     if (status != Status::ok) {
         reading_ = {};
         fail(status);
@@ -332,7 +336,7 @@ void Client::input() noexcept {
 void Client::send() noexcept {
     auto r = request(std::min(write_due_, abort_trigger(abort_limit())));
     auto status = net_.send(r, {tx_.buffer.handle, static_cast<std::uint32_t>(unsent_)},
-                            writing_.arm(r.operation, clock_));
+                            writing_.arm(r.operation, *this));
     if (status != Status::ok) {
         writing_ = {};
         fail(status);
@@ -352,6 +356,10 @@ void Client::sent() noexcept {
         pending_open_ = 0;
         session_.turn_open(generation_, sending_turn_, OpenResult::committed);
     }
+    if (sending_stream_) {
+        session_.stream_open(generation_, sending_turn_, sending_stream_, OpenResult::committed);
+        sending_stream_ = 0;
+    }
     unsent_ -= event.bytes;
     if (unsent_) {
         committed_ = true;
@@ -359,10 +367,16 @@ void Client::sent() noexcept {
         return;
     }
     committed_ = false;
+    frame_sent();
+    sending_ = Kind::control;
+    sending_turn_ = 0;
+}
+
+void Client::frame_sent() noexcept {
     if (state_ == State::upgrading) {
         clear_tx();
-    } else if (state_ == State::hello) {
-        hello_sent_ = true;
+    } else if (state_ == State::hello && !hello_delivery_) {
+        hello_delivery_ = writing_.delivery;
     } else if (state_ == State::closing) {
         if (pending_close_) {
             write_close(*pending_close_);
@@ -378,8 +392,6 @@ void Client::sent() noexcept {
     } else if (sending_ == Kind::goodbye) {
         close(1000, State::off);
     }
-    sending_ = Kind::control;
-    sending_turn_ = 0;
 }
 
 char *Client::storage(std::size_t index) noexcept {
@@ -387,15 +399,40 @@ char *Client::storage(std::size_t index) noexcept {
     return index < media_.size() ? media_[index].data() : controls_[index - media_.size()].data();
 }
 
-void Client::purge(std::uint32_t turn) noexcept {
-    if (unsent_ && sending_turn_ == turn && !urgent(sending_) && !committed_) {
+bool Client::purge(std::uint32_t turn, bool upload_only) noexcept {
+    const auto matches = [turn, upload_only](Kind kind, auto id, auto stream) {
+        return turn == id && (upload_only ? upload(kind, stream) : !urgent(kind));
+    };
+    const auto withdraw = [this, turn](std::uint32_t stream) {
+        if (stream) {
+            session_.stream_open(generation_, turn, stream, OpenResult::withdrawn);
+        }
+    };
+    if (unsent_ && !committed_ && matches(sending_, sending_turn_, sending_stream_)) {
+        if (writing_.busy) {
+            return false;
+        }
+        withdraw(sending_stream_);
         clear_tx();
-        sending_turn_ = 0;
+        sending_turn_ = sending_stream_ = 0;
         sending_ = Kind::control;
     }
-    std::replace_if(
-        queue_.begin(), queue_.end(),
-        [turn](const Item &item) { return item.turn == turn && !urgent(item.kind); }, Item{});
+    for (auto &item : queue_) {
+        if (matches(item.kind, item.turn, item.stream)) {
+            withdraw(item.stream);
+            item = {};
+        }
+    }
+    return true;
+}
+
+void Client::close_upload(std::uint32_t turn, Time received) noexcept {
+    if (turn > closed_upload_turn_) {
+        closed_upload_turn_ = turn;
+        if (!purge(turn, true)) {
+            abort(generation_, received);
+        }
+    }
 }
 
 Status Client::cancel_turn(std::uint32_t turn, Time detected, bool withdraw) noexcept {
@@ -407,13 +444,10 @@ Status Client::cancel_turn(std::uint32_t turn, Time detected, bool withdraw) noe
         return Status::invalid;
     }
     // hal-v1.0 cannot separately recall a loan with unknown byte progress.
-    const bool unresolved =
-        writing_.busy && sending_turn_ == turn && !urgent(sending_) && !committed_;
-    if (unresolved || (!withdraw && now >= abort_trigger(plus(detected, abort_budget)))) {
+    if ((!withdraw && now >= abort_trigger(plus(detected, abort_budget))) || !purge(turn, false)) {
         abort(generation_, detected);
         return Status::cancelled;
     }
-    purge(turn);
     if (withdraw) {
         pending_open_ = 0;
         session_.turn_open(generation_, turn, OpenResult::withdrawn);
@@ -423,15 +457,15 @@ Status Client::cancel_turn(std::uint32_t turn, Time detected, bool withdraw) noe
     return Status::ok;
 }
 
-Status Client::enqueue(Time socket_id, Kind kind, Bytes data, std::uint32_t turn,
-                       Time detected) noexcept {
+Status Client::enqueue(Time socket_id, Kind kind, Bytes data, std::uint32_t turn, Time detected,
+                       std::uint32_t stream) noexcept {
     if (socket_id != generation_ || state_ != State::ready || ending_) {
         return Status::stale;
     }
-    const bool media = kind == Kind::media;
-    if (data.empty() || data.size() > (media ? packet_cap_ : text_limit) ||
-        (!turn && (media || urgent(kind) || kind == Kind::turn_open)) ||
-        (kind == Kind::turn_open && pending_open_)) {
+    if (data.empty() || data.size() > (kind == Kind::media ? packet_cap_ : text_limit) ||
+        (!turn && (upload(kind, stream) || urgent(kind) || kind == Kind::turn_open)) ||
+        (stream && (!(stream & 1U) || (kind != Kind::stream_open && kind != Kind::turn_open))) ||
+        (!stream && kind == Kind::stream_open) || (kind == Kind::turn_open && pending_open_)) {
         return Status::invalid;
     }
     Time due = 0;
@@ -446,23 +480,36 @@ Status Client::enqueue(Time socket_id, Kind kind, Bytes data, std::uint32_t turn
             due = std::min(due, reply_due_);
             reply_due_ = 0;
         }
-    } else if (turn && turn <= fenced_turn_) {
+    } else if (turn &&
+               (turn <= fenced_turn_ || (upload(kind, stream) && turn <= closed_upload_turn_))) {
         return Status::stale;
     }
+    return queue({0, due, kind, turn, stream, data.size()}, data, detected);
+}
+
+Status Client::queue(Item item, Bytes data, Time detected) noexcept {
+    const bool media = item.kind == Kind::media;
+    // The active frame still consumes one slot until the last byte is taken.
+    bool reserve = media && unsent_ && sending_ == Kind::media;
     for (std::size_t i = 0; i < queue_.size(); ++i) {
         if (media == (i < media_.size()) && !queue_[i].order) {
-            std::memcpy(storage(i), data.data(), data.size());
-            queue_[i] = {++order_, due, kind, turn, data.size()};
-            if (kind == Kind::turn_open) {
-                pending_open_ = turn;
+            if (reserve) {
+                reserve = false;
+                continue;
             }
-            ending_ = kind == Kind::goodbye;
+            std::memcpy(storage(i), data.data(), data.size());
+            item.order = ++order_;
+            queue_[i] = item;
+            if (item.kind == Kind::turn_open) {
+                pending_open_ = item.turn;
+            }
+            ending_ = item.kind == Kind::goodbye;
             return Status::ok;
         }
     }
     ++counts_.overflow;
-    if (urgent(kind)) {
-        abort(socket_id, detected);
+    if (urgent(item.kind)) {
+        abort(generation_, detected);
     }
     return Status::busy;
 }
@@ -487,6 +534,7 @@ void Client::write_next() noexcept {
         queue_[first] = {};
         sending_ = item.kind;
         sending_turn_ = item.turn;
+        sending_stream_ = item.stream;
         frame(item.kind == Kind::media ? Opcode::binary : Opcode::text, {storage(first), item.size},
               item.due ? item.due : plus(now, write_budget));
     } else if (state_ == State::ready && !pong_due_ && now - idle_ >= 20'000'000) {

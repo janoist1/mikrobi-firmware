@@ -218,7 +218,10 @@ void Client::message(bool binary, Bytes bytes) noexcept {
         close(1002, State::denied);
         return;
     }
-    const bool early = state_ == State::hello && !hello_sent_;
+    // Buffer bookkeeping runs write-first. Negotiation follows HAL delivery
+    // order even when both callbacks have the same monotonic timestamp.
+    const bool early =
+        state_ == State::hello && (!hello_delivery_ || reading_.delivery < hello_delivery_);
     const auto decision = early ? session_.before_hello(bytes) : session_.message(binary, bytes);
     if (decision.action == Action::deny || decision.action == Action::retry) {
         close(decision.close_code, decision.action == Action::deny ? State::denied : State::waiting,
@@ -232,6 +235,9 @@ void Client::message(bool binary, Bytes bytes) noexcept {
         if (decision.fence_turn && cancel_turn(decision.fence_turn, received) == hal::Status::ok &&
             !reply_due_) {
             reply_due_ = detail::plus(received, detail::abort_budget);
+        }
+        if (decision.closed_upload_turn && state_ == State::ready) {
+            close_upload(decision.closed_upload_turn, received);
         }
         return;
     }
@@ -254,6 +260,8 @@ void Client::close(std::uint16_t code, State after, Time delay) noexcept {
         return;
     }
     state_ = State::closing;
+    // The peer owes no more replies. Keep local abort obligations intact.
+    ack_due_ = pong_due_ = 0;
     next_ = after;
     delay_ = delay;
     phase_due_ = detail::plus(now, detail::write_budget);
