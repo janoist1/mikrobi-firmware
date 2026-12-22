@@ -20,6 +20,8 @@ and the frozen vector replay in doctest.
 Include [model/replay.hpp](model/replay.hpp) and call
 `harness::replay_turns<Adapter>(TURN_VECTORS)` or
 `harness::replay_resume<Adapter>(RESUME_VECTORS)` with the projected file path.
+The replay needs a default-constructible, assignable adapter. A Turn adapter has a public
+`result`, a Resume adapter also a `step(HelloAck, Port&)`.
 
 Implement one synchronous `step(input, Port&)` returning the
 machine's observable state. Bind the real outbound ports to the supplied observer during

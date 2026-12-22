@@ -4,7 +4,7 @@
 
 ## How to take one task
 
-Use the [joint booking](../../mikrobi-server/docs/SCHEDULE.md#parallel-sessions) for wave order and the **Needs** list for hard dependencies across lanes. Claim the task, paths, build revisions and shared protocol revision (proposed `v1.0-draft3`, frozen by PR-005) before editing. W0 freezes scoring. W2 freezes available M0 observations and the gap list. PR-003 completes matched A evidence in B2. Device rows stay open through sim exits.
+Use the [joint booking](../../mikrobi-server/docs/SCHEDULE.md#parallel-sessions) for wave order and the **Needs** list for hard dependencies across lanes. Claim the task, paths, build revisions and shared protocol revision (`v1.0`, frozen by PR-005) before editing. W0 freezes scoring. W2 freezes available M0 observations and the gap list. PR-003 completes matched A evidence in B2. Device rows stay open through sim exits.
 
 Estimates include tests and handoff. **S** ≤15 min, **M** >15–45 min, **L** >45–120 min of agent effort. Split larger work. **Bench** adds direct **Operator** and **Unattended** robot minutes. **Owner** decisions, approvals and listening can overlap. **Calendar** shows minimum waits or service checks. Count timed cohorts once. The schedule reserves setup and return separately.
 
@@ -179,7 +179,7 @@ Provide scripted HAL test doubles for monotonic time, I2S, flash, radio and peer
 
 **Own** `.github/workflows/ci.yml`, `tools/ci.sh`, `tools/gates/`, gate configuration and smoke targets.
 
-**Status** Host gate infrastructure delivered early by owner request. FW-058, FW-050 and PR-005 remain prerequisites for the real core, harness and wire checks. Replace the smoke source manifest and register the headless, golden, conformance and stack suites as their owners land them. FW-066 enables the target job and freezes per-profile map ceilings. Hosted runs and different-model approval remain open. [Gate proof](quality/GATE_PROOF.md)
+**Status** Host gate infrastructure delivered early by owner request. The HAL, the harness and the wire contract have landed in W0. Register the headless, golden, conformance and stack suites as their owners land them. FW-066 enables the target job and freezes per-profile map ceilings. The hosted macOS and Ubuntu jobs run on every push to `main`, and a different model approved the gates. [Gate proof](quality/GATE_PROOF.md)
 
 Run the locked [host quality commands](QUALITY.md#required-ci-on-every-commit), including the CMake/CTest sanitizer matrix, static analysis and dependency allow-list. Register FW-068 stack checks when available. Register the FW-062 headless scenario, FW-063 golden audio and PR-017 conformance jobs as required when their runners land. FW-066 owns the IDF matrix.
 

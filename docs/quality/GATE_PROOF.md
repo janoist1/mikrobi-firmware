@@ -81,6 +81,6 @@ A vendor entry may name a `digest_list`, a `sha256sum` file inside the vendor di
 | Gate self-linting is absent | Firmware CI owner | Pin and qualify Ruff, ShellCheck and actionlint. |
 | The TODO task-ID and 40-line report checks are absent | Firmware CI owner | Implement the two reporting checks from the quality policy. |
 
-Hosted runner results and different-model approval remain open. The sim dialogue, golden media, wire vectors, N-client isolation, stack, actual target maps, packaged size and partition fit remain under their owning tasks. FW-066 owns `.github/workflows/t25s.yml` and qualifies the map parser on both real ESP-IDF profiles. Bench and release measurements are outside FW-049's smoke scope.
+The hosted macOS and Ubuntu jobs run on every push to `main`. The sim dialogue, golden media, wire vectors, N-client isolation, stack, actual target maps, packaged size and partition fit remain under their owning tasks. FW-066 owns `.github/workflows/t25s.yml` and qualifies the map parser on both real ESP-IDF profiles. Bench and release measurements are outside FW-049's smoke scope.
 
 To undo this pass, restore the gate code, configuration, tests and docs from the owner's pre-pass snapshot. The ignored tool environment and build evidence can be recreated. The replay used no board, app deployment or live service.

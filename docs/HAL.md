@@ -1,6 +1,12 @@
 # Portable core and HAL
 
-**Revision** `hal-v1.0-draft2` · Freeze at the W0 boundary.
+**Revision** `hal-v1.0`, frozen at the W0 boundary together with the source list in
+`components/portable_sources.txt`.
+
+A change to a port signature, ownership, cancellation or timing rule needs a new
+revision here, the contract cases of `tests/FW-058` and `tests/FW-061` updated in the
+same commit, and a review by a different model. New portable components extend the
+source list through the registration below and keep this revision.
 
 FW-058 defines the boundary between the portable C++17 core and host or ESP-IDF
 adapters. The composition supplies the port instances, clocks and pool storage
