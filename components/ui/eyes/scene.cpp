@@ -46,6 +46,11 @@ void paint_dome(const Strip &strip, const Shape &shape) noexcept {
     rows.rounded(box, shape.radius, shape.color);
 }
 
+bool touches(Rect a, Rect b) noexcept {
+    return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height &&
+           b.y < a.y + a.height;
+}
+
 void paint_shape(const Strip &strip, Shape shape, int origin_x) noexcept {
     shape.box.x -= origin_x;
     switch (shape.kind) {
@@ -140,10 +145,14 @@ void paint(const Scene &scene, Rect area, std::uint16_t *pixels) noexcept {
     strip.rectangle({0, area.y, area.width, area.height}, 0);
     for (const auto &layer : scene) {
         for (const auto &shape : layer.shapes) {
-            paint_shape(strip, shape, area.x);
+            if (touches(shape.box, area)) {
+                paint_shape(strip, shape, area.x);
+            }
         }
         for (const auto &line : layer.lines) {
-            paint_line(strip, line, area.x);
+            if (touches(line.box(), area)) {
+                paint_line(strip, line, area.x);
+            }
         }
     }
 }

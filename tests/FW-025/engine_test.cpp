@@ -90,6 +90,19 @@ TEST_CASE("wire emotions resolve and unknown names stay neutral") {
     CHECK(emotion_named("winking") == Emotion::winking);
     CHECK(emotion_named("confused") == Emotion::confused);
     CHECK(emotion_named("relaxed") == Emotion::relaxed);
+    struct Alias {
+        std::string_view name{};
+        Emotion emotion{};
+    };
+    for (const auto &alias :
+         {Alias{"funny", Emotion::laughing}, Alias{"silly", Emotion::laughing},
+          Alias{"crying", Emotion::sad}, Alias{"embarrassed", Emotion::sad},
+          Alias{"shocked", Emotion::surprised}, Alias{"kissy", Emotion::loving},
+          Alias{"thinking", Emotion::confused}, Alias{"cool", Emotion::relaxed},
+          Alias{"confident", Emotion::relaxed}, Alias{"sleepy", Emotion::relaxed},
+          Alias{"delicious", Emotion::happy}}) {
+        CHECK(emotion_named(alias.name) == alias.emotion);
+    }
     for (const std::string_view name : {"neutral", "", "Happy", "happ", "happyy", "x-new_1"}) {
         CHECK(emotion_named(name) == Emotion::neutral);
     }

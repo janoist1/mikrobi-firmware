@@ -115,6 +115,13 @@ TEST_CASE("malformed and foreign text becomes bounded boxes") {
     }
 }
 
+TEST_CASE("a combining mark is a box because input must be composed") {
+    const auto text = decode_text("e\xcc\x81");
+    REQUIRE(text.size == 2);
+    CHECK(text.glyphs[0] == only("e"));
+    CHECK(text.glyphs[1] == only("\xff"));
+}
+
 TEST_CASE("space runs fold and long input ends in an ellipsis") {
     CHECK(decode_text(" \t a\r\n\u00a0 b \n") == decode_text("a b"));
     CHECK(decode_text(" \n ").size == 0);

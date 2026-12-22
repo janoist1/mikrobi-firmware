@@ -187,5 +187,24 @@ struct Rig {
     ui::Eyes twin;
 };
 
+// A rig whose transfers wait for the test.
+struct HeldRig : Rig {
+    explicit HeldRig(ui::Geometry size = reference_size) : Rig(size) { panel.automatic = false; }
+
+    void release(hal::Status status = hal::Status::ok, std::uint32_t missing = 0) {
+        panel.release(panel.submitted.size() - 1, status, missing);
+    }
+    // Finish the frame in progress one strip at a time.
+    void drain() {
+        for (int i = 0; i < 400 && !display.drained(); ++i) {
+            if (panel.busy != 0) {
+                release();
+            }
+            display.poll();
+        }
+        REQUIRE(display.drained());
+    }
+};
+
 } // namespace mikrobi::test
 #endif

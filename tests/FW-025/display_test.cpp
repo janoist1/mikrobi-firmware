@@ -9,29 +9,6 @@ using namespace mikrobi::test;
 using namespace mikrobi::ui;
 using hal::Status;
 
-namespace {
-
-// A rig whose transfers wait for the test.
-struct HeldRig : Rig {
-    explicit HeldRig(Geometry size = reference_size) : Rig(size) { panel.automatic = false; }
-
-    void release(Status status = Status::ok, std::uint32_t missing = 0) {
-        panel.release(panel.submitted.size() - 1, status, missing);
-    }
-    // Finish the frame in progress one strip at a time.
-    void drain() {
-        for (int i = 0; i < 400 && !display.drained(); ++i) {
-            if (panel.busy != 0) {
-                release();
-            }
-            display.poll();
-        }
-        REQUIRE(display.drained());
-    }
-};
-
-} // namespace
-
 TEST_CASE("dirty strips keep the panel equal to a full repaint") {
     for (const auto size : {reference_size, Geometry{97, 81}, Geometry{240, 320}}) {
         Rig rig(size);
@@ -57,57 +34,6 @@ TEST_CASE("dirty strips keep the panel equal to a full repaint") {
         CHECK(sent < rig.panel.pixels.size() * 600 / 4);
         CHECK(rig.display.feedback().dropped == 0);
     }
-}
-
-TEST_CASE("speech draws ten to fifteen frames in every second") {
-    // Owner poll intervals, including ones that do not divide the frame period.
-    for (const std::uint64_t interval : {1'000U, 7'000U, 10'000U, 33'000U, 66'000U}) {
-        CAPTURE(interval);
-        Rig rig;
-        rig.show({Activity::speaking, Emotion::happy});
-        rig.settle();
-        std::uint64_t before = rig.display.feedback().presented;
-        std::uint64_t now = 0;
-        for (std::uint64_t second = 1; second <= 20; ++second) {
-            while (now + interval < second * 1'000'000) {
-                now += interval;
-                rig.at(now);
-                rig.settle();
-            }
-            const auto frames = rig.display.feedback().presented - before;
-            before += frames;
-            CHECK(frames >= 10);
-            CHECK(frames <= 15);
-        }
-        CHECK(rig.display.feedback().skipped == 0);
-    }
-}
-
-TEST_CASE("an unchanged picture sends nothing and the grid survives late polls") {
-    Rig rig;
-    rig.show({Activity::attention});
-    for (std::uint64_t t = 0; t <= 800'000; t += frame_us) {
-        rig.at(t);
-        rig.settle();
-    }
-    const auto sent = rig.panel.submitted.size();
-    rig.at(880'000);
-    rig.settle();
-    CHECK(rig.panel.submitted.size() == sent);
-    rig.show({Activity::attention, {}, 1});
-    rig.at(959'999);
-    rig.settle();
-    CHECK(rig.panel.submitted.size() == sent);
-    rig.at(960'000);
-    rig.settle();
-    CHECK(rig.panel.submitted.size() == sent + 1);
-    CHECK(rig.display.feedback().skipped == 0);
-    rig.show({Activity::attention, {}, 2});
-    rig.at(960'000 + 3 * frame_us + 5);
-    rig.settle();
-    CHECK(rig.display.feedback().skipped == 2);
-    CHECK(rig.display.feedback().redraw_age_us == 3 * frame_us + 5);
-    CHECK(rig.panel.submitted.size() == sent + 2);
 }
 
 TEST_CASE("each poll touches the port once and submits at most one strip") {
@@ -182,13 +108,92 @@ TEST_CASE("a stalled sink leaves capture free and its strip expires at equality"
     CHECK(rig.display.drained());
     CHECK(rig.display.feedback().presented == 0);
 
-    // The grid starts at zero, so 960 ms is the tick that a poll at one second draws.
+    // The poll at 200 ms served the tick at 180 ms. The poll at one second serves 980 ms.
     rig.at(1'000'000);
     rig.display.poll();
     rig.drain();
     CHECK(rig.display.feedback().presented == 1);
     CHECK(rig.display.feedback().redraw_age_us == 1'000'000);
-    CHECK(rig.panel.pixels == rig.expected(960'000));
+    CHECK(rig.panel.pixels == rig.expected(980'000));
+}
+
+TEST_CASE("the frame of a new activity is retried once at the next poll") {
+    enum class Fault { refusal, io, timeout };
+    for (const auto fault : {Fault::refusal, Fault::io, Fault::timeout}) {
+        CAPTURE(static_cast<int>(fault));
+        for (const unsigned failures : {1U, 2U}) {
+            HeldRig rig;
+            rig.show({Activity::sleeping});
+            rig.display.poll();
+            rig.drain();
+            rig.at(200'000);
+            rig.display.poll();
+            rig.drain();
+            const auto presented = rig.display.feedback().presented;
+            const auto generation = rig.display.last_generation().value;
+            std::uint64_t now = 201'000;
+            rig.at(now);
+            rig.show({Activity::attention});
+            // The grid restarts at each attempt. A failure costs one poll, not a tick.
+            for (unsigned i = 0; i < failures; ++i) {
+                rig.panel.refuse = fault == Fault::refusal ? Status::busy : Status::ok;
+                rig.display.poll();
+                CHECK(rig.display.last_generation().value == generation + 1 + i);
+                if (fault != Fault::refusal) {
+                    rig.release(fault == Fault::io ? Status::io_error : Status::timed_out);
+                }
+                CHECK(rig.display.drained());
+                CHECK(rig.display.feedback().dropped == i + 1);
+                now += 1000;
+                rig.at(now);
+            }
+            rig.panel.refuse = Status::ok;
+            rig.display.poll();
+            if (failures == 2) { // The second failure waits for the tick of the retry.
+                CHECK(rig.display.drained());
+                rig.at(281'999);
+                rig.display.poll();
+                CHECK(rig.display.drained());
+                CHECK(rig.display.last_generation().value == generation + 2);
+                now = 282'000;
+                rig.at(now);
+                rig.display.poll();
+            }
+            CHECK(rig.panel.busy == 1);
+            rig.drain();
+            CHECK(rig.display.feedback().presented == presented + 1);
+            CHECK(rig.display.feedback().activity_age_us == now - 201'000);
+            CHECK(rig.panel.pixels == rig.expected(now));
+        }
+    }
+}
+
+TEST_CASE("a failed older frame leaves the retry of the newer activity untouched") {
+    HeldRig rig;
+    rig.show({Activity::attention});
+    rig.display.poll();
+    rig.at(1000);
+    rig.show({Activity::listening});
+    rig.release(Status::io_error);
+    rig.display.poll(); // The first attempt for listening.
+    CHECK(rig.display.last_generation().value == 2);
+    rig.release(Status::io_error);
+    rig.at(2000);
+    rig.display.poll(); // Its one retry.
+    CHECK(rig.display.last_generation().value == 3);
+    rig.release(Status::io_error);
+    rig.at(3000);
+    rig.display.poll();
+    CHECK(rig.display.last_generation().value == 3);
+    CHECK(rig.display.drained());
+    rig.show({Activity::thinking}); // The next activity has a retry of its own.
+    rig.display.poll();
+    rig.release(Status::io_error);
+    rig.at(4000);
+    rig.display.poll();
+    CHECK(rig.display.last_generation().value == 5);
+    rig.drain();
+    CHECK(rig.panel.pixels == rig.expected(4000));
 }
 
 TEST_CASE("a success observed at the limit is late and just before it counts") {
@@ -205,27 +210,6 @@ TEST_CASE("a success observed at the limit is late and just before it counts") {
         rig.display.poll();
         rig.drain();
     }
-}
-
-TEST_CASE("a slow sink that keeps moving still completes every frame it starts") {
-    HeldRig rig;
-    rig.show({Activity::speaking, {}, 2, "Lassú kijelző"});
-    std::uint64_t now = 0;
-    while (now < 20'000'000) {
-        rig.display.poll();
-        now += 90'000; // Just inside the limit for one strip.
-        rig.at(now);
-        if (rig.panel.busy != 0) {
-            rig.release();
-        }
-    }
-    const auto &feedback = rig.display.feedback();
-    CHECK(feedback.dropped == 0);
-    CHECK(feedback.presented > 5);
-    CHECK(feedback.skipped > 100);
-    CHECK(feedback.max_redraw_age_us >= 40 * 90'000);
-    rig.display.poll();
-    rig.drain();
 }
 
 TEST_CASE("any failed transfer is repainted completely") {
@@ -277,76 +261,6 @@ TEST_CASE("any failed transfer is repainted completely") {
     }
 }
 
-TEST_CASE("a new activity goes first between strips and measures its age") {
-    HeldRig rig;
-    rig.show({Activity::sleeping});
-    rig.display.poll();
-    rig.drain();
-    rig.at(80'000);
-    rig.show({Activity::sleeping, {}, 3, "Két sor szöveg, ami több csíkot kér a kijelzőtől"});
-    rig.display.poll();
-    REQUIRE(rig.panel.busy == 1);
-    const auto before = rig.panel.submitted.size();
-    rig.at(90'000);
-    rig.show({Activity::attention, {}, 3});
-    rig.display.poll();
-    CHECK(rig.panel.submitted.size() == before); // The strip on the bus finishes first.
-    rig.at(91'000);
-    rig.release();
-    rig.display.poll();
-    CHECK(rig.display.feedback().superseded == 1);
-    CHECK(rig.display.feedback().dropped == 1);
-    CHECK(rig.panel.submitted.back().operation.generation.value == 3);
-    rig.at(97'000);
-    rig.drain();
-    CHECK(rig.panel.pixels == rig.expected(91'000));
-    CHECK(rig.display.feedback().activity_age_us == 7'000);
-    CHECK(rig.display.feedback().max_activity_age_us == 7'000);
-    rig.at(171'000);
-    rig.display.poll();
-    rig.drain();
-    CHECK(rig.display.feedback().activity_age_us == 7'000);
-}
-
-TEST_CASE("a change during a frame is not reported as shown by that frame") {
-    HeldRig rig;
-    rig.at(5'000);
-    rig.show({Activity::attention});
-    rig.display.poll();
-    rig.show({Activity::listening}); // Same clock reading as the frame.
-    rig.at(9'000);
-    while (rig.display.feedback().presented == 0) {
-        rig.release();
-        if (rig.display.feedback().presented == 0) {
-            rig.display.poll();
-        }
-    }
-    CHECK(rig.display.feedback().activity_age_us == 0);
-    rig.at(11'000);
-    rig.display.poll();
-    rig.drain();
-    CHECK(rig.display.feedback().presented == 2);
-    CHECK(rig.display.feedback().activity_age_us == 6'000);
-    CHECK(rig.panel.pixels == rig.expected(11'000));
-}
-
-TEST_CASE("constant switching still presents complete frames") {
-    HeldRig rig;
-    std::uint64_t now = 0;
-    for (unsigned i = 0; i < 2000; ++i) {
-        now += 1000;
-        rig.at(now);
-        rig.show({i % 2 == 0 ? Activity::listening : Activity::thinking});
-        if (rig.panel.busy != 0) {
-            rig.release();
-        }
-        rig.display.poll();
-    }
-    CHECK(rig.display.feedback().presented > 20);
-    CHECK(rig.display.feedback().dropped == 0);
-    rig.drain();
-}
-
 TEST_CASE("pause fences the frame and resume repaints the whole screen") {
     HeldRig rig;
     rig.show({Activity::speaking});
@@ -373,6 +287,27 @@ TEST_CASE("pause fences the frame and resume repaints the whole screen") {
     rig.drain();
     CHECK(rig.panel.pixels == rig.expected(3'000'000));
     CHECK(rig.display.feedback().max_redraw_age_us == 0); // The pause does not count.
+    // The same activity between two ticks: only resume itself asks for the repaint.
+    rig.at(3'010'000);
+    rig.display.pause();
+    rig.at(9'010'000);
+    rig.display.resume();
+    rig.display.poll();
+    CHECK(rig.panel.busy == 1);
+    rig.drain();
+    CHECK(rig.panel.pixels == rig.expected(9'010'000));
+    // A change that was never shown does not age during a pause.
+    rig.at(9'020'000);
+    rig.show({Activity::sleeping});
+    rig.display.pause();
+    rig.at(3'600'000'000);
+    rig.display.resume();
+    rig.display.poll();
+    rig.at(3'600'004'000);
+    rig.drain();
+    CHECK(rig.display.feedback().activity_age_us == 4'000);
+    CHECK(rig.display.feedback().max_activity_age_us == 4'000);
+    CHECK(rig.display.feedback().skipped == 0);
     const auto sent = rig.panel.submitted.size();
     rig.display.resume(); // Without a pause this is no reason to repaint.
     rig.display.poll();

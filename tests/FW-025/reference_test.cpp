@@ -28,8 +28,7 @@ VisibleState scripted(const Look &look, unsigned tick) {
 
 } // namespace
 
-// These pictures are the approved reference for later display work. They are original and do not
-// reproduce the legacy ones.
+// Pinned, approval pending. The pictures are original and make no claim about the legacy ones.
 TEST_CASE("reference pictures match on the desktop screen") {
     constexpr std::array<std::uint32_t, looks.size()> expected{
         0xd760d6fdU, 0x81c53eb5U, 0x5d9394c5U, 0x48db8941U, 0xd40d4b35U, 0xdbcb13bdU,

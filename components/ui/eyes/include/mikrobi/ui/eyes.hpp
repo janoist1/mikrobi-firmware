@@ -67,6 +67,8 @@ class Eyes {
     Eyes(Geometry size, std::uint32_t seed) noexcept;
 
     // Copies the text. Repeating a state restarts nothing. True when the activity changed.
+    // The pose eases into the new one. Glances, sweeps and blinks belong to an activity and
+    // restart with it, so only a change of emotion alone is free of jumps.
     bool update(const VisibleState &state, hal::MonotonicTime now) noexcept;
     // A time before the last update shows that update at its start.
     Scene scene(hal::MonotonicTime now) const noexcept;

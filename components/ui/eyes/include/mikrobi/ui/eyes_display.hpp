@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace mikrobi::ui {
 
@@ -31,10 +32,11 @@ struct EyesFeedback {
     std::uint64_t superseded{};
     // Frame ticks that passed without a draw because the owner or the sink was slow.
     std::uint64_t skipped{};
-    // How long the panel had been behind the animation when a frame completed.
+    // From the tick of the previous complete frame to the end of this one.
     std::uint64_t redraw_age_us{};
     std::uint64_t max_redraw_age_us{};
-    // From show() with a new activity to the end of the first frame that contains it.
+    // From show() with a new activity to the end of the first frame that contains it or a later
+    // activity. The oldest change that no complete frame has shown counts.
     std::uint64_t activity_age_us{};
     std::uint64_t max_activity_age_us{};
     hal::MonotonicTime transfer_observed{};
@@ -45,7 +47,14 @@ struct EyesFeedback {
 //
 // Frames start on a fixed tick or at once for a new activity, and send only changed rectangles.
 // No frame is queued: ticks that pass during a slow transfer are skipped. After a drop the
-// affected rectangles stay stale until a later complete frame has repainted them.
+// affected rectangles stay stale until a later complete frame has repainted them. The frame of a
+// new activity is retried once at the next poll, then on the tick.
+//
+// Poll cadence: one poll sends one strip of up to 4 KiB, so the poll interval bounds the speed.
+// At 296 x 240 a new activity takes about 10 strips, eyes first, and about 7 more when a caption
+// changes with it. A full repaint takes 40. Poll at least every 10 ms for 10 to 15 frames per
+// second while speaking, and every 4 ms or faster to complete a new activity without a caption
+// change within 50 ms.
 class EyesDisplay {
   public:
     EyesDisplay(hal::Display &port, const hal::MonotonicClock &clock, StripPool &pool,
@@ -107,12 +116,14 @@ class EyesDisplay {
     hal::MonotonicTime due_{};
     hal::MonotonicTime frame_at_{};
     hal::MonotonicTime current_at_{}; // The panel matched the animation at this time.
-    hal::MonotonicTime activity_at_{};
-    std::uint64_t activity_{}; // Counts activity changes.
-    std::uint64_t frame_activity_{};
-    std::uint64_t seen_activity_{};
+    // The oldest activity change that no complete frame shows, the one in the frame in progress
+    // and the first one after that frame began.
+    std::optional<hal::MonotonicTime> unseen_since_{};
+    std::optional<hal::MonotonicTime> frame_since_{};
+    std::optional<hal::MonotonicTime> next_since_{};
     bool urgent_{true}; // Draw at the next poll instead of the next tick.
     bool frame_urgent_{};
+    bool retried_{}; // The early retry for the latest activity is used up.
     bool paused_{};
     EyesFeedback feedback_{};
 };

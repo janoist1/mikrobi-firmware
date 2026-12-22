@@ -17,7 +17,7 @@ EyesDisplay::EyesDisplay(hal::Display &port, const hal::MonotonicClock &clock, S
                          const EyesConfig &config) noexcept
     : port_(port), clock_(clock), pool_(pool), config_(config), supported_(usable(config)),
       eyes_(supported_ ? config.size : fallback, config.seed), latest_(config.after),
-      current_at_(clock.now()) {
+      due_(clock.now()), current_at_(due_) {
     invalidate();
 }
 
@@ -48,9 +48,10 @@ Status EyesDisplay::show(const VisibleState &state) noexcept {
     }
     const auto now = clock_.now();
     if (eyes_.update(state, now)) {
-        activity_at_ = now;
-        ++activity_;
+        unseen_since_ = unseen_since_.value_or(now);
+        next_since_ = next_since_.value_or(now);
         urgent_ = true;
+        retried_ = false;
     }
     return Status::ok;
 }
@@ -79,16 +80,14 @@ void EyesDisplay::poll() noexcept {
 // neither the frame rate nor the picture.
 void EyesDisplay::tick() noexcept {
     const auto now = clock_.now();
-    if (urgent_) {
-        due_.us = now.us + config_.frame_us;
-        begin(now);
-    } else if (now.us >= due_.us) {
-        const auto missed = (now.us - due_.us) / config_.frame_us;
-        const hal::MonotonicTime at{due_.us + missed * config_.frame_us};
-        feedback_.skipped += missed;
-        due_.us = at.us + config_.frame_us;
-        begin(at);
+    if (!urgent_ && now.us < due_.us) {
+        return;
     }
+    const auto missed = now.us < due_.us ? 0 : (now.us - due_.us) / config_.frame_us;
+    feedback_.skipped += missed;
+    const auto at = urgent_ ? now : hal::MonotonicTime{due_.us + missed * config_.frame_us};
+    due_.us = at.us + config_.frame_us;
+    begin(at);
 }
 
 void EyesDisplay::begin(hal::MonotonicTime at) noexcept {
@@ -101,7 +100,8 @@ void EyesDisplay::begin(hal::MonotonicTime at) noexcept {
         }
     }
     frame_at_ = at;
-    frame_activity_ = activity_;
+    frame_since_ = unseen_since_;
+    next_since_.reset();
     frame_urgent_ = urgent_;
     urgent_ = false;
     area_ = 0;
@@ -192,9 +192,9 @@ void EyesDisplay::finish(hal::MonotonicTime now) noexcept {
     feedback_.redraw_age_us = now.us - current_at_.us;
     feedback_.max_redraw_age_us = std::max(feedback_.max_redraw_age_us, feedback_.redraw_age_us);
     current_at_ = frame_at_;
-    if (seen_activity_ != activity_ && frame_activity_ == activity_) {
-        seen_activity_ = activity_;
-        feedback_.activity_age_us = now.us - activity_at_.us;
+    unseen_since_ = next_since_;
+    if (frame_since_) {
+        feedback_.activity_age_us = now.us - frame_since_->us;
         feedback_.max_activity_age_us =
             std::max(feedback_.max_activity_age_us, feedback_.activity_age_us);
     }
@@ -211,6 +211,11 @@ void EyesDisplay::drop(Status reason, bool refused) noexcept {
     // Some strips may be on the panel already. Repaint all of them with a later frame.
     stale_ = dirty_;
     current_ = {};
+    if (frame_urgent_ && !urgent_ && !retried_) {
+        // Try once more without waiting for the tick. A dead port then falls back to the grid.
+        urgent_ = true;
+        retried_ = true;
+    }
 }
 
 void EyesDisplay::expire() noexcept {
@@ -237,8 +242,11 @@ void EyesDisplay::pause() noexcept {
 void EyesDisplay::resume() noexcept {
     if (paused_) {
         paused_ = false;
-        urgent_ = true;
-        current_at_ = clock_.now(); // The pause itself is no redraw delay.
+        // Draw at the next poll. The pause itself is no delay and skips no tick.
+        due_ = current_at_ = clock_.now();
+        if (unseen_since_) {
+            unseen_since_ = current_at_;
+        }
         invalidate();
     }
     check();

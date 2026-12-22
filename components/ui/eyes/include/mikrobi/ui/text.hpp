@@ -16,7 +16,8 @@ inline constexpr int glyph_height = 12;
 inline constexpr std::size_t text_capacity = 512;
 inline constexpr std::size_t line_capacity = 64;
 
-// Decoded text, one alphabet index per character. Longer input ends in an ellipsis.
+// Decoded text, one alphabet index per character. Input over 512 characters ends in an ellipsis,
+// although the wire allows 2,048 bytes: a caption is one sentence, not a story.
 struct Text {
     std::array<std::uint8_t, text_capacity> glyphs{};
     std::size_t size{};
@@ -25,6 +26,7 @@ bool operator==(const Text &left, const Text &right) noexcept;
 
 // Whitespace and control characters become a space. A character outside the alphabet and each
 // malformed UTF-8 byte become one box, so foreign or damaged text stays visible and bounded.
+// Accented letters must arrive composed (NFC). A separate combining mark becomes a box.
 Text decode_text(std::string_view utf8) noexcept;
 
 // One positioned line. The box is width by glyph_height * scale pixels at x, y.

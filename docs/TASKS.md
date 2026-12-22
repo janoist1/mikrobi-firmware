@@ -324,7 +324,7 @@ Implement adaptive watermark, stream fencing, drain and played-sample reporting.
 
 **Own** `components/ui/eyes/`
 
-**Status** Implemented in W1, see [evidence](evidence/FW-025.md).
+**Status** Implemented in W1, see [evidence](evidence/FW-025.md). Open: the pinned pictures await owner approval, and parity with the legacy frames awaits the owner's rights decision.
 
 Port state, engine and raster to the shared C++ core. Drive emotions, sleep, thinking, buffering, error and job badge from events. Reserve the transit line.
 
