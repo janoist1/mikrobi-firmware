@@ -110,9 +110,11 @@ struct Stop {
     bool limit{};
 };
 enum class Cause { button, superseded, timeout, backpressure, media_gap, shutdown };
-// A button targets the committed turn across phase and stream changes.
-// Queued starts still require their capture token. Stream failures always
-// require the original live stream. No abort crosses a socket generation.
+// button, superseded and shutdown are intents. They target the turn across its
+// phases and streams, also when the tag was taken while its start was queued.
+// A start that is still queued is withdrawn only by its own capture token.
+// timeout, backpressure and media_gap are failures of what the tag names. They
+// need that stream (or none) to be live still. No abort crosses a generation.
 struct Abort {
     Tag tag;
     Cause cause{};
@@ -186,9 +188,9 @@ struct Action {
 // Peer effects authorize use of the current event only. Retire burns a
 // crossed open in Streams without delivering it. Speaker is muted inside the fence.
 // On fence, purge, invalidate callbacks and stop owned work before any write.
-// Upload overflow withdraws all media. Send the session error retry_capture
-// immediately before cancel(backpressure) in the same control lane. Its
-// write is covered by the cancel deadline through the last byte of cancel.
+// Backpressure before the upload closed lost speech, from Abort or a full writer
+// alike. Send the session error retry_capture immediately before the cancel in
+// the same control lane. The cancel deadline covers both through its last byte.
 // Close carries the transport code (zero for immediate abort).
 struct Actions {
     Result result = Result::accept;
@@ -211,7 +213,8 @@ struct Actions {
 // Withdrawing a queued start consumes only its unique capture token.
 // Abort fences once -> waiting for our ack, peer-only cancel -> idle.
 // Repeats do nothing. Crossed cancels require both answers before reuse.
-// A button Start while waiting returns retry without allocating a token.
+// A button Start, Wake or Notice while waiting returns retry and changes nothing,
+// as do Wake and Notice behind a blocked writer or an unfinished answer.
 // Resubmit after settlement and obtain a fresh clean-tail check.
 // A valid Commit blocked by the writer or an unfinished answer returns
 // retry. Recheck tail clearance with the same tag after writer progress.
@@ -244,6 +247,7 @@ class Turn {
         bool manual{}, final_text{}, answered{}, peer_cancel{}, peer_done{};
         std::optional<wire::ListenClose> endpoint;
         Phase crossing{};
+        Clock start{}; // Token of the queued start that became this turn.
     };
     Speaker *speaker_;
     State state_;
@@ -269,6 +273,7 @@ class Turn {
     bool active() const noexcept;
     bool output() const noexcept;
     bool matches(Tag key) const noexcept;
+    bool targets(const Abort &abort) const noexcept;
     bool owns(Count stream) const noexcept;
     void dispatch(const Input &input, Actions &out) noexcept;
     void rejected(const Rejected &event, Actions &out) noexcept;

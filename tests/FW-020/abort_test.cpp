@@ -27,11 +27,11 @@ struct Device {
         const w::Event msg{"s1", turn.state().turn, stream, body};
         return turn.step(now, Peer{1, msg, observed});
     }
-    Tag play() {
-        turn.step(0, Stop{turn.tag()});
-        peer(0, w::ReplyBegin{"answer"}, 0);
-        peer(0, w::MediaBegin{"answer"}, 0, 2);
-        turn.step(0, Play{turn.tag()});
+    Tag play(Clock now = 0) {
+        turn.step(now, Stop{turn.tag()});
+        peer(now, w::ReplyBegin{"answer"}, now);
+        peer(now, w::MediaBegin{"answer"}, now, 2);
+        turn.step(now, Play{turn.tag()});
         REQUIRE(turn.state().phase == Phase::playing);
         return turn.tag();
     }
@@ -69,8 +69,9 @@ TEST_CASE("session counts dispatch lag in the local budget") {
     const auto check_wake = [&] {
         const auto trigger = t.next_deadline();
         REQUIRE(trigger.has_value());
-        const auto late_wake = *trigger + 20'000;
-        const auto dispatch = late_wake + 10'000;
+        CHECK(t.step(*trigger - 1, Tick{}).size == 0);
+        // Late wake, then one ready-queue pass, then teardown. Detection was at 0.
+        const auto dispatch = *trigger + 20'000 + 10'000;
         closed(t.step(dispatch, Tick{}));
         CHECK(dispatch + 10'000 <= 100'000);
     };
@@ -300,6 +301,59 @@ TEST_CASE("session button follows a committed turn across phase changes") {
     CHECK(t.step(12'000, Abort{upload}).size == 0);
 }
 
+TEST_CASE("session intents follow a start through its commit") {
+    Device d;
+    auto &t = d.turn;
+    const auto cancelled = [&](const Tag &key, Cause cause, w::Text reason) {
+        const auto out = t.step(20'000, Abort{key, cause, 15'000});
+        REQUIRE(out.size == 2);
+        CHECK(out.items[0].effect == Effect::fence);
+        CHECK(std::get<w::Cancel>(out.items[1].detail).reason == reason);
+        CHECK(t.next_deadline() == 15'000 + Turn::local_trigger_us);
+    };
+    const auto first = t.tag();
+    d.peer(1, w::Cancel{"timeout"}, 1);
+    const auto ack = t.tag();
+    t.step(2, Written{ack, Effect::cancelled, 2});
+    SUBCASE("queued tag after the commit") {
+        t.step(3, Start{});
+        const auto queued = t.tag();
+        t.step(4, Commit{queued, true});
+        REQUIRE(t.state().phase == Phase::capture);
+        REQUIRE(t.state().turn == queued.turn + 1);
+        // The previous turn and failures of the queued start stay without effect.
+        CHECK(t.step(5, Abort{first}).size == 0);
+        CHECK(t.step(5, Abort{ack}).size == 0);
+        CHECK(t.step(5, Abort{queued, Cause::timeout}).size == 0);
+        REQUIRE(t.state().phase == Phase::capture);
+        SUBCASE("button") { cancelled(queued, Cause::button, "button"); }
+        SUBCASE("superseded") { cancelled(queued, Cause::superseded, "superseded"); }
+        SUBCASE("shutdown during playback") {
+            const auto key = d.play(5);
+            CHECK(t.step(5, Abort{queued, Cause::backpressure}).size == 0);
+            REQUIRE(t.tag().stream == key.stream);
+            cancelled(queued, Cause::shutdown, "shutdown");
+        }
+    }
+    SUBCASE("withdrawn start cannot name the notice that reuses its token") {
+        t.step(3, Start{});
+        const auto withdrawn = t.tag();
+        t.step(4, Abort{withdrawn});
+        t.step(5, Notice{});
+        REQUIRE(t.state().phase == Phase::thinking);
+        REQUIRE(t.tag().token == withdrawn.token);
+        CHECK(t.step(6, Abort{withdrawn}).size == 0);
+        CHECK(t.state().phase == Phase::thinking);
+    }
+    SUBCASE("reserved wake after its commit") {
+        t.step(3, Wake{});
+        const auto reserved = t.tag();
+        t.step(4, Commit{reserved, true});
+        REQUIRE(t.tag().token != reserved.token);
+        cancelled(reserved, Cause::button, "button");
+    }
+}
+
 TEST_CASE("session button retry waits for settlement and a fresh tail") {
     Device d;
     auto &t = d.turn;
@@ -309,6 +363,8 @@ TEST_CASE("session button retry waits for settlement and a fresh tail") {
     t.step(2, Written{cancel.tag, cancel.effect, 2});
     CHECK(t.step(3, Start{}).result == Result::retry);
     CHECK(t.step(3, Start{Origin::resume, old}).result != Result::retry);
+    CHECK(t.step(3, Wake{}).result == Result::retry);
+    CHECK(t.step(3, Notice{}).result == Result::retry);
     CHECK(t.state().phase == Phase::waiting);
     CHECK(t.tag().token == old.token);
     CHECK(t.step(4, Commit{t.tag(), true}).size == 0);
@@ -362,4 +418,72 @@ TEST_CASE("session upload overflow signals retry before cancellation") {
         CHECK(d.peer(222'000, w::Cancelled{}, 222'000).result == Result::accept);
         CHECK(t.state().settled == 1);
     }
+}
+
+TEST_CASE("session signals lost speech however the overrun is found") {
+    Device d;
+    auto &t = d.turn;
+    SUBCASE("history overrun with a ready writer") {
+        const auto out = t.step(5, Abort{t.tag(), Cause::backpressure, 5});
+        REQUIRE(out.size == 3);
+        CHECK(out.items[0].effect == Effect::fence);
+        check_retry(out.items[1], 1);
+        CHECK(std::get<w::Cancel>(out.items[2].detail).reason == "backpressure");
+    }
+    SUBCASE("blocked controls stay ahead of a crossed answer") {
+        t.step(1, Writer{1, true});
+        t.step(2, Upload{t.tag(), 0});
+        CHECK(t.step(5, Abort{t.tag(), Cause::backpressure, 5}).size == 1);
+        CHECK(d.peer(6, w::Cancel{"timeout"}, 6).size == 0);
+        const auto out = t.step(7, Writer{1, false});
+        REQUIRE(out.size == 3);
+        check_retry(out.items[0], 1);
+        CHECK(out.items[1].effect == Effect::cancel);
+        CHECK(out.items[2].effect == Effect::cancelled);
+        CHECK(t.step(8, Writer{1, false}).size == 0);
+    }
+    SUBCASE("required speech aged out before the open") {
+        d.peer(1, w::Cancel{"timeout"}, 1);
+        t.step(2, Written{t.tag(), Effect::cancelled, 2});
+        t.step(3, Wake{});
+        REQUIRE(t.state().phase == Phase::reserved);
+        const auto out = t.step(4, Abort{t.tag(), Cause::backpressure});
+        REQUIRE(out.size == 3);
+        check_retry(out.items[1], 1);
+    }
+    SUBCASE("playback overrun loses no speech") {
+        const auto out = t.step(5, Abort{d.play(), Cause::backpressure, 5});
+        REQUIRE(out.size == 2);
+        CHECK(out.items[1].effect == Effect::cancel);
+    }
+    SUBCASE("other capture aborts need no retry") {
+        CHECK(t.step(5, Abort{t.tag(), Cause::timeout}).size == 2);
+    }
+    SUBCASE("overdue detection writes nothing before the close") {
+        const auto out = t.step(Turn::local_trigger_us, Abort{t.tag(), Cause::backpressure, 0});
+        closed(out);
+        CHECK(out.size == 2);
+    }
+}
+
+TEST_CASE("session wake and notice report a transient refusal") {
+    Device d;
+    auto &t = d.turn;
+    t.step(0, Writer{1, true});
+    d.peer(1, w::Cancel{"timeout"}, 1);
+    REQUIRE(t.state().phase == Phase::idle);
+    const auto refused = [&](Clock now) {
+        CHECK(t.step(now, Wake{}).result == Result::retry);
+        CHECK(t.step(now, Notice{}).result == Result::retry);
+        CHECK(t.state().phase == Phase::idle);
+        CHECK(t.state().turn == 1);
+    };
+    refused(2);
+    const auto ack = t.step(3, Writer{1, false}).items[0];
+    refused(4);
+    t.step(5, Written{ack.tag, ack.effect, 5});
+    const auto out = t.step(6, Wake{});
+    REQUIRE(out.size == 1);
+    CHECK(out.items[0].effect == Effect::reserve);
+    CHECK(t.state().turn == 2);
 }
