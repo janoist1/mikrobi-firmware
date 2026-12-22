@@ -11,7 +11,7 @@ RIGHTS = {"allowed", "hold", "forbidden"}
 PLATFORM_FIELDS = ("host_use", "target_use")
 RIGHTS_FIELDS = (*PLATFORM_FIELDS, "commercial_distribution")
 DISPOSITIONS = {"port", "rewrite", "use", "replace", "hold", "drop"}
-APPROVALS = {"pending-owner", "existing-host-policy"}
+APPROVALS = {"pending-owner", "owner-approved", "existing-host-policy"}
 TEXT_FIELDS = (
     "id", "source", "version", "owner", "license", "notice", "disposition",
     "approval", *RIGHTS_FIELDS,
@@ -69,6 +69,11 @@ class ProvenanceTest(unittest.TestCase):
             with self.subTest(component=entry["id"]):
                 self.assertIn(entry["disposition"], DISPOSITIONS)
                 self.assertIn(entry["approval"], APPROVALS, "Unknown approval")
+                if entry["disposition"] == "use":
+                    self.assertNotEqual(entry["approval"], "pending-owner",
+                                        "Keep pending use decisions on hold")
+                if entry["approval"] == "owner-approved":
+                    self.assertEqual(entry["disposition"], "use")
                 for field in PLATFORM_FIELDS:
                     self.assertIn(entry[field], RIGHTS | {"not_applicable"}, field)
                 self.assertIn(entry["commercial_distribution"], RIGHTS)

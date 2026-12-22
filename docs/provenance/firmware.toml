@@ -734,7 +734,7 @@ disposition = "use"
 replacement = "Use the SDK peripheral driver directly if required by the board."
 tasks = ["FW-005","FW-024"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__led_strip/idf_component.yml:11","legacy:firmware/xiaozhi-esp32/managed_components/espressif__led_strip/LICENSE:2-3"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -751,7 +751,7 @@ disposition = "use"
 replacement = "Use portable filters and voice activity detection."
 tasks = ["FW-012","FW-029","FW-044"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-sr/idf_component.yml:17","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-sr/LICENSE:1-13"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 verification_step = "Owner confirms the selected ESP32-S3 binary and notice inventory under the exact vendor product terms before distribution."
 
@@ -841,7 +841,7 @@ disposition = "use"
 replacement = "Use the portable C reference for DSP."
 tasks = ["FW-012","FW-029","FW-057"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-dsp/idf_component.yml:18","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-dsp/LICENSE:2-3","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-dsp/modules/fir/include/dsps_resampler.h:2-4"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -858,7 +858,7 @@ disposition = "use"
 replacement = "Use TFLM reference kernels for functional parity."
 tasks = ["FW-013","FW-044","FW-057"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-nn/idf_component.yml:18","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-nn/LICENSE:2-3","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-nn/include/esp_nn_esp32.h:2-4"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -875,7 +875,7 @@ disposition = "use"
 replacement = "Inject wake events on the host until standalone TFLM is pinned and cleared."
 tasks = ["FW-013","FW-044","FW-057","FW-063"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/idf_component.yml:21","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/LICENSE:2-3","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/tensorflow/lite/micro/micro_interpreter.h:1","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/third_party/flatbuffers/LICENSE:2-3","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/third_party/kissfft/COPYING:1-10"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 verification_step = "FW-013 inventories the exact selected TFLM sources and third-party files and FW-048 reviews the linked release notices."
 
@@ -893,7 +893,7 @@ disposition = "use"
 replacement = "Use a cleared portable reference frontend after feature parity."
 tasks = ["FW-013","FW-057","FW-063"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/esp-micro-speech-features/idf_component.yml:9","legacy:firmware/xiaozhi-esp32/managed_components/esp-micro-speech-features/LICENSE:1-3","legacy:firmware/xiaozhi-esp32/managed_components/esp-micro-speech-features/include/frontend.h:1-4","legacy:firmware/xiaozhi-esp32/managed_components/esp-micro-speech-features/src/_kiss_fft_guts.h:5-23"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -928,7 +928,7 @@ disposition = "use"
 replacement = "Use the FlatBuffers revision supplied by a reviewed TFLM pin."
 tasks = ["FW-013","FW-044","FW-057","FW-063"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/third_party/flatbuffers/LICENSE:2-3","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/third_party/flatbuffers/include/flatbuffers/base.h:142-144"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -945,7 +945,7 @@ disposition = "use"
 replacement = "Use the FFT files shipped by the selected cleared TFLM pin."
 tasks = ["FW-013","FW-057","FW-063"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp-tflite-micro/third_party/kissfft/COPYING:1-10"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -962,7 +962,7 @@ disposition = "use"
 replacement = "Use a cleared feature frontend with its reviewed FFT dependency."
 tasks = ["FW-013","FW-057","FW-063"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/esp-micro-speech-features/src/_kiss_fft_guts.h:5-25"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -979,7 +979,7 @@ disposition = "use"
 replacement = "Implement a small codec adapter from the published ES8388 specification."
 tasks = ["FW-005","FW-011","FW-067"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_codec_dev/idf_component.yml:10","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_codec_dev/LICENSE:2-3","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_codec_dev/device/es8388/es8388.c:2-4"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -996,7 +996,7 @@ disposition = "use"
 replacement = "Use a reviewed GC0308 and capture path without the full video stack."
 tasks = ["FW-030","FW-067"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_video/idf_component.yml:40","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_video/LICENSE:2-14"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 verification_step = "Owner confirms the selected ESP32-S3 binary and notice inventory under the exact vendor product terms before distribution."
 
@@ -1014,7 +1014,7 @@ disposition = "use"
 replacement = "Write a GC0308 driver from cleared sensor documentation."
 tasks = ["FW-030","FW-067"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_cam_sensor/idf_component.yml:21","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_cam_sensor/LICENSE:2-3","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_cam_sensor/sensors/gc0308/gc0308.c:2-4"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -1031,7 +1031,7 @@ disposition = "use"
 replacement = "Use a bounded SCCB adapter over the SDK I2C driver."
 tasks = ["FW-030"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_sccb_intf/idf_component.yml:10","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_sccb_intf/LICENSE:2-3","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_sccb_intf/include/esp_sccb_intf.h:2-4"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -1082,7 +1082,7 @@ disposition = "use"
 replacement = "Disable USB cameras if the release profile does not require the transitive dependency."
 tasks = ["FW-030"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__usb_host_uvc/idf_component.yml:28","legacy:firmware/xiaozhi-esp32/managed_components/espressif__usb_host_uvc/LICENSE:2-3"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -1099,7 +1099,7 @@ disposition = "use"
 replacement = "Use the reviewed SDK USB configuration only if selected by the final target lock."
 tasks = ["FW-004","FW-030"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__usb/idf_component.yml:26","legacy:firmware/xiaozhi-esp32/managed_components/espressif__usb/LICENSE:2-3"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -1116,7 +1116,7 @@ disposition = "use"
 replacement = "Use existing ESP-IDF component registration."
 tasks = ["FW-004","FW-030","FW-048"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__cmake_utilities/idf_component.yml:7","legacy:firmware/xiaozhi-esp32/managed_components/espressif__cmake_utilities/license.txt:2-3"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -1133,7 +1133,7 @@ disposition = "use"
 replacement = "Implement button events on the GPIO and timer HAL."
 tasks = ["FW-005","FW-024"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__button/idf_component.yml:12","legacy:firmware/xiaozhi-esp32/managed_components/espressif__button/license.txt:2-3"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -1150,7 +1150,7 @@ disposition = "use"
 replacement = "Use a measured battery mapping over the target ADC API."
 tasks = ["FW-005","FW-024","FW-042"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__adc_battery_estimation/idf_component.yml:11","legacy:firmware/xiaozhi-esp32/managed_components/espressif__adc_battery_estimation/license.txt:2-3"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -1167,7 +1167,7 @@ disposition = "use"
 replacement = "Use the planned verified pack reader."
 tasks = ["FW-039","FW-048"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_mmap_assets/idf_component.yml:15","legacy:firmware/xiaozhi-esp32/managed_components/espressif__esp_mmap_assets/license.txt:2-3"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -1400,7 +1400,7 @@ disposition = "use"
 replacement = "Qualify another cleared libopus pin on both targets with the existing Opus wire codec."
 tasks = ["FW-019","FW-022","FW-048","FW-063"]
 evidence = ["/opt/homebrew/Cellar/opus/1.6.1/.brew/opus.rb:4-7","/opt/homebrew/Cellar/opus/1.6.1/COPYING:1-42"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 verification_step = "FW-019 verifies the source archive, selected build options and host/target parity. The owner checks the patent grants referenced in COPYING for product distribution."
 
@@ -1419,7 +1419,7 @@ disposition = "use"
 replacement = "Keep headless WAV and pixel sinks if interactive SDL is unavailable."
 tasks = ["FW-059","FW-060","FW-062"]
 evidence = ["archive:SDL3-3.4.22.tar.gz!/SDL3-3.4.22/LICENSE.txt:1-17","archive:SDL3-3.4.22.tar.gz!/SDL3-3.4.22/include/SDL3/SDL_version.h:47-65"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -1436,7 +1436,7 @@ disposition = "use"
 replacement = "Use synthetic or WAV capture and a null playback sink in headless mode."
 tasks = ["FW-059","FW-062"]
 evidence = ["archive:SDL3-3.4.22.tar.gz!/SDL3-3.4.22/LICENSE.txt:1-17","archive:SDL3-3.4.22.tar.gz!/SDL3-3.4.22/include/SDL3/SDL_audio.h:2037-2070"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -1507,7 +1507,7 @@ disposition = "use"
 replacement = "Use another reviewed Mbed TLS release compatible with the host transport adapter."
 tasks = ["FW-017","FW-061"]
 evidence = ["third_party/mbedtls/SHA256SUMS:1-130","third_party/mbedtls/LICENSE:1-6","archive:mbedtls-3.6.8.tar.bz2!/mbedtls-3.6.8/LICENSE:1-6","archive:mbedtls-3.6.8.tar.bz2!/mbedtls-3.6.8/framework/LICENSE:1-6","archive:mbedtls-3.6.8.tar.bz2!/mbedtls-3.6.8/include/mbedtls/build_info.h:37-38"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 verification_step = "All 130 vendored files are unmodified and carry the same SPDX line and copyright holder. Review the redistribution inventory before any commercial distribution."
 
@@ -1525,7 +1525,7 @@ disposition = "use"
 replacement = "Use a reviewed SDK TLS profile and keep the transport behind the HAL."
 tasks = ["FW-004","FW-055","FW-067"]
 evidence = ["~/esp/esp-idf-v6.0.2/components/mbedtls/mbedtls/LICENSE:1-6","~/esp/esp-idf-v6.0.2/components/mbedtls/mbedtls/include/mbedtls/build_info.h:39"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 verification_step = "FW-004 and FW-055 qualify the exact SDK sources and selected TLS modules. FW-048 verifies the packaged notices."
 
@@ -1561,7 +1561,7 @@ disposition = "use"
 replacement = "Use a system-provided socket implementation behind the host HAL."
 tasks = ["FW-017","FW-061"]
 evidence = ["docs/ARCHITECTURE.md:15","docs/quality/host.toml:6-14","/Library/Developer/CommandLineTools/SDKs/MacOSX14.5.sdk/usr/include/sys/socket.h:86-114"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -1596,7 +1596,7 @@ disposition = "use"
 replacement = "Use a platform double on the host."
 tasks = ["FW-004","FW-055","FW-048","FW-066"]
 evidence = ["~/esp/esp-idf-v6.0.2/components/esp_wifi/lib/README.rst:4-8","~/esp/esp-idf-v6.0.2/components/esp_wifi/lib/LICENSE:2-3"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 verification_step = "FW-004 and FW-066 record the exact linked archives. FW-048 reviews their release notices."
 
@@ -1614,7 +1614,7 @@ disposition = "use"
 replacement = "Use a platform double on the host."
 tasks = ["FW-004","FW-055","FW-048","FW-066"]
 evidence = ["~/esp/esp-idf-v6.0.2/components/esp_phy/lib/README.rst:4-8","~/esp/esp-idf-v6.0.2/components/esp_phy/lib/LICENSE:2-3"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 verification_step = "FW-004 and FW-066 record the exact linked archives. FW-048 reviews their release notices."
 
@@ -1632,7 +1632,7 @@ disposition = "use"
 replacement = "Use a platform double on the host."
 tasks = ["FW-004","FW-033","FW-048","FW-066"]
 evidence = ["~/esp/esp-idf-v6.0.2/components/bt/controller/lib_esp32c3_family/README.md:4-8","~/esp/esp-idf-v6.0.2/components/bt/controller/lib_esp32c3_family/LICENSE:2-3"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 verification_step = "FW-004 and FW-066 record the exact linked archives. FW-048 reviews their release notices."
 
@@ -1650,7 +1650,7 @@ disposition = "use"
 replacement = "Use normal OS sockets on the host."
 tasks = ["FW-004","FW-055"]
 evidence = ["~/esp/esp-idf-v6.0.2/components/lwip/lwip/COPYING:1-25"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
@@ -1667,7 +1667,7 @@ disposition = "use"
 replacement = "Use a synthetic bag peer on the host, and keep BLE optional on the T25S."
 tasks = ["FW-033","FW-067"]
 evidence = ["~/esp/esp-idf-v6.0.2/components/bt/host/nimble/nimble/LICENSE:1-4"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 verification_step = "FW-033 inventories the shipped BLE build, extensions and corresponding radio binaries."
 
@@ -1685,7 +1685,7 @@ disposition = "use"
 replacement = "Use a small bounded schema-specific parser if cJSON cannot meet allocation and nesting limits."
 tasks = ["FW-018","FW-027","FW-033","FW-055"]
 evidence = ["legacy:firmware/xiaozhi-esp32/managed_components/espressif__cjson/idf_component.yml:9","legacy:firmware/xiaozhi-esp32/managed_components/espressif__cjson/LICENSE:1-11","legacy:firmware/xiaozhi-esp32/managed_components/espressif__cjson/cJSON/cJSON.h:82-84"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
