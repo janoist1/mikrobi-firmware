@@ -106,7 +106,8 @@ void Media::captured(const hal::CapturedAudio &event) noexcept {
     std::copy_n(pool_.samples(transfer.buffer).begin(), block.size(), block.begin());
     dsp::Frame frame;
     if (front_.process({capture_base_ + event.first.value}, block, frame) == Status::ok) {
-        const auto pushed = history_.push(frame.first, frame.speech, frame.discontinuity);
+        [[maybe_unused]] const auto pushed =
+            history_.push(frame.first, frame.speech, frame.discontinuity);
         MIKROBI_ENSURE(pushed == Status::ok);
     }
 }
@@ -299,7 +300,7 @@ void Media::silent() noexcept {
     if (audible_) {
         audible_ = false;
         const auto silence = heard() + capture_lag;
-        const auto status = history_.drain({playing_}, {silence});
+        [[maybe_unused]] const auto status = history_.drain({playing_}, {silence});
         clean_ = silence + tail_;
         MIKROBI_ENSURE(status == Status::ok);
     }

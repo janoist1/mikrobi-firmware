@@ -49,8 +49,8 @@ wss::Bytes Link::hello() noexcept {
         }
     }
     std::size_t length = 0;
-    const auto status = codec_.encode(Sender::device, {"sim", {}}, {{}, 0, 0, offer_}, text_.data(),
-                                      text_.size(), length);
+    [[maybe_unused]] const auto status = codec_.encode(
+        Sender::device, {"sim", {}}, {{}, 0, 0, offer_}, text_.data(), text_.size(), length);
     MIKROBI_ENSURE(status == wire::Status::accept);
     return {text_.data(), length};
 }

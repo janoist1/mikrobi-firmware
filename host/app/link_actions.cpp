@@ -114,8 +114,8 @@ void Link::apply(const session::Action &action, const wire::Event *event) noexce
 void Link::apply_open(const session::Action &action) noexcept {
     const auto &tag = action.tag;
     const auto &open = std::get<wire::ListenOpen>(action.detail);
-    const auto status = streams_.open(Sender::device, tag.turn, tag.stream, open.pre_samples,
-                                      open.mode == "manual");
+    [[maybe_unused]] const auto status = streams_.open(Sender::device, tag.turn, tag.stream,
+                                                       open.pre_samples, open.mode == "manual");
     MIKROBI_ENSURE(status == wire::Status::accept);
     media_.upload(tag.stream);
     opening_.reset();
@@ -130,7 +130,7 @@ void Link::apply_open(const session::Action &action) noexcept {
 void Link::apply_upload(const session::Action &action) noexcept {
     const auto &tag = action.tag;
     wire::Frame frame;
-    const auto status = streams_.packet(Sender::device, packet_.text(), frame);
+    [[maybe_unused]] const auto status = streams_.packet(Sender::device, packet_.text(), frame);
     MIKROBI_ENSURE(status == wire::Status::accept);
     if (client_.enqueue(tag.generation, wss::Kind::media, packet_.text(), tag.turn) !=
         hal::Status::ok) {
@@ -145,7 +145,8 @@ void Link::apply_upload(const session::Action &action) noexcept {
 void Link::apply_stop(const session::Action &action) noexcept {
     const auto &tag = action.tag;
     const auto &close = std::get<wire::ListenClose>(action.detail);
-    const auto status = streams_.close(Sender::device, tag.turn, tag.stream, close);
+    [[maybe_unused]] const auto status =
+        streams_.close(Sender::device, tag.turn, tag.stream, close);
     MIKROBI_ENSURE(status == wire::Status::accept);
     media_.close_upload();
     note("listen_stop", tag.turn, tag.stream, close.samples);
@@ -181,7 +182,8 @@ void Link::apply_reply(const session::Action &action, const wire::Event *event) 
         note("reply", tag.turn, tag.stream);
         break;
     case Effect::retire: {
-        const auto status = streams_.open(Sender::server, tag.turn, tag.stream, 0, false, true);
+        [[maybe_unused]] const auto status =
+            streams_.open(Sender::server, tag.turn, tag.stream, 0, false, true);
         MIKROBI_ENSURE(status == wire::Status::discard);
         break;
     }
@@ -221,7 +223,7 @@ void Link::apply_control(const session::Action &action) noexcept {
         break;
     case Effect::report: {
         const auto &report = std::get<wire::Playout>(action.detail);
-        const auto status = streams_.playout(tag.turn, tag.stream, report);
+        [[maybe_unused]] const auto status = streams_.playout(tag.turn, tag.stream, report);
         MIKROBI_ENSURE(status == wire::Status::accept);
         if (report.drained) {
             note("drained", tag.turn, tag.stream, report.played);
@@ -300,8 +302,8 @@ void Link::abort_turn(session::Cause cause, std::uint64_t detected_us) noexcept 
 
 void Link::send(wss::Kind kind, const wire::Event &event) noexcept {
     std::size_t length = 0;
-    const auto status = codec_.encode(Sender::device, {"sim", sid_, &caps_}, event, text_.data(),
-                                      text_.size(), length);
+    [[maybe_unused]] const auto status = codec_.encode(Sender::device, {"sim", sid_, &caps_}, event,
+                                                       text_.data(), text_.size(), length);
     MIKROBI_ENSURE(status == wire::Status::accept);
     const auto stream = opener(kind) ? event.stream : 0;
     outbox_.push_back({kind, event.turn, stream, detected_us_, text_.substr(0, length)});
