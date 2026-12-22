@@ -33,7 +33,7 @@ struct Robot {
     }
     Tag tag() const { return turn.tag(); }
     void capture(bool manual = false) {
-        send(Start{});
+        send(Start{tag()});
         expect(send(Commit{tag(), true, manual}), {E::open});
     }
     void buffer(w::Text role = "answer") {
@@ -49,19 +49,19 @@ struct Robot {
 
 TEST_CASE("session greeting and wake wait for clean capture") {
     Robot r;
-    expect(r.send(Wake{Detector::model_b, true}), {E::greeting});
+    expect(r.send(Wake{r.tag(), Detector::model_b, true}), {E::greeting});
     expect(r.send(Commit{r.tag(), true}), {});
     r.peer(w::ReplyBegin{"greeting"});
     r.peer(w::MediaBegin{"greeting"}, 2);
-    expect(r.send(Start{}), {});
-    expect(r.send(Wake{Detector::model_a, false}), {});
+    expect(r.send(Start{r.tag()}), {});
+    expect(r.send(Wake{r.tag(), Detector::model_a, false}), {});
     expect(r.send(Play{r.tag(), 7}), {E::play});
     CHECK(r.turn.state().phase == P::playing);
     r.peer(w::MediaEnd{1, 480}, 2);
     expect(r.send(Report{r.tag(), {1, 480, 0, 0, true}}), {E::report});
     expect(r.peer(w::TurnEnd{"ok", "listen"}), {E::complete});
     CHECK(r.turn.state().phase == P::idle);
-    r.send(Start{Origin::resume, r.tag()});
+    r.send(Start{r.tag(), Origin::resume});
     expect(r.send(Commit{r.tag(), false}), {});
     const auto opened = r.send(Commit{r.tag(), true, false, 160});
     expect(opened, {E::open});
@@ -75,7 +75,7 @@ TEST_CASE("session greeting and wake wait for clean capture") {
     expect(r.peer(w::MediaBegin{"answer"}, 4), {E::fence, E::close});
 
     Robot wake;
-    expect(wake.send(Wake{Detector::model_a, false}), {E::reserve});
+    expect(wake.send(Wake{wake.tag(), Detector::model_a, false}), {E::reserve});
     const auto ordinary = wake.send(Commit{wake.tag(), true});
     expect(ordinary, {E::open});
     CHECK(std::get<w::ListenOpen>(ordinary.items[0].detail).origin == "wake");
@@ -137,7 +137,7 @@ TEST_CASE("session fences buffering once and waits for both cancels") {
     const auto old = r.tag();
     expect(r.send(Abort{old}), {E::fence, E::cancel});
     expect(r.send(Abort{old}), {});
-    expect(r.send(Start{}), {});
+    expect(r.send(Start{r.tag()}), {});
     expect(r.send(Play{old, 1}), {});
     expect(r.send(Packet{1, {2}}), {});
     expect(r.peer(w::Call{}), {});
@@ -149,7 +149,7 @@ TEST_CASE("session fences buffering once and waits for both cancels") {
     CHECK(ack.playback_stream == 2);
     CHECK(ack.played == 0);
     expect(r.peer(w::Cancel{"button"}, 99), {});
-    r.send(Start{});
+    r.send(Start{r.tag()});
     CHECK(r.turn.state().phase == P::waiting);
     CHECK(r.turn.state().settled == 0);
     r.peer(w::Cancelled{});
@@ -215,10 +215,10 @@ TEST_CASE("session deadlines include equality and start at different edges") {
 
 TEST_CASE("session fences withdrawn tokens and lost generations") {
     Robot r;
-    r.send(Start{});
+    r.send(Start{r.tag()});
     const auto withdrawn = r.tag();
     r.send(Abort{withdrawn});
-    r.send(Start{});
+    r.send(Start{r.tag()});
     expect(r.send(Commit{withdrawn, true}), {});
     expect(r.send(Commit{r.tag(), true}), {E::open});
     auto stale = r.tag();
@@ -229,7 +229,7 @@ TEST_CASE("session fences withdrawn tokens and lost generations") {
     r.send(Writer{1, true});
     r.send(Upload{up, 4});
     expect(r.send(Disconnected{1}), {E::fence, E::disconnect});
-    r.send(Start{});
+    r.send(Start{r.tag()});
     CHECK_FALSE(r.turn.state().online);
     r.send(Connected{1, "s1"});
     CHECK_FALSE(r.turn.state().online);
@@ -324,7 +324,7 @@ TEST_CASE("session full writer retains the cancel lane") {
         CHECK(batch.items[10].effect == E::stop);
     }
     SUBCASE("overflow") {
-        expect(r.send(Upload{r.tag(), 10}), {E::fence});
+        expect(r.send(Upload{r.tag(), 10}), {E::fence, E::speech_lost});
         const auto batch = r.send(Writer{1, false});
         expect(batch, {E::retry_capture, E::cancel});
         CHECK(std::get<w::Cancel>(batch.items[1].detail).reason == "backpressure");
@@ -340,13 +340,13 @@ TEST_CASE("session rejects old resume advice and terminal repeats") {
     r.send(Stop{r.tag()});
     const auto last = r.peer(w::TurnEnd{"empty", "listen"});
     expect(last, {E::complete});
-    r.send(Start{Origin::resume, first.items[0].tag});
+    r.send(Start{first.items[0].tag, Origin::resume});
     CHECK(r.turn.state().phase == P::idle);
-    r.send(Start{Origin::resume, last.items[0].tag});
+    r.send(Start{last.items[0].tag, Origin::resume});
     CHECK(r.turn.state().phase == P::queued);
     r.send(Abort{r.tag()});
     CHECK(r.peer(w::TurnEnd{"empty", "listen"}).result == Result::discard);
-    r.send(Start{Origin::resume, last.items[0].tag});
+    r.send(Start{last.items[0].tag, Origin::resume});
     CHECK(r.turn.state().phase == P::idle);
 }
 
@@ -355,7 +355,7 @@ TEST_CASE("session preserves FIFO behind a blocked peer answer") {
     r.capture();
     r.send(Writer{1, true});
     r.peer(w::Cancel{"button"});
-    r.send(Start{});
+    r.send(Start{r.tag()});
     const auto retry = r.tag();
     expect(r.send(Commit{retry, true}), {});
     expect(r.send(Writer{1, false}), {E::cancelled});
@@ -413,7 +413,7 @@ TEST_CASE("session scopes media gaps and rejects premature settlement") {
     for (unsigned i = 0; i < 3; ++i) {
         CHECK(r.send(Upload{r.tag(), i}).result == Result::queued);
     }
-    expect(r.send(Upload{r.tag(), 3}), {E::fence});
+    expect(r.send(Upload{r.tag(), 3}), {E::fence, E::speech_lost});
     expect(r.send(Writer{2, false}), {E::retry_capture, E::cancel});
 }
 

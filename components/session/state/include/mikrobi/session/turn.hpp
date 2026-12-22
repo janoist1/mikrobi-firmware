@@ -31,6 +31,9 @@ struct Tag {
     Clock generation{};
     Count turn{}, stream{};
     Clock token{};
+    // Advances when a turn opens or ends and when a start is withdrawn by its own
+    // token. Only openers compare it.
+    Clock epoch{};
 };
 // Outlives Turn. Synchronously mute the tagged output, returning the final
 // sample count at silence (at least reported). Bounded and non-reentrant.
@@ -49,9 +52,13 @@ struct State {
 
 // Connected.sid is stable until disconnect. All other views expire at step
 // return. Peer carries S->D lifecycle events. Packet follows header validation.
-// For media_end, check socket and turn first, then call FW-018 Streams::end.
-// Only accept becomes Peer. Pass discard and errors through Rejected with
-// the original observation time. Streams owns sample and packet validation.
+// Streams owns sample and packet validation. For media_end, check socket and
+// turn first, then call FW-018 Streams::end. Only accept becomes Peer. Pass
+// discard and errors through Rejected with the original observation time.
+// Every other stream control goes to Peer first and its effect names the call:
+// begin and retire (crossed) -> Streams::open, receive -> Streams::packet,
+// withdraw -> Streams::close(server) with the detail of the action (CLO-2).
+// Feed a fatal status of these calls back as Rejected before any other step.
 // A call without a turn keeps session scope even during a live turn. Only
 // live turns may authorize correlated calls. Jobs and job acknowledgements
 // may refer to retired turns and leave turn state unchanged (SES-4).
@@ -89,15 +96,21 @@ struct Packet {
     std::optional<Clock> observed_us{};
 };
 struct Tick {};
+// Openers carry tag() as it was when the press, wake or notice was observed.
+// One from another connection or epoch is stale and discarded. A button Start
+// takes over a queued resume, which then no longer yields to an older press.
 struct Start {
+    Tag tag; // For resume, the tag of the complete action instead.
     Origin origin = Origin::button;
-    Tag advice{}; // For resume, the tag of the complete action.
 };
 struct Wake {
+    Tag tag;
     Detector detector{};
     bool greeting{};
 };
-struct Notice {};
+struct Notice {
+    Tag tag;
+};
 struct Commit {
     Tag tag;
     bool tail_clear{};
@@ -112,7 +125,8 @@ struct Stop {
 enum class Cause { button, superseded, timeout, backpressure, media_gap, shutdown };
 // button, superseded and shutdown are intents. They target the turn across its
 // phases and streams, also when the tag was taken while its start was queued.
-// A start that is still queued is withdrawn only by its own capture token.
+// They reach the automatic resume of that turn too, whether it is still advice,
+// queued or committed. Any other queued start is withdrawn only by its own capture token.
 // timeout, backpressure and media_gap are failures of what the tag names. They
 // need that stream (or none) to be live still. No abort crosses a generation.
 struct Abort {
@@ -160,6 +174,7 @@ enum class Effect {
     call,
     complete,
     fence,
+    speech_lost,
     retry_capture,
     cancel,
     cancelled,
@@ -189,8 +204,10 @@ struct Action {
 // crossed open in Streams without delivering it. Speaker is muted inside the fence.
 // On fence, purge, invalidate callbacks and stop owned work before any write.
 // Backpressure before the upload closed lost speech, from Abort or a full writer
-// alike. Send the session error retry_capture immediately before the cancel in
-// the same control lane. The cancel deadline covers both through its last byte.
+// alike. speech_lost follows the fence at once, for local feedback even if the
+// writer never recovers. retry_capture is the session error on the wire. Send it
+// immediately before the cancel in the same control lane. The cancel deadline
+// covers both through its last byte.
 // Close carries the transport code (zero for immediate abort).
 struct Actions {
     Result result = Result::accept;
@@ -200,7 +217,8 @@ struct Actions {
     void emit(Action action) noexcept;
 };
 
-// Legal paths (all other local intents are ignored):
+// Legal paths (every other local input returns discard and changes nothing,
+// except that Tick and the Writer status of a lost socket are just ignored):
 // idle -> queued (button or advised resume) or reserved (wake) -> capture
 // only on a clean commit. Greeting and notice go straight to thinking.
 // capture -> thinking on committed stop or authoritative close, never VAD.
@@ -216,13 +234,15 @@ struct Actions {
 // A button Start, Wake or Notice while waiting returns retry and changes nothing,
 // as do Wake and Notice behind a blocked writer or an unfinished answer.
 // Resubmit after settlement and obtain a fresh clean-tail check.
-// A valid Commit blocked by the writer or an unfinished answer returns
-// retry. Recheck tail clearance with the same tag after writer progress.
+// A valid Commit without a clean tail, or blocked by the writer or an unfinished
+// answer, returns retry. Recheck the tail with the same tag after progress.
 // An ack before cancel commit is discarded and leaves its write pending.
 // After every step arm the owner timer at next_deadline(), even when blocked.
 // The local trigger reserves time for wake lag, ready queue and transport abort.
-// A matching answer observed in [cancel commit, commit + 1 s) settles
-// even on a later poll. It never extends a pending local write deadline.
+// A matching answer observed from cancel handoff until 1 s after its commit
+// settles even on a later poll. Frames count from observation for the local
+// deadline as well. An accepted Written leaves the deadline of the other control
+// to the armed timer, since its completion may be next in the queue.
 class Turn {
   public:
     explicit Turn(Speaker &speaker) noexcept : speaker_(&speaker) {}
@@ -260,7 +280,7 @@ class Turn {
     };
     // Each direction can have one outstanding control for the latest turn.
     std::optional<Control> cancel_write_, answer_write_;
-    Clock now_{}, written_at_{};
+    Clock now_{}, sent_at_{}, written_at_{}, epoch_{};
     bool blocked_{}, awaiting_{};
     Count capacity_{};
     Origin origin_{};

@@ -40,6 +40,7 @@ void observe(const s::Action &action, h::Port &port) {
         return port({F::tool, t});
     case E::fence:
         return port({F::fence, t});
+    case E::speech_lost:
     case E::retry_capture:
         FAIL("upload overflow outside the projected writer scenarios");
         return;
@@ -136,14 +137,15 @@ struct Adapter {
         const auto tag = device.tag();
         switch (e.action) {
         case A::start:
-            return device.step(now, s::Start{});
+            return device.step(now, s::Start{device.tag()});
         case A::commit:
             return device.step(now, s::Commit{tag, true});
         case A::reserve:
         case A::greeting:
-            return device.step(now, s::Wake{s::Detector::model_a, e.action == A::greeting});
+            return device.step(
+                now, s::Wake{device.tag(), s::Detector::model_a, e.action == A::greeting});
         case A::notify:
-            return device.step(now, s::Notice{});
+            return device.step(now, s::Notice{device.tag()});
         case A::close_input:
             return device.step(now, s::Stop{tag});
         case A::abort:
@@ -229,7 +231,7 @@ struct Row {
     s::Actions run(s::Turn &device) const {
         if (from == "D") {
             if (type == "listen_open") {
-                device.step(0, s::Start{});
+                device.step(0, s::Start{device.tag()});
                 return device.step(0, s::Commit{device.tag(), true, mode == "manual"});
             }
             if (type == "upload") {

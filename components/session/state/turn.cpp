@@ -31,23 +31,28 @@ Actions Turn::step(Clock now, const Input &input) noexcept {
     MIKROBI_REQUIRE(now >= now_);
     MIKROBI_INVARIANT(state_.invariant());
     const auto previous = state_;
+    const bool was_active = active();
     now_ = now;
     Actions out;
     const auto *done = std::get_if<Written>(&input);
     if (done) {
         written(*done, out);
     }
-    const auto write_by = write_deadline();
-    const auto observed =
-        done && out.result == Result::accept ? done->completed_us : observation(input);
+    const bool completed = done && out.result == Result::accept;
+    // The other control may have completed too, with its Written next in the queue.
+    const auto write_by = completed ? std::nullopt : write_deadline();
+    const auto observed = completed ? done->completed_us : observation(input);
     const auto checked_at = observed > now ? now : observed;
-    if ((write_by && now >= *write_by) ||
+    if ((write_by && checked_at >= *write_by) ||
         (awaiting_ && checked_at >= deadline(written_at_, ack_limit_us))) {
         disconnect(out, 0);
     } else if (observed > now) {
         out.result = Result::discard;
     } else if (!done) {
         dispatch(input, out);
+    }
+    if (was_active != active()) {
+        ++epoch_;
     }
     MIKROBI_ENSURE(state_.token >= previous.token);
     MIKROBI_ENSURE(state_.generation > previous.generation ||
@@ -73,7 +78,7 @@ bool Turn::output() const noexcept {
 
 Tag Turn::tag() const noexcept {
     const auto stream = output() ? turn_.latest : state_.phase == P::capture ? turn_.up : 0;
-    return {state_.generation, state_.turn, stream, state_.token};
+    return {state_.generation, state_.turn, stream, state_.token, epoch_};
 }
 bool Turn::matches(Tag key) const noexcept {
     const auto live = tag();
@@ -84,13 +89,17 @@ bool Turn::matches(Tag key) const noexcept {
 bool Turn::targets(const Abort &abort) const noexcept {
     const bool intent = abort.cause == Cause::button || abort.cause == Cause::superseded ||
                         abort.cause == Cause::shutdown;
-    if (!intent || !active()) {
-        return matches(abort.tag);
-    }
-    // A tag taken while the start was queued still names the turn before it.
     const auto &key = abort.tag;
-    const bool queued = turn_.start && key.token == turn_.start && key.turn == state_.turn - 1;
-    return key.generation == state_.generation && (key.turn == state_.turn || queued);
+    const bool resume = origin_ == Origin::resume;
+    const bool advised = state_.phase == P::idle && state_.next == Next::listen;
+    if (!intent || (!active() && !advised && !(state_.phase == P::queued && resume))) {
+        return matches(key);
+    }
+    // A tag from before the commit names the previous turn. It counts if it is of
+    // this very start, or if this turn only resumed the one that the tag names.
+    const bool before = active() && turn_.start && key.turn == state_.turn - 1 &&
+                        (resume || key.token == turn_.start);
+    return key.generation == state_.generation && (key.turn == state_.turn || before);
 }
 
 Clock Turn::observation(const Input &input) const noexcept {
@@ -169,14 +178,20 @@ void Turn::disconnect(Actions &out, int code) noexcept {
 void Turn::fatal(Actions &out) noexcept { disconnect(out, 1002); }
 
 void Turn::cancel(wire::Text reason, Clock detected, Actions &out) noexcept {
-    if (detected > now_) {
+    // Not on the wire yet, so there is nothing to cancel there.
+    const bool unsent = state_.phase == P::queued || state_.next == Next::listen;
+    if (detected > now_ || (!unsent && !active())) {
         out.result = Result::discard;
-    } else if (state_.phase == P::queued) {
+    } else if (unsent) {
         state_.phase = P::idle;
-    } else if (active()) {
+        state_.next = Next::idle;
+    } else {
         const bool lost_speech =
             reason == "backpressure" && (state_.phase == P::reserved || state_.phase == P::capture);
         fence(out);
+        if (lost_speech) {
+            out.emit({E::speech_lost, tag()});
+        }
         if (lost_speech && now_ < deadline(detected, local_trigger_us)) {
             // The fence freed the queue. ERR-3 must not name the retired turn.
             write({E::retry_capture, {state_.generation}, wire::Error{"retry_capture", false, {}}},
@@ -210,11 +225,12 @@ void Turn::written(const Written &event, Actions &out) noexcept {
         out.result = Result::discard;
         return;
     }
-    flight.reset();
     if (is_cancel) {
+        sent_at_ = *flight->published;
         written_at_ = event.completed_us;
         awaiting_ = true;
     }
+    flight.reset();
 }
 
 void Turn::publish(Action action, Actions &out) noexcept {
@@ -261,6 +277,8 @@ void Turn::dispatch(const Input &input, Actions &out) noexcept {
             sid_ = c->sid;
             capacity_ = 200 / c->up_ms;
             turn_ = {};
+        } else if (!std::holds_alternative<Tick>(input) && !std::holds_alternative<Writer>(input)) {
+            out.result = Result::discard;
         }
         return;
     }
@@ -268,6 +286,8 @@ void Turn::dispatch(const Input &input, Actions &out) noexcept {
     if (const auto *link = std::get_if<Disconnected>(&input)) {
         if (link->generation == current) {
             disconnect(out, -1);
+        } else {
+            out.result = Result::discard;
         }
     } else if (const auto *writer = std::get_if<Writer>(&input)) {
         if (writer->generation != current) {
@@ -283,10 +303,12 @@ void Turn::dispatch(const Input &input, Actions &out) noexcept {
     } else if (const auto *event = std::get_if<Peer>(&input)) {
         if (event->generation == current) {
             peer(*event, out);
+        } else {
+            out.result = Result::discard;
         }
     } else if (const auto *error = std::get_if<Rejected>(&input)) {
         rejected(*error, out);
-    } else {
+    } else if (!std::holds_alternative<Tick>(input)) {
         local(input, out);
     }
 }
@@ -308,34 +330,38 @@ void Turn::rejected(const Rejected &event, Actions &out) noexcept {
 void Turn::start(const Input &input, Actions &out) noexcept {
     const auto *request = std::get_if<Start>(&input);
     const auto *wake = std::get_if<Wake>(&input);
-    const bool opens = wake || std::holds_alternative<Notice>(input);
-    if (state_.phase != P::idle) {
-        // Resume advice belongs to a completed turn, so a cancelled one has none.
-        if (state_.phase == P::waiting &&
-            (opens || (request && request->origin == Origin::button))) {
-            out.result = Result::retry;
-        }
+    const auto *notice = std::get_if<Notice>(&input);
+    const auto *seen = request  ? &request->tag
+                       : wake   ? &wake->tag
+                       : notice ? &notice->tag
+                                : nullptr;
+    const bool ready = state_.phase == P::idle || state_.phase == P::waiting;
+    // Only a completed turn sets next, so a cancelled one cannot resume.
+    const bool resume = request && request->origin == Origin::resume;
+    const bool fresh =
+        seen && (resume ? state_.next == Next::listen && matches(*seen)
+                        : seen->generation == state_.generation && seen->epoch == epoch_);
+    if (fresh && request && !resume && state_.phase == P::queued && origin_ == Origin::resume) {
+        origin_ = Origin::button; // The user wants this capture now, so no older press ends it.
+        return;
+    }
+    if (!fresh || !ready) {
+        out.result = Result::discard;
+        return;
+    }
+    if (state_.phase == P::waiting || (!request && (blocked_ || answer_write_))) {
+        out.result = Result::retry;
         return;
     }
     if (request) {
-        if (request->origin == Origin::resume &&
-            (state_.next != Next::listen || !matches(request->advice))) {
-            return;
-        }
         if (state_.token == std::numeric_limits<Clock>::max()) {
+            out.result = Result::discard;
             return;
         }
         origin_ = request->origin;
         state_.next = Next::idle;
         state_.phase = P::queued;
         ++state_.token;
-        return;
-    }
-    if (!opens) {
-        return;
-    }
-    if (blocked_ || answer_write_) {
-        out.result = Result::retry;
         return;
     }
     if (state_.turn == std::numeric_limits<Count>::max()) {
@@ -361,11 +387,11 @@ void Turn::start(const Input &input, Actions &out) noexcept {
 
 void Turn::commit(const Commit &open, Actions &out) noexcept {
     const bool wake = state_.phase == P::reserved;
-    if ((!wake && state_.phase != P::queued) || !matches(open.tag) || !open.tail_clear ||
-        open.pre_samples > 8000) {
+    if ((!wake && state_.phase != P::queued) || !matches(open.tag) || open.pre_samples > 8000) {
+        out.result = Result::discard;
         return;
     }
-    if (blocked_ || answer_write_) {
+    if (!open.tail_clear || blocked_ || answer_write_) {
         out.result = Result::retry;
         return;
     }
@@ -396,6 +422,7 @@ void Turn::report(const Report &event, Actions &out) noexcept {
     const auto &v = event.report;
     if (!output() || !matches(event.tag) || v.played < turn_.played ||
         (v.drained && state_.phase != P::draining)) {
+        out.result = Result::discard;
         return;
     }
     turn_.played = v.played;
@@ -407,19 +434,23 @@ void Turn::local(const Input &input, Actions &out) noexcept {
         constexpr wire::Text reasons[]{"button",       "superseded", "timeout",
                                        "backpressure", "media_gap",  "shutdown"};
         if (targets(*abort)) {
+            const bool own = state_.phase == P::queued && abort->tag.token == state_.token;
             cancel(reasons[static_cast<unsigned>(abort->cause)], abort->detected_us.value_or(now_),
                    out);
+            if (own && state_.phase == P::idle) {
+                ++epoch_; // Withdrawn as such, so an opener observed before is stale.
+            }
+        } else {
+            out.result = Result::discard;
         }
     } else if (const auto *open = std::get_if<Commit>(&input)) {
         commit(*open, out);
     } else if (const auto *packet = std::get_if<Packet>(&input)) {
         const auto id = packet->header.stream;
-        if (packet->generation != state_.generation) {
-            return;
-        }
-        if (!id || id % 2 || id > state_.playback) {
+        const bool current = packet->generation == state_.generation;
+        if (current && (!id || id % 2 || id > state_.playback)) {
             fatal(out);
-        } else if (output() && state_.phase != P::draining && id == turn_.latest) {
+        } else if (current && output() && state_.phase != P::draining && id == turn_.latest) {
             out.emit({E::receive, tag()});
         } else {
             out.result = Result::discard;
@@ -435,6 +466,7 @@ void Turn::local(const Input &input, Actions &out) noexcept {
 
 void Turn::capture(const Input &input, Actions &out) noexcept {
     if (count_ && pending_[count_ - 1].effect == E::stop) {
+        out.result = Result::discard;
         return;
     }
     if (const auto *stop = std::get_if<Stop>(&input); stop && matches(stop->tag)) {
@@ -445,11 +477,14 @@ void Turn::capture(const Input &input, Actions &out) noexcept {
         write({E::upload, tag(), upload->slot}, out);
     } else if (const auto *vad = std::get_if<Vad>(&input); vad && matches(vad->tag) && !blocked_) {
         out.emit({E::hint, tag(), vad->hint});
+    } else {
+        out.result = Result::discard;
     }
 }
 
 void Turn::playback(const Input &input, Actions &out) noexcept {
     if (count_ && std::get<wire::Playout>(pending_[count_ - 1].detail).drained) {
+        out.result = Result::discard;
         return;
     }
     if (const auto *v = std::get_if<Report>(&input)) {
@@ -464,6 +499,8 @@ void Turn::playback(const Input &input, Actions &out) noexcept {
             state_.phase = P::playing;
         }
         out.emit({E::play, tag(), play->slot});
+    } else {
+        out.result = Result::discard;
     }
 }
 } // namespace mikrobi::session

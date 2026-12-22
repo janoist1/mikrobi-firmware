@@ -13,7 +13,7 @@ void expect_abort(const Actions &out) {
 
 void start(Turn &turn, bool blocked) {
     turn.step(0, Connected{1, "s1"});
-    turn.step(0, Start{});
+    turn.step(0, Start{turn.tag()});
     turn.step(0, Commit{turn.tag(), true});
     turn.step(0, Writer{1, blocked});
     const auto out = turn.step(0, Abort{turn.tag()});
@@ -94,7 +94,9 @@ TEST_CASE("session judges delayed answers by observation time") {
             expect_abort(turn.step(1'025'000, Tick{}));
         }
         SUBCASE("local write is already due") {
-            expect_abort(turn.step(1'025'000, Peer{1, ack, 1'009'999}));
+            // Frames count from observation. The timer that is due closes behind them.
+            CHECK(turn.step(1'025'000, Peer{1, ack, 1'009'999}).result == Result::accept);
+            expect_abort(turn.step(1'025'000, Tick{}));
         }
     }
 }

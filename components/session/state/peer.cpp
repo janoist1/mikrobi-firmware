@@ -42,7 +42,7 @@ void Turn::peer(const Peer &message, Actions &out) noexcept {
         (ack && (event.stream || ack->playback_stream || ack->played))) {
         return fatal(out);
     }
-    if (ack && awaiting_ && message.observed_us.value_or(now_) < written_at_) {
+    if (ack && awaiting_ && message.observed_us.value_or(now_) < sent_at_) {
         out.result = Result::discard;
     } else if (std::holds_alternative<wire::Goodbye>(body) || (error && error->fatal)) {
         disconnect(out, -1);
@@ -196,7 +196,12 @@ void Turn::finish(const wire::TurnEnd &end, Actions &out) noexcept {
 void Turn::control(const wire::Event &event, Actions &out) noexcept {
     const auto &body = event.body;
     const auto stream = event.stream;
-    if (const auto *close = std::get_if<wire::ListenClose>(&body)) {
+    const bool downlink =
+        std::holds_alternative<wire::MediaEnd>(body) || std::holds_alternative<wire::Cue>(body);
+    if (downlink && stream && !(stream % 2) && stream <= state_.playback &&
+        !(output() && stream == turn_.latest)) {
+        out.result = Result::discard; // Retired stream (IDS-3).
+    } else if (const auto *close = std::get_if<wire::ListenClose>(&body)) {
         endpoint(stream, *close, out);
     } else if (const auto *text = std::get_if<wire::Transcript>(&body)) {
         if (!turn_.up || turn_.final_text ||
@@ -214,16 +219,10 @@ void Turn::control(const wire::Event &event, Actions &out) noexcept {
         begin(stream, media->role, out);
     } else if (const auto *end = std::get_if<wire::TurnEnd>(&body)) {
         finish(*end, out);
-    } else if (std::holds_alternative<wire::MediaEnd>(body) && stream && !(stream % 2) &&
-               stream <= state_.playback) {
-        if (!output() || stream != turn_.latest) {
-            out.result = Result::discard;
-        } else if (state_.phase == P::draining) {
-            fatal(out);
-        } else {
-            state_.phase = P::draining;
-            out.emit({E::end, tag()});
-        }
+    } else if (std::holds_alternative<wire::MediaEnd>(body) && output() &&
+               state_.phase != P::draining && stream == turn_.latest) {
+        state_.phase = P::draining;
+        out.emit({E::end, tag()});
     } else if (const auto *cue = std::get_if<wire::Cue>(&body);
                cue && output() && state_.phase != P::draining && stream == turn_.latest) {
         if (cue->sample < turn_.played) {
