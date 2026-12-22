@@ -324,6 +324,8 @@ Implement adaptive watermark, stream fencing, drain and played-sample reporting.
 
 **Own** `components/ui/eyes/`
 
+**Status** Implemented in W1, see [evidence](evidence/FW-025.md).
+
 Port state, engine and raster to the shared C++ core. Drive emotions, sleep, thinking, buffering, error and job badge from events. Reserve the transit line.
 
 - **Accept** Compare every required state on the host. PR-008/PR-009 later require visible wake acknowledgement ≤50 ms median on an awake panel. A slow display sink never blocks capture. Record redraw age and drop counts.

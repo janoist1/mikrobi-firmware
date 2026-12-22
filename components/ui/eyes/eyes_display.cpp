@@ -1,0 +1,247 @@
+#include "mikrobi/ui/eyes_display.hpp"
+
+#include <algorithm>
+
+namespace mikrobi::ui {
+using hal::Status;
+
+namespace {
+constexpr Geometry fallback{96, 80};
+
+bool usable(const EyesConfig &config) noexcept {
+    return supported(config.size) && config.frame_us > 0 && config.strip_us > 0;
+}
+} // namespace
+
+EyesDisplay::EyesDisplay(hal::Display &port, const hal::MonotonicClock &clock, StripPool &pool,
+                         const EyesConfig &config) noexcept
+    : port_(port), clock_(clock), pool_(pool), config_(config), supported_(usable(config)),
+      eyes_(supported_ ? config.size : fallback, config.seed), latest_(config.after),
+      current_at_(clock.now()) {
+    invalidate();
+}
+
+std::size_t EyesDisplay::in_flight() const noexcept {
+    return static_cast<std::size_t>(std::count_if(
+        loans_.begin(), loans_.end(), [](hal::Operation op) { return op.generation.value != 0; }));
+}
+
+bool EyesDisplay::pending() const noexcept {
+    return std::find(loans_.begin(), loans_.end(), current_) != loans_.end();
+}
+
+std::uint64_t EyesDisplay::redraw_age_us() const noexcept {
+    return clock_.now().us - current_at_.us;
+}
+
+void EyesDisplay::check() const noexcept {
+    MIKROBI_INVARIANT(!active() || current_.generation.value == latest_.value);
+    MIKROBI_INVARIANT(!active() || area_ < dirty_.size() || pending());
+    MIKROBI_INVARIANT(!paused_ || !active());
+    MIKROBI_INVARIANT(feedback_.late + feedback_.refused + feedback_.superseded <=
+                      feedback_.dropped);
+}
+
+Status EyesDisplay::show(const VisibleState &state) noexcept {
+    if (!supported_) {
+        return Status::invalid;
+    }
+    const auto now = clock_.now();
+    if (eyes_.update(state, now)) {
+        activity_at_ = now;
+        ++activity_;
+        urgent_ = true;
+    }
+    return Status::ok;
+}
+
+void EyesDisplay::poll() noexcept {
+    expire();
+    port_.poll();
+    expire();
+    if (active() && !pending() && urgent_ && !frame_urgent_) {
+        // Give way to the new activity between strips. An urgent frame itself runs to its end,
+        // so a caller that keeps switching still gets complete frames.
+        ++feedback_.superseded;
+        drop(Status::ok);
+    }
+    if (active()) {
+        if (!pending()) {
+            submit();
+        }
+    } else if (supported_ && !paused_) {
+        tick();
+    }
+    check();
+}
+
+// Keep the fixed grid and sample the animation at the tick itself. Late polls then change
+// neither the frame rate nor the picture.
+void EyesDisplay::tick() noexcept {
+    const auto now = clock_.now();
+    if (urgent_) {
+        due_.us = now.us + config_.frame_us;
+        begin(now);
+    } else if (now.us >= due_.us) {
+        const auto missed = (now.us - due_.us) / config_.frame_us;
+        const hal::MonotonicTime at{due_.us + missed * config_.frame_us};
+        feedback_.skipped += missed;
+        due_.us = at.us + config_.frame_us;
+        begin(at);
+    }
+}
+
+void EyesDisplay::begin(hal::MonotonicTime at) noexcept {
+    MIKROBI_REQUIRE(!active() && !paused_);
+    drawing_ = eyes_.scene(at);
+    dirty_ = stale_;
+    if (empty(dirty_[0])) {
+        for (std::size_t i = 0; i < region_count; ++i) {
+            dirty_[i + 1] = unite(dirty_[i + 1], changed(shown_[i], drawing_[i]));
+        }
+    }
+    frame_at_ = at;
+    frame_activity_ = activity_;
+    frame_urgent_ = urgent_;
+    urgent_ = false;
+    area_ = 0;
+    row_ = 0;
+    advance(0);
+    if (area_ == dirty_.size()) {
+        finish(clock_.now());
+        return;
+    }
+    ++latest_.value;
+    current_ = {latest_, 0};
+    submit();
+}
+
+// Move past painted rows to the next row or the next area with anything in it.
+void EyesDisplay::advance(int rows) noexcept {
+    row_ += rows;
+    while (area_ < dirty_.size() && row_ >= dirty_[area_].height) {
+        ++area_;
+        row_ = 0;
+    }
+}
+
+void EyesDisplay::submit() noexcept {
+    MIKROBI_REQUIRE(active() && !pending() && area_ < dirty_.size());
+    const auto free = std::find(loans_.begin(), loans_.end(), hal::Operation{});
+    if (free == loans_.end()) {
+        drop(Status::busy, true);
+        return;
+    }
+    const auto index = static_cast<std::uint16_t>(free - loans_.begin());
+    auto &slot = pool_[index];
+    auto area = dirty_[area_];
+    area.y += row_;
+    area.height = std::min(area.height - row_, static_cast<int>(slot.size()) / area.width);
+    paint(drawing_, area, slot.data());
+
+    const auto stride = 2U * static_cast<std::uint32_t>(area.width);
+    expected_bytes_ = stride * static_cast<std::uint32_t>(area.height);
+    const hal::DisplayStrip strip{
+        {{config_.pool_id, index}, expected_bytes_}, static_cast<std::uint16_t>(area.x),
+        static_cast<std::uint16_t>(area.y),          static_cast<std::uint16_t>(area.width),
+        static_cast<std::uint16_t>(area.height),     stride};
+    MIKROBI_INVARIANT(strip.valid_extent() && expected_bytes_ <= sizeof(slot));
+    ++current_.sequence;
+    deadline_ = {{clock_.now().us + config_.strip_us}};
+    const auto status =
+        port_.present({current_, deadline_}, strip,
+                      {this, [](void *context, const hal::BufferCompletion &event) noexcept {
+                           static_cast<EyesDisplay *>(context)->complete(event);
+                       }});
+    if (status != Status::ok) {
+        drop(status, true);
+        return;
+    }
+    *free = current_;
+    advance(area.height);
+}
+
+void EyesDisplay::complete(const hal::BufferCompletion &event) noexcept {
+    const auto index = event.buffer.slot;
+    const auto op = event.result.operation;
+    if (event.buffer.pool != config_.pool_id || index >= loans_.size() ||
+        op.generation.value == 0 || !(loans_[index] == op)) {
+        return;
+    }
+    loans_[index] = {};
+    if (!(current_ == op)) {
+        return; // A dropped frame only returns its slot.
+    }
+    const auto now = clock_.now();
+    if (deadline_.expired(now) || event.result.status == Status::timed_out) {
+        drop(Status::timed_out);
+    } else if (event.result.status != Status::ok || event.bytes != expected_bytes_) {
+        drop(Status::io_error);
+    } else if (area_ == dirty_.size()) {
+        ++feedback_.presented;
+        feedback_.transfer_observed = now;
+        current_ = {};
+        finish(now);
+    }
+}
+
+// The panel now shows the whole snapshot.
+void EyesDisplay::finish(hal::MonotonicTime now) noexcept {
+    shown_ = drawing_;
+    stale_ = {};
+    feedback_.redraw_age_us = now.us - current_at_.us;
+    feedback_.max_redraw_age_us = std::max(feedback_.max_redraw_age_us, feedback_.redraw_age_us);
+    current_at_ = frame_at_;
+    if (seen_activity_ != activity_ && frame_activity_ == activity_) {
+        seen_activity_ = activity_;
+        feedback_.activity_age_us = now.us - activity_at_.us;
+        feedback_.max_activity_age_us =
+            std::max(feedback_.max_activity_age_us, feedback_.activity_age_us);
+    }
+}
+
+void EyesDisplay::drop(Status reason, bool refused) noexcept {
+    MIKROBI_REQUIRE(active());
+    ++feedback_.dropped;
+    if (reason == Status::timed_out) {
+        ++feedback_.late;
+    } else if (refused) {
+        ++feedback_.refused;
+    }
+    // Some strips may be on the panel already. Repaint all of them with a later frame.
+    stale_ = dirty_;
+    current_ = {};
+}
+
+void EyesDisplay::expire() noexcept {
+    if (active() && pending() && deadline_.expired(clock_.now())) {
+        port_.cancel(current_.generation);
+        drop(Status::timed_out);
+    }
+}
+
+void EyesDisplay::invalidate() noexcept {
+    stale_ = {};
+    stale_[0] = eyes_.layout().screen;
+}
+
+void EyesDisplay::pause() noexcept {
+    paused_ = true;
+    if (active()) {
+        port_.cancel(current_.generation);
+        drop(Status::cancelled);
+    }
+    check();
+}
+
+void EyesDisplay::resume() noexcept {
+    if (paused_) {
+        paused_ = false;
+        urgent_ = true;
+        current_at_ = clock_.now(); // The pause itself is no redraw delay.
+        invalidate();
+    }
+    check();
+}
+
+} // namespace mikrobi::ui

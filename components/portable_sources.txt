@@ -13,6 +13,10 @@ components/session/state/turn.cpp
 components/store/record.cpp
 components/store/store.cpp
 components/ui/boot/boot.cpp
+components/ui/eyes/eyes.cpp
+components/ui/eyes/eyes_display.cpp
+components/ui/eyes/scene.cpp
+components/ui/eyes/text.cpp
 components/wire/codec.cpp
 components/wire/json.cpp
 components/wire/media.cpp

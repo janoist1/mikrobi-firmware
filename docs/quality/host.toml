@@ -24,6 +24,7 @@ sdk = []
 "components/session/state" = ["components/contract", "components/wire"]
 "components/store" = ["components/contract", "components/hal"]
 "components/ui/boot" = ["components/contract", "components/hal"]
+"components/ui/eyes" = ["components/contract", "components/hal", "components/ui/boot"]
 "components/wire" = ["components/contract"]
 
 [vendor.doctest]
