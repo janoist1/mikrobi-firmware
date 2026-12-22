@@ -62,6 +62,7 @@ class Robot {
     bool act(const Step &step) noexcept;
     bool holds(Step::For condition) const noexcept;
     void show() noexcept;
+    bool lost_speech() noexcept;
 
     const hal::MonotonicClock &clock_;
     Observer &observer_;
@@ -77,6 +78,8 @@ class Robot {
     std::uint64_t next_audio_us_ = 0;
     Outcome outcome_ = Outcome::running;
     Expression expression_ = Expression::sleeping;
+    std::uint32_t lost_seen_ = 0;
+    std::uint64_t lost_until_us_ = 0;
     bool shown_ = false;
 };
 

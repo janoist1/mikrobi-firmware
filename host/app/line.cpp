@@ -40,16 +40,6 @@ void Line::withdraw(std::uint32_t turn, bool upload_only) noexcept {
     }
 }
 
-std::optional<Line::Written> Line::take_written(std::uint64_t order) noexcept {
-    if (done_ == 0 || written_[0].order >= order) {
-        return std::nullopt;
-    }
-    const auto first = written_[0];
-    written_[0] = written_[1];
-    --done_;
-    return first;
-}
-
 unsigned Line::count(bool packets) const noexcept {
     return static_cast<unsigned>(std::count_if(
         queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(size_),
@@ -57,7 +47,7 @@ unsigned Line::count(bool packets) const noexcept {
 }
 
 void Line::reset() noexcept {
-    size_ = done_ = 0;
+    size_ = 0;
     left_ = 0;
     tracked_ = committed_ = broken_ = false;
 }
@@ -78,7 +68,6 @@ void Line::begin(std::uint32_t bytes) noexcept {
 }
 
 void Line::sent(const hal::BufferCompletion &event) noexcept {
-    ++order_;
     if (event.result.operation.generation.value <= retired_ || left_ == 0 ||
         event.result.status != hal::Status::ok || event.bytes == 0 || event.bytes > left_) {
         return;
@@ -88,16 +77,8 @@ void Line::sent(const hal::BufferCompletion &event) noexcept {
     if (left_ != 0 || !tracked_) {
         return;
     }
-    const auto front = queue_[0];
     drop(0);
     tracked_ = false;
-    if (cancels(front.kind)) {
-        // Both directions can have one outstanding control, never more.
-        broken_ = broken_ || done_ == written_.size();
-        if (done_ < written_.size()) {
-            written_[done_++] = {front.kind, clock_.now().us, order_};
-        }
-    }
 }
 
 hal::Status Line::connect(hal::Request request, const hal::TlsEndpoint &endpoint,
@@ -133,7 +114,6 @@ hal::Status Line::receive(hal::Request request, hal::Buffer output,
                          {this, [](void *self, const hal::BufferCompletion &event) noexcept {
                               auto &line = *static_cast<Line *>(self);
                               line.heard_us_ = line.clock_.now().us;
-                              line.heard_order_ = ++line.order_;
                               line.receiving_.notify(line.receiving_.context, event);
                           }});
 }

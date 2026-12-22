@@ -4,7 +4,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 
 #include "mikrobi/hal/monotonic_clock.hpp"
 #include "mikrobi/hal/network.hpp"
@@ -12,8 +11,8 @@
 namespace mikrobi::app {
 
 // The turn owner needs two facts that the socket client keeps to itself: when bytes were observed
-// and when the last byte of a cancel or cancelled left. This decorator sits between the client and
-// the network port, stamps both and mirrors the client's bounded writer queue.
+// and how much room its writer has. This decorator sits between the client and the network port,
+// stamps the first and mirrors the client's bounded queue for the second.
 //
 // The mirror relies on the client's documented order: one writer, first in, first out, with
 // withdraw as the only exception. Every frame is checked against the mirror by opcode and size.
@@ -26,11 +25,6 @@ class Line final : public hal::Network {
         std::uint32_t turn{};
         std::size_t bytes{}; // Payload without the WebSocket header.
     };
-    struct Written {
-        Kind kind{};
-        std::uint64_t at_us{};
-        std::uint64_t order{}; // Position among all completions, see heard_order.
-    };
 
     // `out` is the client's transmit slot. It is read at submission only, before the loan.
     Line(hal::Network &port, const hal::MonotonicClock &clock, const std::uint8_t *out) noexcept
@@ -40,14 +34,11 @@ class Line final : public hal::Network {
     void expect(Message message) noexcept;
     // Mirror the client's purge. A message with bytes on the wire stays.
     void withdraw(std::uint32_t turn, bool upload_only) noexcept;
-    // The oldest completed cancel or cancelled that was delivered before `order`.
-    std::optional<Written> take_written(std::uint64_t order = UINT64_MAX) noexcept;
 
     unsigned media() const noexcept { return count(true); }
     unsigned controls() const noexcept { return count(false); }
     // The latest receive completion. The client hands out its messages before the next one.
     std::uint64_t heard_us() const noexcept { return heard_us_; }
-    std::uint64_t heard_order() const noexcept { return heard_order_; }
     bool broken() const noexcept { return broken_; }
 
     hal::Status connect(hal::Request request, const hal::TlsEndpoint &endpoint,
@@ -75,12 +66,8 @@ class Line final : public hal::Network {
     hal::Receiver<hal::BufferCompletion> receiving_{};
     std::uint64_t retired_ = 0;
     std::uint64_t heard_us_ = 0;
-    std::uint64_t heard_order_ = 0;
-    std::uint64_t order_ = 0;
     std::array<Message, 8> queue_{};
     std::size_t size_ = 0;
-    std::array<Written, 2> written_{};
-    std::size_t done_ = 0;
     std::uint32_t left_ = 0; // Unsent bytes of the frame on the wire, zero between frames.
     bool tracked_ = false;   // That frame is queue_[0].
     bool committed_ = false; // Some of its bytes were taken.

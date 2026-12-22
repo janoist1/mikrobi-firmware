@@ -38,7 +38,7 @@ std::uint64_t now_us() {
 class Child {
   public:
     explicit Child(const std::vector<std::string> &arguments,
-                   std::string binary = MIKROBI_SIM_BINARY) {
+                   const std::string &binary = MIKROBI_SIM_BINARY) {
         std::array<int, 2> out{};
         REQUIRE(::pipe(out.data()) == 0);
         REQUIRE(::fcntl(out[0], F_SETFL, O_NONBLOCK) == 0);
@@ -49,11 +49,10 @@ class Child {
         posix_spawn_file_actions_addclose(&actions, out[0]);
         std::string variable = std::string("SIM_BEARER=") + credential;
         std::vector<std::string> copies = arguments;
-        std::vector<char *> argv(copies.size() + 2, nullptr);
-        argv[0] = binary.data();
-        for (std::size_t i = 0; i < copies.size(); ++i) {
-            argv[i + 1] = copies[i].data();
-        }
+        copies.insert(copies.begin(), binary);
+        std::vector<char *> argv(copies.size() + 1, nullptr);
+        std::transform(copies.begin(), copies.end(), argv.begin(),
+                       [](std::string &copy) { return &copy[0]; });
         // An interactive build must never reach a real device from a test.
         std::string audio = "SDL_AUDIODRIVER=dummy", video = "SDL_VIDEODRIVER=dummy";
         std::array<char *, 4> environment{variable.data(), audio.data(), video.data(), nullptr};

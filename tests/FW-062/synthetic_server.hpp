@@ -31,6 +31,7 @@ struct Plan {
         no_upgrade, // HTTP 401.
         policy,     // Fatal errors instead of an acknowledgement.
         overload,
+        broken,          // Cut off JSON.
         unknown_profile, // Acknowledge a duration that was not offered.
     };
     Greeting greeting = Greeting::accept;
@@ -59,6 +60,7 @@ class SyntheticServer {
     // What the robot did, in order, without times.
     std::vector<std::string> trace;
     std::vector<std::string> violations;
+    unsigned late_packets = 0; // Upload packets of a stream that was over.
     std::uint64_t upload_digest() const;
     std::uint64_t upload_samples() const; // Decoded, over all turns.
     double upload_peak() const;           // Of the decoded speech, 0 to 1.

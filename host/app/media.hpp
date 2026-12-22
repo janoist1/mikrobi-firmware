@@ -94,6 +94,8 @@ class Media final : private audio::PlaybackPool, private opus::Meter {
         return pool_.samples(handle);
     }
     void seal() noexcept override { playback_.drain(); }
+    // Written to the device less what still waits in it.
+    std::uint64_t consumed() const noexcept override;
     bool idle() const noexcept override { return playback_.state() == audio::State::idle; }
     opus::Usage read() const noexcept override { return {}; } // The host measures no worker.
 
@@ -104,6 +106,7 @@ class Media final : private audio::PlaybackPool, private opus::Meter {
     void silent() noexcept;
 
     const hal::MonotonicClock &clock_;
+    audio::Output &output_;
     audio::Pool pool_;
     audio::Capture capture_;
     audio::Playback playback_;

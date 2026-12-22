@@ -20,10 +20,9 @@ namespace mikrobi::app {
 // either header stops here.
 //
 // Order inside one poll:
-//  1. The client polls. Its hooks run here. A completed cancel or cancelled is dispatched before
-//     any message that was delivered after it. Fences and mutes take effect at once, but nothing
-//     is written, because the hooks must not call back into the client.
-//  2. The remaining completed writes, then transport loss, then the turn timer.
+//  1. The client polls. Its hooks run here, in the order of the completions. Fences and mutes take
+//     effect at once, but nothing is written, because the hooks must not call back into the client.
+//  2. Transport loss, then the turn timer.
 //  3. The outbox moves to the client, first in, first out. A nonempty outbox blocks the turn.
 //  4. Playback, the queued start and the upload run while the writer has room.
 class Link final : private wss::Session, private session::Speaker {
@@ -76,7 +75,8 @@ class Link final : private wss::Session, private session::Speaker {
         std::uint32_t sessions{}, resumed{}, disconnects{}, completed{}, settled_cancels{};
         std::uint32_t cancels{}, peer_cancels{}, uploads{}, packets_up{}, packets_down{};
         std::uint32_t transcripts{}, scripted_wakes{}, withdrawn_opens{}, aborts{}, recoverable{};
-        std::uint32_t last_close{}; // The code of the last close that the robot decided.
+        std::uint32_t speech_lost{}; // Captures that ended because the writer was too slow.
+        std::uint32_t last_close{};  // The code of the last close that the robot decided.
     };
     const Counts &counts() const noexcept { return counts_; }
     const wss::Counts &transport() const noexcept { return client_.counts(); }
@@ -102,6 +102,8 @@ class Link final : private wss::Session, private session::Speaker {
     void turn_open(wss::Time socket, std::uint32_t turn, wss::OpenResult result) noexcept override;
     void stream_open(wss::Time socket, std::uint32_t turn, std::uint32_t stream,
                      wss::OpenResult result) noexcept override;
+    void written(wss::Time socket, wss::Kind kind, std::uint32_t turn,
+                 wss::Time completed) noexcept override;
     wss::Decision message(bool binary, wss::Bytes bytes) noexcept override;
     // session::Speaker
     session::Count mute(session::Tag output, session::Count reported) noexcept override;
@@ -112,6 +114,7 @@ class Link final : private wss::Session, private session::Speaker {
     wss::Decision negotiate(bool binary, wss::Bytes bytes) noexcept;
     wss::Decision confirm(const wire::Event &event, const wire::Ack &ack) noexcept;
     static wss::Decision terminal(const wire::Event &event) noexcept;
+    static wss::Decision refuse(std::uint32_t code, bool profile = false) noexcept;
     void control(wss::Bytes bytes, std::uint64_t at) noexcept;
     void media_end(const wire::Event &event, std::uint64_t at) noexcept;
     void packet(wss::Bytes bytes, std::uint64_t at) noexcept;
@@ -126,7 +129,6 @@ class Link final : private wss::Session, private session::Speaker {
     void apply_withdraw(const session::Action &action) noexcept;
     void apply_reply(const session::Action &action, const wire::Event *event) noexcept;
     void apply_control(const session::Action &action) noexcept;
-    template <class Detail> void session_error(const Detail &detail) noexcept;
     void ended() noexcept;
     void abort_turn(session::Cause cause, std::uint64_t detected_us) noexcept;
 
@@ -134,7 +136,6 @@ class Link final : private wss::Session, private session::Speaker {
     void flush() noexcept;
     bool submit(const Message &item) noexcept;
     void purge(std::uint32_t turn, bool upload_only) noexcept;
-    void settle_writes(std::uint64_t order) noexcept;
     void watch_transport() noexcept;
     void lose(std::uint64_t detected_us) noexcept;
     void settle_abort() noexcept;
@@ -176,6 +177,7 @@ class Link final : private wss::Session, private session::Speaker {
     wss::Decision decision_;
 
     std::optional<Wish> wanted_; // A start that waits for the last turn to settle.
+    bool resuming_ = false;      // The queued start came from advice, not from the user.
     std::deque<Message> outbox_;
     session::Tag cancel_tag_, cancelled_tag_;
     bool blocked_ = false;

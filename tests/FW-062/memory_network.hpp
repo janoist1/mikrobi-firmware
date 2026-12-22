@@ -21,6 +21,7 @@ class MemoryNetwork final : public hal::Network {
     bool refuse = false;             // Fail the next connects.
     bool blocked = false;            // The peer takes no bytes.
     std::uint32_t chunk = 1U << 20U; // Bytes per transfer.
+    std::uint32_t unsent = 0;        // Of the frame on the wire, zero between frames.
     int connects = 0;
 
     void lose() { broken_ = open_; }
@@ -74,6 +75,7 @@ class MemoryNetwork final : public hal::Network {
             const auto bytes = std::min(chunk, entry->buffer.bytes);
             const auto *data = reinterpret_cast<const char *>(sends_.data(*entry));
             server_.receive({data, bytes}, now.us);
+            unsent = entry->buffer.bytes - bytes;
             finish(sends_, *entry, hal::Status::ok, bytes);
         }
         if (open_) {

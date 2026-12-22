@@ -1,7 +1,6 @@
 #include "link.hpp"
 
 #include <algorithm>
-#include <type_traits>
 #include <variant>
 
 #include "mikrobi/contract/contract.hpp"
@@ -65,7 +64,8 @@ Result Link::step(const session::Input &input, std::uint64_t detected_us,
         const auto advice = *advice_;
         advice_.reset();
         media_.arm(true);
-        step(session::Start{session::Origin::resume, advice}, detected_us);
+        resuming_ =
+            step(session::Start{advice, session::Origin::resume}, detected_us) == Result::accept;
     }
     return actions.result;
 }
@@ -233,20 +233,16 @@ void Link::apply_control(const session::Action &action) noexcept {
             lose(detected_us_);
         }
         break;
-    default: // No tools, hints or notices are offered. Disconnect has no work of its own.
-        std::visit([this](const auto &detail) { session_error(detail); }, action.detail);
+    case Effect::speech_lost: // Local feedback, whether or not the writer recovers.
+        ++counts_.speech_lost;
+        note("speech_lost", tag.turn);
         break;
-    }
-}
-
-// FW-020 at 84b1412 adds the effect retry_capture with a wire::Error. This base has neither, so the
-// overload is picked by type and starts to work once the header brings it.
-template <class Detail> void Link::session_error(const Detail &detail) noexcept {
-    if constexpr (std::is_same_v<Detail, wire::Error>) {
+    case Effect::retry_capture: // The turn is fenced, so the error names none (ERR-3).
         note("retry_capture");
-        send(wss::Kind::control, {sid_, 0, 0, detail});
-    } else {
-        static_cast<void>(detail);
+        send(wss::Kind::control, {sid_, 0, 0, std::get<wire::Error>(action.detail)});
+        break;
+    default: // No tools, hints or notices are offered. Disconnect has no work of its own.
+        break;
     }
 }
 
@@ -276,12 +272,12 @@ void Link::abort_turn(session::Cause cause, std::uint64_t detected_us) noexcept 
 // Writer.
 
 void Link::send(wss::Kind kind, const wire::Event &event) noexcept {
-    std::size_t written = 0;
+    std::size_t length = 0;
     const auto status = codec_.encode(Sender::device, {"sim", sid_, &caps_}, event, text_.data(),
-                                      text_.size(), written);
+                                      text_.size(), length);
     MIKROBI_ENSURE(status == wire::Status::accept);
     const auto stream = opener(kind) ? event.stream : 0;
-    outbox_.push_back({kind, event.turn, stream, detected_us_, text_.substr(0, written)});
+    outbox_.push_back({kind, event.turn, stream, detected_us_, text_.substr(0, length)});
 }
 
 bool Link::submit(const Message &item) noexcept {
@@ -304,10 +300,14 @@ bool Link::submit(const Message &item) noexcept {
 }
 
 void Link::flush() noexcept {
-    while (online() && !abort_ && !outbox_.empty() && submit(outbox_.front())) {
-        outbox_.pop_front();
-    }
-    if (online() && blocked_ == outbox_.empty()) {
+    while (online() && !abort_) {
+        while (!outbox_.empty() && submit(outbox_.front())) {
+            outbox_.pop_front();
+        }
+        if (blocked_ != outbox_.empty() || abort_) {
+            return;
+        }
+        // An unblocked turn may release what it held back, which goes out in the same pass.
         blocked_ = !blocked_;
         step(session::Writer{turn_.state().generation, blocked_});
     }
@@ -324,14 +324,6 @@ void Link::purge(std::uint32_t turn, bool upload_only) noexcept {
     outbox_.erase(std::remove_if(outbox_.begin(), outbox_.end(), matches), outbox_.end());
     if (unopened) {
         turn_open(client_.generation(), turn, wss::OpenResult::withdrawn);
-    }
-}
-
-void Link::settle_writes(std::uint64_t order) noexcept {
-    while (const auto written = line_.take_written(order)) {
-        const bool ours = written->kind == Line::Kind::cancel;
-        step(session::Written{ours ? cancel_tag_ : cancelled_tag_,
-                              ours ? Effect::cancel : Effect::cancelled, written->at_us});
     }
 }
 

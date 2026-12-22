@@ -103,6 +103,7 @@ void report(const app::Robot &robot, std::uint64_t elapsed_us, int code) {
         {"recoverable_errors", link.recoverable},
         {"scripted_wakes", link.scripted_wakes},
         {"detector_wakes", 0}, // No detector is linked, so this can never be anything else.
+        {"speech_lost", link.speech_lost},
         {"withdrawn_opens", link.withdrawn_opens},
         {"transport_aborts", link.aborts},
         {"last_close_code", link.last_close},

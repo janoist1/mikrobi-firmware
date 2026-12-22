@@ -4,18 +4,16 @@
 #include <algorithm>
 #include <cstdio>
 #include <utility>
-#include <vector>
 
 #include "audio/sdl.hpp"
 #include "console.hpp"
 #include "desktop.hpp"
+#include "eyes_face.hpp"
 #include "sdl_video.hpp"
 
 namespace mikrobi::app {
 namespace {
 constexpr unsigned device_rate = 48000;
-constexpr std::uint32_t strip_bytes =
-    desktop::Frame::width * PlaceholderFace::strip_rows * std::uint32_t{2};
 
 // Takes the keys that no robot has a switch for. Every other event reaches the desktop unchanged.
 class KeyedVideo final : public desktop::Video {
@@ -66,7 +64,7 @@ class SdlConsole final : public Console {
     bool close() noexcept override;
 
   private:
-    void open_window();
+    void open_window(std::uint32_t seed);
     void read_button() noexcept;
     void keys(Robot &robot) noexcept;
 
@@ -75,11 +73,11 @@ class SdlConsole final : public Console {
     std::unique_ptr<audio::SdlMicrophone> microphone_;
     std::unique_ptr<audio::SdlSpeaker> speaker_;
 
-    std::vector<std::uint16_t> pixels_;
+    ui::StripPool pixels_{};
     KeyedVideo video_;
     std::unique_ptr<desktop::Window> window_;
     std::unique_ptr<desktop::Desktop> desktop_;
-    std::unique_ptr<PlaceholderFace> face_;
+    std::unique_ptr<EyesFace> face_;
     std::uint64_t reads_ = 0;
     bool reading_ = false;
     bool pressed_ = false;
@@ -109,20 +107,20 @@ bool SdlConsole::open(const Options &options) {
         if (!video_.open()) {
             return false;
         }
-        open_window();
+        open_window(options.seed.value_or(1));
     }
     return true;
 }
 
-void SdlConsole::open_window() {
-    pixels_.resize(strip_bytes / 2);
+void SdlConsole::open_window(std::uint32_t seed) {
     window_ = std::make_unique<desktop::Window>(video_);
-    const desktop::PixelPool pool{reinterpret_cast<const std::byte *>(pixels_.data()), 1, 1,
-                                  strip_bytes};
+    const desktop::PixelPool pool{reinterpret_cast<const std::byte *>(pixels_.data()),
+                                  EyesFace::pool_id, std::tuple_size_v<ui::StripPool>,
+                                  sizeof(ui::StripSlot)};
     desktop_ = std::make_unique<desktop::Desktop>(clock_, pool, window_.get());
-    face_ = std::make_unique<PlaceholderFace>(
-        desktop_->screen, Geometry{desktop::Frame::width, desktop::Frame::height},
-        hal::BufferHandle{1, 0}, pixels_.data());
+    face_ = std::make_unique<EyesFace>(desktop_->screen, clock_, pixels_,
+                                       ui::Geometry{desktop::Frame::width, desktop::Frame::height},
+                                       seed);
     std::fputs("keys: space talk/stop/interrupt, w wake, g greeting, c cancel, q quit\n", stderr);
 }
 

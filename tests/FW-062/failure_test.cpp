@@ -105,22 +105,73 @@ TEST_CASE("a press that is taken back before the capture opens leaves no trace")
     CHECK(sim.robot->link().online());
 }
 
-TEST_CASE("an impossible endpoint is fatal and denies the server") {
-    Setup setup{{}, "wait online\ntalk tone\nwait playing\n"};
+TEST_CASE("an impossible endpoint ends the session and the next one works") {
+    Setup setup;
     setup.plan.turns[0].bad_endpoint = true;
+    setup.plan.turns.push_back({});
     VirtualSim sim(setup);
-    REQUIRE(sim.finish());
-    CHECK(sim.robot->outcome() == app::Outcome::denied);
+    REQUIRE(sim.online());
+    sim.robot->link().talk();
+    REQUIRE(sim.until([&] { return !sim.robot->link().online(); }));
     CHECK(sim.robot->link().counts().last_close == 1002);
-    CHECK(sim.server.trace.at(sim.server.trace.size() - 2) == "close 1002");
+    REQUIRE(sim.online());
+    CHECK(std::count(sim.server.trace.begin(), sim.server.trace.end(), "close 1002") == 1);
+    sim.robot->link().talk();
+    REQUIRE(sim.until([&] { return sim.robot->link().counts().completed == 1; }));
 }
 
-TEST_CASE("malformed control text is fatal") {
-    VirtualSim sim(Setup{{}, "wait online\nsleep 5000\n"});
+TEST_CASE("a broken or fatal message ends the session, only a refusal denies the server") {
+    struct Case {
+        const char *text;
+        bool denied;
+        const char *close;
+    };
+    for (const auto &item :
+         {Case{R"({"type":"turn_end")", false, "close 1002"},
+          Case{R"({"type":"turn_end","v":2,"sid":"session-1"})", true, "close 1002"},
+          Case{R"({"type":"error","v":1,"sid":"session-1","code":"invalid_media","fatal":true})",
+               false, "close 1002"},
+          Case{R"({"type":"error","v":1,"sid":"session-1","code":"policy","fatal":true})", true,
+               "close 1008"},
+          Case{R"({"type":"error","v":1,"sid":"session-1","code":"unsupported_profile",)"
+               R"("fatal":true})",
+               true, "close 1002"}}) {
+        CAPTURE(item.text);
+        VirtualSim sim(Setup{});
+        REQUIRE(sim.online());
+        sim.server.send_text(item.text);
+        REQUIRE(sim.until([&] { return !sim.robot->link().online(); }, 100));
+        sim.run(5000);
+        CHECK(sim.server.trace.at(1) == item.close);
+        CHECK((sim.robot->outcome() == app::Outcome::denied) == item.denied);
+        CHECK(sim.robot->link().online() == !item.denied);
+        CHECK(sim.robot->link().counts().sessions == (item.denied ? 1 : 2));
+    }
+}
+
+TEST_CASE("speech lost behind a slow writer is shown and reported before the cancel") {
+    Setup setup;
+    setup.plan.turns[0].endpoint_after = 0;
+    setup.plan.turns.push_back({});
+    VirtualSim sim(setup);
     REQUIRE(sim.online());
-    sim.server.send_text("{\"type\":\"turn_end\"");
-    REQUIRE(sim.finish(1000));
-    CHECK(sim.robot->outcome() == app::Outcome::denied);
+    sim.robot->link().talk();
+    REQUIRE(sim.reaches(Phase::capture));
+    sim.run(100);
+    // The socket still takes bytes, but fewer than the microphone delivers.
+    sim.network.chunk = 1;
+    REQUIRE(sim.until([&] { return sim.robot->link().counts().speech_lost == 1; }));
+    CHECK(sim.robot->expression() == app::Expression::error);
+    sim.network.chunk = 1U << 20U;
+    REQUIRE(sim.reaches(Phase::idle));
+    const auto &trace = sim.server.trace;
+    REQUIRE(trace.size() >= 2);
+    CHECK(trace.at(trace.size() - 2) == "error retry_capture");
+    CHECK(trace.back() == "cancel backpressure");
+    CHECK(sim.robot->link().counts().sessions == 1);
+    sim.robot->link().talk();
+    REQUIRE(sim.until([&] { return sim.robot->link().counts().completed == 1; }));
+    CHECK(sim.server.violations == std::vector<std::string>{});
 }
 
 TEST_CASE("every refused negotiation ends the run without a hang") {
@@ -133,6 +184,7 @@ TEST_CASE("every refused negotiation ends the run without a hang") {
     for (const auto &item : {Case{Greeting::no_upgrade, app::Outcome::denied, 1000},
                              Case{Greeting::policy, app::Outcome::denied, 1000},
                              Case{Greeting::unknown_profile, app::Outcome::denied, 1000},
+                             Case{Greeting::broken, app::Outcome::timed_out, 4000},
                              Case{Greeting::silent, app::Outcome::timed_out, 4000},
                              Case{Greeting::overload, app::Outcome::timed_out, 4000}}) {
         CAPTURE(static_cast<int>(item.greeting));

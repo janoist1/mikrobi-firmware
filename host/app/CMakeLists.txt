@@ -1,5 +1,6 @@
 # FW-062 composition of the sim robot. No turn, codec or socket logic of its own.
 add_library(host_app STATIC
+    eyes_face.cpp eyes_face.hpp
     face.cpp face.hpp
     line.cpp line.hpp
     link.cpp link_actions.cpp link.hpp events.hpp
@@ -11,7 +12,7 @@ add_library(host_app STATIC
 target_include_directories(host_app PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(host_app PUBLIC host_audio mikrobi::wss mikrobi::session mikrobi::wire
     mikrobi::audio_playout mikrobi::audio_history mikrobi::dsp mikrobi::opus mikrobi::hal
-    mikrobi::contract)
+    mikrobi::ui_eyes mikrobi::contract)
 
 # Always type-check the interactive devices, even on machines without SDL.
 add_library(app_sdl_console OBJECT sdl_console.cpp)

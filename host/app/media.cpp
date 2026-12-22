@@ -37,8 +37,15 @@ Status PlaybackTap::play(hal::Request request, hal::AudioBlock block,
 
 Media::Media(const hal::MonotonicClock &clock, audio::Input &input, audio::Output &output,
              hal::SampleDuration tail) noexcept
-    : clock_(clock), capture_(pool_, clock, input), playback_(pool_, clock, output),
-      tap_(playback_, pool_), front_(vad_, {dsp::Source::native16}), history_(tail) {}
+    : clock_(clock), output_(output), capture_(pool_, clock, input),
+      playback_(pool_, clock, output), tap_(playback_, pool_),
+      front_(vad_, {dsp::Source::native16}), history_(tail) {}
+
+std::uint64_t Media::consumed() const noexcept {
+    const auto written = playback_.counts().host_frames;
+    const auto waiting = output_.queued(false); // Negative after a device error.
+    return waiting > 0 ? written - std::min(written, std::uint64_t(waiting)) : written;
+}
 
 bool Media::configure(const wire::Ack &profile) noexcept {
     close_upload();

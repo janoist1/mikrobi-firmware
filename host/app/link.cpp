@@ -53,11 +53,11 @@ wss::Bytes Link::hello() noexcept {
             offer_.resume = wire::Resume{previous_sid_, previous_turn_, {}};
         }
     }
-    std::size_t written = 0;
+    std::size_t length = 0;
     const auto status = codec_.encode(Sender::device, {"sim", {}}, {{}, 0, 0, offer_}, text_.data(),
-                                      text_.size(), written);
+                                      text_.size(), length);
     MIKROBI_ENSURE(status == wire::Status::accept);
-    return {text_.data(), written};
+    return {text_.data(), length};
 }
 
 wss::Decision Link::terminal(const wire::Event &event) noexcept {
@@ -68,7 +68,15 @@ wss::Decision Link::terminal(const wire::Event &event) noexcept {
     if (error->code == "overload") {
         return {wss::Action::retry, 1013, error->retry_ms.value_or(0)};
     }
-    return {wss::Action::deny, static_cast<std::uint16_t>(error->code == "policy" ? 1008 : 1002)};
+    const auto code = error->code == "policy" ? 1008U : error->code == "too_large" ? 1009U : 1002U;
+    return refuse(code, error->code == "unsupported_profile");
+}
+
+// A broken message ends the session, and a new one may work. Only a refused identity or profile
+// needs a person first.
+wss::Decision Link::refuse(std::uint32_t code, bool profile) noexcept {
+    return {code == 1008 || profile ? wss::Action::deny : wss::Action::retry,
+            static_cast<std::uint16_t>(code)};
 }
 
 wss::Decision Link::before_hello(wss::Bytes bytes) noexcept {
@@ -76,7 +84,7 @@ wss::Decision Link::before_hello(wss::Bytes bytes) noexcept {
     const auto *error = codec_.decode(Sender::server, {}, bytes, event) == wire::Status::accept
                             ? std::get_if<wire::Error>(&event.body)
                             : nullptr;
-    return error && error->fatal ? terminal(event) : wss::Decision{wss::Action::deny, 1002};
+    return error && error->fatal ? terminal(event) : refuse(1002);
 }
 
 wss::Decision Link::negotiate(bool binary, wss::Bytes bytes) noexcept {
@@ -84,19 +92,19 @@ wss::Decision Link::negotiate(bool binary, wss::Bytes bytes) noexcept {
     const auto status =
         binary ? wire::Status::invalid_control : codec_.decode(Sender::server, {}, bytes, event);
     if (status != wire::Status::accept) {
-        const auto code = wire::close_code(status);
-        return {wss::Action::deny, static_cast<std::uint16_t>(code ? code : 1002)};
+        const auto code = static_cast<std::uint32_t>(wire::close_code(status));
+        return refuse(code ? code : 1002, status == wire::Status::unsupported_profile);
     }
     if (wire::terminal(event)) {
         return terminal(event);
     }
     const auto *ack = std::get_if<wire::Ack>(&event.body);
-    return ack ? confirm(event, *ack) : wss::Decision{wss::Action::deny, 1002};
+    return ack ? confirm(event, *ack) : refuse(1002);
 }
 
 wss::Decision Link::confirm(const wire::Event &event, const wire::Ack &ack) noexcept {
     if (wire::confirm(offer_, event.sid, ack) != wire::Status::accept || !streams_.reset(ack)) {
-        return {wss::Action::deny, 1002};
+        return refuse(1002, true);
     }
     if (!media_.configure(ack)) {
         return {wss::Action::retry, 1000}; // The last sound is still leaving the device.
@@ -129,17 +137,14 @@ wss::Decision Link::message(bool binary, wss::Bytes bytes) noexcept {
         return client_.state() == wss::State::ready ? wss::Decision{} : negotiate(binary, bytes);
     }
     const auto at = line_.heard_us();
-    settle_writes(line_.heard_order());
     decision_ = {};
-    if (online()) {
-        if (binary) {
-            packet(bytes, at);
-        } else {
-            control(bytes, at);
-        }
+    if (binary) {
+        packet(bytes, at);
+    } else {
+        control(bytes, at);
     }
     if (close_ && *close_) {
-        decision_ = {wss::Action::deny, static_cast<std::uint16_t>(*close_)};
+        decision_ = refuse(*close_);
     }
     close_.reset();
     return decision_;
@@ -151,6 +156,9 @@ void Link::control(wss::Bytes bytes, std::uint64_t at) noexcept {
     const auto status = codec_.decode(Sender::server, {"sim", sid_, &caps_}, bytes, event);
     if (status != wire::Status::accept) {
         step(session::Rejected{{generation}, status, at}, at);
+        if (const auto code = std::exchange(close_, std::nullopt); code && *code) {
+            decision_ = refuse(*code, status == wire::Status::unsupported_profile);
+        }
         return;
     }
     if (std::holds_alternative<wire::MediaEnd>(event.body) && event.turn == turn_.state().turn) {
@@ -237,6 +245,14 @@ void Link::stream_open(wss::Time socket, std::uint32_t turn, std::uint32_t,
     turn_open(socket, turn, result);
 }
 
+void Link::written(wss::Time, wss::Kind kind, std::uint32_t, wss::Time completed) noexcept {
+    // The hook has no stream and no token, so the tag is that of the action.
+    const bool ours = kind == wss::Kind::cancel;
+    step(session::Written{ours ? cancel_tag_ : cancelled_tag_,
+                          ours ? Effect::cancel : Effect::cancelled, completed},
+         completed);
+}
+
 session::Count Link::mute(session::Tag output, session::Count reported) noexcept {
     const auto muted = media_.mute(reported, std::min(detected_us_, now()));
     if (!muted.in_time) {
@@ -304,7 +320,6 @@ bool Link::writable() const noexcept {
 void Link::poll() noexcept {
     queued_ = false;
     client_.poll();
-    settle_writes(UINT64_MAX);
     watch_transport();
     step(session::Tick{});
     offer_wanted();
@@ -422,7 +437,8 @@ void Link::watch_progress() noexcept {
 // Intents.
 
 // Turn takes a start only while idle, and a wake only with a free writer. During the short wait for
-// the settlement of a cancel the wish is kept and offered again, with a fresh tail check.
+// the settlement of a cancel the wish is kept with the tag of its observation and offered again,
+// with a fresh tail check.
 bool Link::offer(const Wish &wish) noexcept {
     const auto phase = turn_.state().phase;
     if (!online() || stopping_us_ || (phase != Phase::idle && phase != Phase::waiting)) {
@@ -441,6 +457,7 @@ void Link::offer_wanted() noexcept {
     }
     const auto wish = *std::exchange(wanted_, std::nullopt);
     media_.arm(false);
+    resuming_ = false;
     const auto result = std::visit([this](const auto &input) { return step(input); }, wish);
     if (result == Result::retry) {
         wanted_ = wish;
@@ -452,11 +469,20 @@ void Link::talk() noexcept {
     case Phase::capture:
         finish();
         break;
+    case Phase::queued:
+        if (resuming_) { // The user wants to speak now anyway. The next press takes it back.
+            resuming_ = false;
+            note("talk");
+            step(session::Start{turn_.tag()});
+            break;
+        }
+        cancel();
+        break;
     case Phase::idle:
     case Phase::waiting:
         if (!wanted_) {
             note("talk");
-            offer(session::Start{});
+            offer(session::Start{turn_.tag()});
             break;
         }
         [[fallthrough]]; // The second press takes the first one back.
@@ -481,7 +507,7 @@ void Link::cancel() noexcept {
 }
 
 bool Link::wake(session::Detector source, bool greeting) noexcept {
-    return offer(session::Wake{source, greeting});
+    return offer(session::Wake{turn_.tag(), source, greeting});
 }
 
 } // namespace mikrobi::app

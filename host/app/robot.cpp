@@ -8,6 +8,7 @@ using session::Phase;
 
 namespace {
 constexpr std::uint64_t audio_tick_us = audio::tick_us;
+constexpr std::uint64_t lost_shown_us = 1'000'000;
 
 Expression expression_of(const session::State &state, bool denied) noexcept {
     if (!state.online) {
@@ -74,13 +75,25 @@ void Robot::quit(Outcome why) noexcept {
     }
 }
 
+// Nobody hears about lost speech from the server, so the eyes show it until something new starts.
+bool Robot::lost_speech() noexcept {
+    const auto now = clock_.now().us;
+    if (link_.counts().speech_lost != lost_seen_) {
+        lost_seen_ = link_.counts().speech_lost;
+        lost_until_us_ = now + lost_shown_us;
+    }
+    const auto phase = link_.state().phase;
+    return now < lost_until_us_ && (phase == Phase::idle || phase == Phase::waiting);
+}
+
 void Robot::show() noexcept {
-    const auto next = expression_of(link_.state(), link_.denied());
+    const auto next =
+        lost_speech() ? Expression::error : expression_of(link_.state(), link_.denied());
     if (next != expression_ || !shown_) {
         shown_ = true;
         expression_ = next;
         observer_.note({clock_.now().us, name(next)});
-        // Captions belong to FW-025 and its fonts. The placeholder only marks that one exists.
+        // Captions come with timed cues, whose capability the robot does not offer yet.
         face_.show(next, {});
     }
     face_.poll();

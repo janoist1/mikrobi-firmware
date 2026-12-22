@@ -1,11 +1,31 @@
 #include "sim.hpp"
 
+#include "desktop.hpp"
+#include "eyes_face.hpp"
+
 using namespace mikrobi;
 using namespace mikrobi::test;
 using session::Phase;
 
 namespace {
 constexpr std::uint64_t audio_free_digest = 14695981039346656037ULL; // FNV-1a of nothing.
+
+// The real eyes on the desktop screen, without a window.
+struct DeskFace final : app::Face {
+    explicit DeskFace(const hal::MonotonicClock &clock)
+        : desk(clock, {reinterpret_cast<const std::byte *>(pixels.data()), app::EyesFace::pool_id,
+                       2, sizeof(ui::StripSlot)}),
+          eyes(desk.screen, clock, pixels, {desktop::Frame::width, desktop::Frame::height}, 7) {}
+    void show(app::Expression expression, std::string_view caption) noexcept override {
+        eyes.show(expression, caption);
+    }
+    void poll() noexcept override { eyes.poll(); }
+    bool close() noexcept override { return eyes.close(); }
+
+    ui::StripPool pixels{};
+    desktop::Desktop desk;
+    app::EyesFace eyes;
+};
 
 template <class Simulation> void check_two_turns(const Simulation &sim) {
     CHECK(sim.robot->outcome() == app::Outcome::completed);
@@ -118,10 +138,11 @@ TEST_CASE("the advice to listen opens the next capture behind the acoustic tail"
 TEST_CASE("a filler and the answer drain one after the other") {
     Setup setup{{}, "wait online\ntalk tone\nwait playing\nwait idle\n"};
     setup.plan.turns[0].filler = true;
+    setup.plan.turns[0].reply_samples = 60'000; // Longer than the stall limit of the device.
     VirtualSim sim(setup);
     REQUIRE(sim.finish());
     CHECK(sim.server.violations.empty());
-    CHECK(sim.robot->media().played().samples() == 4800 + 12000);
+    CHECK(sim.robot->media().played().samples() == 4800 + 60'000);
 }
 
 TEST_CASE("cancel mutes a reply at once and settles before the next turn") {
@@ -251,6 +272,41 @@ TEST_CASE("a cancel by the server mutes and is answered") {
 }
 
 TEST_CASE("a cancel by the server withdraws uploads that still wait for the writer") {
+    // The writer recovers after the cancel or in the same pass that delivers it.
+    for (const std::uint64_t stuck_ms : {5U, 0U}) {
+        CAPTURE(stuck_ms);
+        Setup setup;
+        setup.plan.turns[0].endpoint_after = 0;
+        setup.plan.turns.push_back({});
+        VirtualSim sim(setup);
+        REQUIRE(sim.online());
+        sim.robot->link().talk();
+        REQUIRE(sim.reaches(Phase::capture));
+        sim.run(100);
+        // Part of a frame is on the wire. The robot finishes that frame and drops the rest.
+        sim.network.chunk = 10;
+        REQUIRE(sim.until([&] { return sim.network.unsent != 0; }));
+        sim.network.blocked = true;
+        sim.network.chunk = 1U << 20U;
+        sim.run(70);
+        sim.server.cancel_turn();
+        sim.run(stuck_ms);
+        sim.network.blocked = false;
+        sim.run(100);
+        CHECK(sim.robot->link().counts().peer_cancels == 1);
+        CHECK(sim.server.trace.back() == "cancelled stream=0");
+        CHECK(sim.server.late_packets == 1);
+        CHECK(sim.robot->link().counts().aborts == 0);
+        sim.robot->link().talk();
+        REQUIRE(sim.until([&] { return sim.robot->link().counts().completed == 1; }));
+        CHECK(sim.robot->link().counts().sessions == 1);
+        CHECK(sim.server.violations == std::vector<std::string>{});
+    }
+}
+
+// The HAL cannot recall one loan, and the port has not said whether any byte of this one left. The
+// client therefore ends the connection, which FEN-7 allows for a blocked transport.
+TEST_CASE("a cancel by the server ends a session whose writer is stuck before the first byte") {
     Setup setup;
     setup.plan.turns[0].endpoint_after = 0;
     setup.plan.turns.push_back({});
@@ -264,14 +320,43 @@ TEST_CASE("a cancel by the server withdraws uploads that still wait for the writ
     sim.server.cancel_turn();
     sim.run(5);
     CHECK(sim.robot->link().counts().peer_cancels == 1);
+    CHECK_FALSE(sim.robot->link().online());
+    CHECK(sim.server.trace.back() == "disconnected");
     sim.network.blocked = false;
-    sim.run(100);
-    CHECK(sim.server.trace.back() == "cancelled stream=0");
-    CHECK(sim.robot->link().counts().aborts == 0);
+    REQUIRE(sim.online());
     sim.robot->link().talk();
     REQUIRE(sim.until([&] { return sim.robot->link().counts().completed == 1; }));
-    CHECK(sim.robot->link().counts().sessions == 1);
+    CHECK(sim.robot->link().counts().sessions == 2);
     CHECK(sim.server.violations == std::vector<std::string>{});
+}
+
+TEST_CASE("a press during the wait of an advised capture makes it the user's own") {
+    Setup setup;
+    setup.plan.turns[0].next = "listen";
+    setup.plan.turns.push_back({});
+    VirtualSim sim(setup);
+    REQUIRE(sim.online());
+    sim.robot->link().talk();
+    REQUIRE(sim.until([&] { return sim.robot->link().counts().completed == 1; }));
+    REQUIRE(sim.robot->link().state().phase == Phase::queued);
+    sim.robot->link().talk();
+    CHECK(sim.robot->link().state().phase == Phase::queued);
+    REQUIRE(sim.reaches(Phase::capture));
+    sim.run(5);
+    CHECK(sim.server.trace.at(4) == "listen_open button auto");
+}
+
+TEST_CASE("a wake right after a reply opens behind the acoustic tail") {
+    VirtualSim sim(Setup{});
+    REQUIRE(sim.online());
+    sim.robot->link().talk();
+    REQUIRE(sim.until([&] { return sim.robot->link().counts().completed == 1; }));
+    const auto drained = sim.clock.now().us;
+    REQUIRE(sim.robot->link().wake(session::Detector::button, false));
+    REQUIRE(sim.reaches(Phase::capture));
+    CHECK(sim.clock.now().us - drained >= 200'000);
+    REQUIRE(sim.until([&] { return sim.robot->link().counts().completed == 2; }));
+    CHECK(sim.server.violations.empty());
 }
 
 TEST_CASE("a media gap cancels the turn and keeps the session") {
@@ -285,4 +370,33 @@ TEST_CASE("a media gap cancels the turn and keeps the session") {
     CHECK(sim.server.trace.back() == "cancel media_gap");
     CHECK(sim.robot->link().counts().sessions == 1);
     CHECK(sim.robot->link().online());
+}
+
+TEST_CASE("the eyes follow a turn on the desktop screen") {
+    DeskFace *face = nullptr;
+    Setup setup;
+    setup.make_face = [&face](const hal::MonotonicClock &clock) {
+        auto made = std::make_unique<DeskFace>(clock);
+        face = made.get();
+        return made;
+    };
+    VirtualSim sim(setup);
+    std::vector<std::uint32_t> looks;
+    const auto look = [&](Phase phase) {
+        REQUIRE(sim.reaches(phase));
+        sim.run(50); // The limit for a new activity.
+        looks.push_back(face->desk.screen.frame().digest());
+    };
+    sim.run(5);
+    look(Phase::idle);
+    sim.robot->link().talk();
+    look(Phase::capture);
+    look(Phase::playing);
+    CHECK(looks[0] != looks[1]);
+    CHECK(looks[1] != looks[2]);
+    const auto &feedback = face->eyes.feedback();
+    CHECK(feedback.presented > 5);
+    CHECK(feedback.refused == 0);
+    CHECK(feedback.late == 0);
+    CHECK(feedback.max_activity_age_us <= 50'000);
 }

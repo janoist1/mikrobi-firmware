@@ -92,6 +92,9 @@ struct SyntheticServer::State {
                                         : R"({"type":"error","v":1,"code":"policy","fatal":true})");
             return;
         }
+        if (self.plan.greeting == Greeting::broken) {
+            return self.send_text(R"({"type":"hello_ack")");
+        }
         accept(*hello);
     }
 
@@ -273,8 +276,8 @@ struct SyntheticServer::State {
         send(turn, 0, wire::TurnEnd{"ok", plan().next});
     }
 
-    void cancel_by_robot(const wire::Cancel &cancel) {
-        log("cancel " + std::string(cancel.reason));
+    void cancel_by_robot(const wire::Cancel &request) {
+        log("cancel " + std::string(request.reason));
         streams.fence();
         replying = capturing = false;
         if (plan().settles) {
@@ -316,14 +319,16 @@ struct SyntheticServer::State {
             } else if (status == wire::Status::accept && report->drained) {
                 drained(*report);
             }
-        } else if (const auto *cancel = std::get_if<wire::Cancel>(&event.body)) {
-            cancel_by_robot(*cancel);
+        } else if (const auto *request = std::get_if<wire::Cancel>(&event.body)) {
+            cancel_by_robot(*request);
         } else if (const auto *answer = std::get_if<wire::Cancelled>(&event.body)) {
             log("cancelled stream=" + std::to_string(answer->playback_stream));
             ended_turn = turn;
             if (!streams.valid_report(event.turn, *answer, true)) {
                 violate("cancelled counts");
             }
+        } else if (const auto *error = std::get_if<wire::Error>(&event.body)) {
+            log("error " + std::string(error->code) + (event.turn ? " turn" : ""));
         } else if (const auto *bye = std::get_if<wire::Goodbye>(&event.body)) {
             log("goodbye " + std::string(bye->reason));
         } else {
@@ -348,6 +353,7 @@ struct SyntheticServer::State {
             if (status != wire::Status::discard) {
                 violate("upload packet");
             }
+            ++self.late_packets;
             return;
         }
         ++packets;

@@ -4,6 +4,7 @@
 #include <doctest.h>
 
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <random>
 #include <string>
@@ -18,12 +19,9 @@ namespace mikrobi::test {
 
 class SilentFace final : public app::Face {
   public:
-    void show(app::Expression expression, std::string_view) noexcept override {
-        shown.push_back(expression);
-    }
+    void show(app::Expression, std::string_view) noexcept override {}
     void poll() noexcept override {}
     bool close() noexcept override { return true; }
-    std::vector<app::Expression> shown;
 };
 
 inline app::Clip tone(unsigned ms) {
@@ -43,11 +41,13 @@ inline app::Link::Random seeded(std::uint32_t seed) {
     };
 }
 
+using MakeFace = std::function<std::unique_ptr<app::Face>(const hal::MonotonicClock &)>;
 struct Setup {
     Plan plan{};
     std::string script{}; // Empty for a test that drives the robot itself.
     app::Link::Config link{};
     std::uint32_t seed = 7;
+    MakeFace make_face{}; // Without it nothing is drawn.
 };
 
 // One robot against one synthetic server. Virtual time moves a millisecond per pass. In real time
@@ -65,8 +65,9 @@ template <class Clock> struct Sim {
         config.link = setup.link;
         config.steps = std::move(scenario.steps);
         config.seed = setup.seed;
+        face = setup.make_face ? setup.make_face(clock) : std::make_unique<SilentFace>();
         robot = std::make_unique<app::Robot>(
-            app::Robot::Parts{network, clock, track, sink, log, face, &track, slot(0), slot(1)},
+            app::Robot::Parts{network, clock, track, sink, log, *face, &track, slot(0), slot(1)},
             std::move(config), seeded(setup.seed));
         robot->start();
     }
@@ -131,7 +132,7 @@ template <class Clock> struct Sim {
     app::Track track;
     audio::NumericSink sink{24000};
     app::EventLog log;
-    SilentFace face;
+    std::unique_ptr<app::Face> face;
     std::unique_ptr<app::Robot> robot;
     bool live = true;
 };
