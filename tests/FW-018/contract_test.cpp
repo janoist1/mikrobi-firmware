@@ -181,6 +181,28 @@ TEST_CASE("silence ledger saturation preserves committed prefixes") {
     CHECK(tracks.close(S, 1, 1, {"timeout", 0, 640}) == Status::accept);
 }
 
+TEST_CASE("a packet check answers like the packet and leaves no trace") {
+    Streams tracks(D);
+    REQUIRE(tracks.reset(profile));
+    REQUIRE(tracks.open(D, 1, 1) == Status::accept);
+    Header header;
+    Frame frame;
+    const auto first = packet({1, 0, 0, false}), next = packet({1, 1, 320, false});
+    auto invalid = next;
+    invalid[header_bytes] ^= 0x18; // Another duration.
+    REQUIRE(tracks.packet(D, first, frame) == Status::accept);
+    CHECK(tracks.check_packet(D, packet({1, 2, 640, false}), header) == Status::media_gap);
+    CHECK(tracks.check_packet(D, packet({1, 0, 320, false}), header) == Status::media_gap);
+    CHECK(tracks.check_packet(D, packet({3, 0, 0, false}), header) == Status::invalid_media);
+    CHECK(tracks.check_packet(D, invalid, header) == Status::invalid_media);
+    CHECK(tracks.check_packet(D, first, header) == Status::discard);
+    CHECK(tracks.check_packet(D, next, header) == Status::accept);
+    CHECK(header.seq == 1);
+    CHECK(tracks.check_packet(D, next, header) == Status::accept);
+    CHECK(tracks.packet(D, next, frame) == Status::accept);
+    CHECK(tracks.check_packet(D, next, header) == Status::discard);
+}
+
 TEST_CASE("negotiation and terminal errors cannot cross sessions") {
     Codec codec;
     std::array<char, text_limit> out{};

@@ -10,6 +10,7 @@ constexpr unsigned reply_ms = 1500;
 
 struct Reply {
     std::uint64_t digest = 0, samples = 0, drained_us = 0, most_waiting = 0;
+    bool held = false;
 };
 
 Setup reply_of(unsigned samples, unsigned down_ms = 20) {
@@ -65,6 +66,7 @@ Reply play(Setup setup, unsigned at, unsigned ms, std::uint32_t chunk = 1U << 20
             out.drained_us = event.at_us;
         }
     }
+    out.held = sim.saw("full");
     return out;
 }
 } // namespace
@@ -79,6 +81,8 @@ TEST_CASE("a delivery stall pauses the reply and loses none of it") {
                 CAPTURE(at);
                 CAPTURE(ms);
                 const auto late = play(reply_of(24 * reply_ms + 7, down_ms), at, ms);
+                // With 60 ms packets in a primed pool, 300 ms of them just fit once it is empty.
+                CHECK(late.held == (down_ms == 20 || at == 3 || ms >= 400));
                 CHECK(late.samples == smooth.samples);
                 CHECK(late.digest == smooth.digest);
                 // The pause is the stall less what was buffered, two or three packets here.
@@ -95,6 +99,8 @@ TEST_CASE("the size of the reads changes nothing about a burst") {
     const auto pieces = play(reply_of(24 * reply_ms), 12, 400, 100);
     CHECK(whole.digest == pieces.digest);
     CHECK(whole.samples == pieces.samples);
+    CHECK(whole.held);
+    CHECK(pieces.held);
     CHECK(pieces.most_waiting > 0); // The rest stayed with the transport.
 }
 
@@ -102,6 +108,7 @@ TEST_CASE("the end of a stream waits its turn behind a full pool") {
     // Packet, padded tail and media_end all arrive in one read.
     const auto smooth = play(reply_of(24 * 500 + 7), 0, 0);
     const auto late = play(reply_of(24 * 500 + 7), 3, 700);
+    CHECK(late.held);
     CHECK(late.samples == 24 * 500 + 7);
     CHECK(late.digest == smooth.digest);
 }
@@ -124,26 +131,58 @@ TEST_CASE("a local cancel behind a full pool mutes at once and reads on") {
     CHECK(sim.server.violations.empty());
 }
 
-TEST_CASE("a cancel by the server waits only for the packets ahead of it") {
-    VirtualSim sim(reply_of(240'000));
-    start(sim);
-    REQUIRE(sim.until([&] { return sim.robot->link().counts().packets_down >= 12; }));
-    sim.network.stalled = true;
-    sim.run(400);
-    sim.server.cancel_turn();
-    sim.pass();
-    sim.network.stalled = false;
-    const auto landed = sim.clock.now().us;
-    REQUIRE(sim.until([&] { return sim.robot->link().counts().peer_cancels == 1; }, 1000));
-    // 20 packets were late and the empty pool took 12, so 8 of 20 ms are ahead.
-    CHECK(sim.clock.now().us - landed >= 100'000);
-    CHECK(sim.clock.now().us - landed <= 180'000);
-    const auto rendered = sim.robot->media().played().samples();
-    sim.run(50);
-    CHECK(sim.robot->media().played().samples() == rendered);
-    CHECK(sim.server.trace.back() == "cancelled stream=2");
-    CHECK(sim.robot->link().counts().sessions == 1); // Its 100 ms began when it was read.
-    CHECK(sim.robot->link().counts().aborts == 0);
+TEST_CASE("a cancel by the server fences as soon as it is read") {
+    // Whole, the cancel comes in one read with the 20 late packets. In pieces, it stays with the
+    // transport behind them. The empty pool takes 12, so 8 of 20 ms are ahead.
+    for (const bool whole : {true, false}) {
+        CAPTURE(whole);
+        VirtualSim sim(reply_of(240'000));
+        sim.network.chunk = whole ? 1U << 20U : 100U;
+        start(sim);
+        REQUIRE(sim.until([&] { return sim.robot->link().counts().packets_down >= 12; }));
+        sim.network.stalled = true;
+        sim.run(400);
+        sim.server.cancel_turn();
+        sim.pass();
+        sim.network.stalled = false;
+        const auto landed = sim.clock.now().us;
+        REQUIRE(sim.until([&] { return sim.robot->link().counts().peer_cancels == 1; }, 1000));
+        CHECK(sim.saw("full"));
+        const auto waited = sim.clock.now().us - landed;
+        CHECK(waited <= (whole ? 2'000 : 180'000));
+        CHECK(waited >= (whole ? 0 : 100'000));
+        const auto rendered = sim.robot->media().played().samples();
+        sim.run(50);
+        CHECK(sim.robot->media().played().samples() == rendered);
+        CHECK(sim.server.trace.back() == "cancelled stream=2");
+        CHECK(sim.server.violations.empty());
+        CHECK(sim.robot->link().counts().sessions == 1);
+        CHECK(sim.robot->link().counts().aborts == 0);
+    }
+}
+
+TEST_CASE("a packet that can never be taken does not wait for room") {
+    auto setup = reply_of(240'000);
+    setup.plan.turns[0].floods = true;
+    SUBCASE("a gap") {
+        setup.plan.turns[0].gap_after = 12;
+        VirtualSim sim(setup);
+        start(sim);
+        REQUIRE(sim.until([&] { return sim.robot->link().counts().cancels == 1; }));
+        CHECK_FALSE(sim.saw("full"));
+        CHECK(sim.robot->link().counts().packets_down == 12);
+        REQUIRE(sim.reaches(Phase::idle));
+        const auto &trace = sim.server.trace;
+        CHECK(std::find(trace.begin(), trace.end(), "cancel media_gap") != trace.end());
+    }
+    SUBCASE("invalid Opus") {
+        setup.plan.turns[0].bad_after = 12;
+        VirtualSim sim(setup);
+        start(sim);
+        REQUIRE(sim.until([&] { return sim.robot->link().counts().last_close == 1002; }));
+        CHECK_FALSE(sim.saw("full"));
+        CHECK(sim.robot->link().counts().packets_down == 12);
+    }
 }
 
 TEST_CASE("a lost connection behind a full pool is noticed and replaced") {
@@ -153,6 +192,48 @@ TEST_CASE("a lost connection behind a full pool is noticed and replaced") {
     REQUIRE(sim.until([&] { return !sim.robot->link().online(); }, 400));
     REQUIRE(sim.online());
     CHECK(sim.robot->link().counts().sessions == 2);
+}
+
+TEST_CASE("the budget of a fault behind waiting packets starts when it is found") {
+    auto setup = reply_of(240'000);
+    setup.plan.turns[0].gap_after = 31; // The last of the late packets.
+    VirtualSim sim(setup);
+    start(sim);
+    stall(sim, 12, 400);
+    const auto landed = sim.clock.now().us;
+    REQUIRE(sim.until([&] { return sim.robot->link().counts().cancels == 1; }));
+    CHECK(sim.saw("full"));
+    CHECK(sim.clock.now().us - landed >= 100'000);
+    REQUIRE(sim.reaches(Phase::idle));
+    CHECK(sim.robot->link().counts().aborts == 0);
+    CHECK(sim.robot->link().counts().sessions == 1);
+}
+
+TEST_CASE("late polls are no relief for a flooded robot") {
+    for (const unsigned down_ms : {20U, 60U}) {
+        for (const std::uint32_t chunk : {1U << 20U, 20U}) { // The rest of a packet comes later.
+            CAPTURE(down_ms);
+            CAPTURE(chunk);
+            auto setup = reply_of(2'400'000, down_ms);
+            setup.plan.turns[0].floods = true;
+            VirtualSim sim(setup);
+            sim.network.chunk = chunk;
+            start(sim);
+            REQUIRE(sim.until([&] { return sim.saw("full"); }));
+            const auto full = sim.clock.now().us;
+            // The owner comes late once, and then twice in a row.
+            while (sim.robot->link().counts().cancels == 0) {
+                for (const unsigned late : {1U, 2U}) {
+                    sim.run(80);
+                    for (unsigned i = 0; i < late; ++i) {
+                        sim.clock.advance(110'000);
+                        sim.pass();
+                    }
+                }
+                REQUIRE(sim.clock.now().us - full <= 1'500'000);
+            }
+        }
+    }
 }
 
 TEST_CASE("a server that never paces is cancelled for backpressure after one second") {

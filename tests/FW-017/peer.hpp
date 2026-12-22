@@ -57,7 +57,8 @@ struct App final : Session {
     std::vector<std::string> messages;
     std::vector<Receipt> receipts;
     std::optional<Decision> forced; // Stands in for a faulty session.
-    bool full{};                    // Hold every binary message.
+    bool full{};                    // Hold every binary message until a peer cancel.
+    unsigned offers{}, cancels{};   // Held offers, and peer cancels.
     std::string token = std::string(9, 'x');
 
     void handshake_power(bool hold) noexcept override {
@@ -113,6 +114,8 @@ struct App final : Session {
                 return {Action::accept, 0, 0, 0, 0, 0, 1};
             }
             if (!binary && bytes == "cancel") {
+                ++cancels;
+                full = false;
                 return {Action::accept, 0, 0, 0, 1};
             }
             if (!binary && (bytes == "cancelled" || bytes == "other")) {
@@ -124,6 +127,7 @@ struct App final : Session {
                 return {Action::accept, 0, 0, 0, 0, turn};
             }
             if (binary && full) {
+                ++offers;
                 return {Action::hold};
             }
             messages.emplace_back(bytes);
@@ -131,6 +135,7 @@ struct App final : Session {
         }
         return negotiate(binary, bytes, false);
     }
+    bool overtakes(Bytes text) noexcept override { return text == "cancel"; }
     Decision negotiate(bool binary, Bytes bytes, bool terminal_only) noexcept {
         wire::Event event;
         const auto status = binary ? wire::Status::invalid_media

@@ -113,6 +113,7 @@ class Link final : private wss::Session, private session::Speaker {
     void written(wss::Time socket, wss::Kind kind, std::uint32_t turn,
                  wss::Time completed) noexcept override;
     wss::Decision message(bool binary, wss::Bytes bytes) noexcept override;
+    bool overtakes(wss::Bytes text) noexcept override;
     // session::Speaker
     session::Count mute(session::Tag output, session::Count reported) noexcept override;
 
@@ -124,9 +125,11 @@ class Link final : private wss::Session, private session::Speaker {
     static wss::Decision terminal(const wire::Event &event) noexcept;
     static wss::Decision refuse(std::uint32_t code, bool profile = false) noexcept;
     void control(wss::Bytes bytes, std::uint64_t at) noexcept;
+    void reject(session::Tag tag, wire::Status status, std::uint64_t at) noexcept;
     void media_end(const wire::Event &event, std::uint64_t at) noexcept;
     void packet(wss::Bytes bytes, std::uint64_t at) noexcept;
-    bool waits(wss::Bytes bytes, std::uint64_t at) noexcept;
+    bool waits(wss::Bytes bytes) noexcept;
+    void relieve() noexcept;
 
     session::Result step(const session::Input &input, std::uint64_t detected_us,
                          const wire::Event *event = nullptr) noexcept;
@@ -181,7 +184,8 @@ class Link final : private wss::Session, private session::Speaker {
     std::optional<session::Tag> advice_;
     std::optional<std::uint32_t> close_;
     bool receive_ = false;
-    std::uint64_t full_since_us_ = 0, full_us_ = 0; // First and latest hold of a full pool.
+    std::optional<std::uint64_t> full_since_us_; // First hold since the pool was relieved.
+    std::uint64_t room_us_ = 0, polled_us_ = 0;  // How long it has had room, and the last look.
     wss::Decision decision_;
 
     std::optional<Wish> wanted_; // A start that waits for the last turn to settle.

@@ -224,11 +224,14 @@ struct SyntheticServer::State {
                                 header)) {
             return violate("reply packet");
         }
+        const bool bad = plan().bad_after && sent_packets >= plan().bad_after;
+        payload[0] ^= bad ? 0x18U : 0U; // The configuration in the Opus TOC byte.
         std::string message(header.begin(), header.end());
         message.append(reinterpret_cast<const char *>(payload.data()),
                        static_cast<std::size_t>(bytes));
         wire::Frame ignored;
-        if (!gap && streams.packet(Sender::server, message, ignored) != wire::Status::accept) {
+        if (!gap && !bad &&
+            streams.packet(Sender::server, message, ignored) != wire::Status::accept) {
             violate("reply packet order");
         }
         self.output += server_frame(false, message);

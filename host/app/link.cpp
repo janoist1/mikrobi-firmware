@@ -16,8 +16,9 @@ constexpr std::uint64_t second_us = 1'000'000;
 constexpr std::uint64_t goodbye_us = second_us / 2;
 constexpr unsigned media_slots = 3;
 // A flood refills the pool after every packet that is played, 60 ms at most. A pool that kept
-// room for longer than this was relieved.
+// room for longer than this was relieved. A late poll shows no more than a timely one.
 constexpr std::uint64_t relief_us = 100'000;
+constexpr std::uint64_t poll_us = 10'000;
 constexpr std::uint64_t saturated_us = second_us;
 
 bool outputs(Phase phase) noexcept {
@@ -134,10 +135,12 @@ wss::Decision Link::message(bool binary, wss::Bytes bytes) noexcept {
         // After a local close without a code the rest of the batch has no session any more.
         return client_.state() == wss::State::ready ? wss::Decision{} : negotiate(binary, bytes);
     }
+    // The read is older than now if a held packet was ahead. Turn needs its time as evidence. The
+    // budget of a peer cancel starts with it. That of a fault starts now, when we detect it.
     const auto at = client_.received_at();
     decision_ = {};
     if (binary) {
-        if (waits(bytes, at)) {
+        if (waits(bytes)) {
             return {wss::Action::hold};
         }
         packet(bytes, at);
@@ -154,12 +157,19 @@ wss::Decision Link::message(bool binary, wss::Bytes bytes) noexcept {
     return decision_;
 }
 
+bool Link::overtakes(wss::Bytes text) noexcept {
+    wire::Event event;
+    return codec_.decode(Sender::server, {"sim", sid_, &caps_}, text, event) ==
+               wire::Status::accept &&
+           std::holds_alternative<wire::Cancel>(event.body) && event.turn == turn_.state().turn;
+}
+
 void Link::control(wss::Bytes bytes, std::uint64_t at) noexcept {
     wire::Event event;
     const auto generation = turn_.state().generation;
     const auto status = codec_.decode(Sender::server, {"sim", sid_, &caps_}, bytes, event);
     if (status != wire::Status::accept) {
-        step(session::Rejected{{generation}, status, at}, at);
+        reject({generation}, status, at);
         if (const auto code = std::exchange(close_, std::nullopt); code && *code) {
             decision_ = refuse(*code, status == wire::Status::unsupported_profile);
         }
@@ -169,7 +179,9 @@ void Link::control(wss::Bytes bytes, std::uint64_t at) noexcept {
         media_end(event, at);
         return;
     }
-    const auto result = step(session::Peer{generation, event, at}, at, &event);
+    const bool peer_cancel = std::holds_alternative<wire::Cancel>(event.body);
+    const auto result =
+        step(session::Peer{generation, event, at}, peer_cancel ? at : now(), &event);
     if (wire::terminal(event)) {
         decision_ = terminal(event);
     } else if (const auto *error = std::get_if<wire::Error>(&event.body)) {
@@ -177,7 +189,7 @@ void Link::control(wss::Bytes bytes, std::uint64_t at) noexcept {
         note("error", event.turn, event.stream, error->retry_ms.value_or(0));
     } else if (result != Result::accept || !online()) {
         return;
-    } else if (std::holds_alternative<wire::Cancel>(event.body)) {
+    } else if (peer_cancel) {
         ++counts_.peer_cancels;
         decision_.fence_turn = event.turn;
         line_.withdraw(event.turn, false);
@@ -192,37 +204,50 @@ void Link::control(wss::Bytes bytes, std::uint64_t at) noexcept {
     }
 }
 
+void Link::reject(session::Tag tag, wire::Status status, std::uint64_t at) noexcept {
+    const auto time = status == wire::Status::discard ? at : now();
+    step(session::Rejected{tag, status, time}, time);
+}
+
 void Link::media_end(const wire::Event &event, std::uint64_t at) noexcept {
     const auto generation = turn_.state().generation;
     const auto status =
         streams_.end(event.turn, event.stream, std::get<wire::MediaEnd>(event.body));
     if (status == wire::Status::accept) {
-        step(session::Peer{generation, event, at}, at, &event);
+        step(session::Peer{generation, event, at}, now(), &event);
     } else {
-        step(session::Rejected{{generation, event.turn, event.stream}, status, at}, at);
+        reject({generation, event.turn, event.stream}, status, at);
     }
 }
 
 // After a stall the late packets arrive at once, more than the pool may hold. They stay in the
-// socket, in order, until playback makes room. A paced server lets the pool run down again. One
-// that keeps it full is not pacing.
-bool Link::waits(wss::Bytes bytes, std::uint64_t at) noexcept {
+// socket, in order, until playback makes room. Only the valid next packet may wait. A paced server
+// lets the pool run down again. One that keeps it full is not pacing.
+bool Link::waits(wss::Bytes bytes) noexcept {
     wire::Header header;
     if (!outputs(turn_.state().phase) || !media_.full() ||
-        wire::read_header(bytes, header) != wire::Status::accept ||
-        header.stream != turn_.tag().stream) {
+        streams_.check_packet(Sender::server, bytes, header) != wire::Status::accept) {
         return false;
     }
-    if (full_us_ == 0 || at - full_us_ > relief_us) {
-        full_since_us_ = at;
+    if (!full_since_us_) {
+        full_since_us_ = now();
         note("full", turn_.tag().turn, header.stream);
     }
-    full_us_ = at;
-    if (at - full_since_us_ < saturated_us) {
+    if (now() - *full_since_us_ < saturated_us) {
         return true;
     }
-    abort_turn(session::Cause::backpressure, at);
+    abort_turn(session::Cause::backpressure, now());
     return false;
+}
+
+// After the client's poll, so what the server had ready is in the pool.
+void Link::relieve() noexcept {
+    const auto passed = std::min(now() - polled_us_, poll_us);
+    polled_us_ = now();
+    room_us_ = media_.full() ? 0 : room_us_ + passed;
+    if (room_us_ > relief_us) {
+        full_since_us_.reset();
+    }
 }
 
 void Link::packet(wss::Bytes bytes, std::uint64_t at) noexcept {
@@ -234,11 +259,11 @@ void Link::packet(wss::Bytes bytes, std::uint64_t at) noexcept {
         status = status == wire::Status::invalid_control ? wire::Status::invalid_media : status;
     }
     if (status != wire::Status::accept) {
-        step(session::Rejected{{generation, 0, header.stream}, status, at}, at);
+        reject({generation, 0, header.stream}, status, at);
         return;
     }
     receive_ = false;
-    step(session::Packet{generation, header, at}, at);
+    step(session::Packet{generation, header, at}, now());
     if (!receive_) {
         return;
     }
@@ -246,7 +271,7 @@ void Link::packet(wss::Bytes bytes, std::uint64_t at) noexcept {
     wire::Frame frame;
     status = streams_.packet(Sender::server, bytes, frame);
     if (status != wire::Status::accept) {
-        step(session::Rejected{tag, status, at}, at);
+        reject(tag, status, at);
         return;
     }
     ++counts_.packets_down;
@@ -254,7 +279,7 @@ void Link::packet(wss::Bytes bytes, std::uint64_t at) noexcept {
     if (taken != hal::Status::ok) {
         abort_turn(taken == hal::Status::busy ? session::Cause::backpressure
                                               : session::Cause::media_gap,
-                   at);
+                   now());
     }
 }
 
@@ -332,6 +357,7 @@ bool Link::writable() const noexcept {
 void Link::poll() noexcept {
     queued_ = false;
     client_.poll();
+    relieve();
     watch_transport();
     step(session::Tick{});
     offer_wanted();

@@ -38,6 +38,8 @@ class Streams {
                 bool manual = false, bool crossed = false) noexcept;
     Status lookup(Sender direction, Count stream) const noexcept;
     Status packet(Sender direction, Text bytes, Frame &out) noexcept;
+    // What packet() would answer, without any effect.
+    Status check_packet(Sender direction, Text bytes, Header &header) const noexcept;
     // A device must preflight silence before sending. At capacity, send
     // ordinary Opus instead. A server needs no history of remote silence.
     Status check_silence(Count turn, Count stream, Silence span) const noexcept;

@@ -199,7 +199,7 @@ Status Streams::gap() noexcept {
     return Status::media_gap;
 }
 
-Status Streams::packet(Sender direction, Text bytes, Frame &out) noexcept {
+Status Streams::check_packet(Sender direction, Text bytes, Header &h) const noexcept {
     MIKROBI_INVARIANT(exclusive());
     if (!cap_) {
         return bad;
@@ -207,7 +207,6 @@ Status Streams::packet(Sender direction, Text bytes, Frame &out) noexcept {
     if (bytes.size() > header_bytes + cap_) {
         return Status::too_large;
     }
-    Header h;
     if (read_header(bytes, h) != ok) {
         return Status::invalid_media;
     }
@@ -222,15 +221,27 @@ Status Streams::packet(Sender direction, Text bytes, Frame &out) noexcept {
     if (bytes == Text(last_.data(), last_size_)) {
         return Status::discard;
     }
-    auto &track = direction == up ? up_ : down_;
+    const auto &track = direction == up ? up_ : down_;
     if (track.padded) {
         return Status::invalid_media;
     }
     const Count samples = ms * (direction == up ? 16U : 24U);
     if (h.seq != track.packets || h.sample != track.samples || h.seq == UINT32_MAX ||
         h.sample > UINT32_MAX - samples) {
-        return gap();
+        return Status::media_gap;
     }
+    return ok;
+}
+
+Status Streams::packet(Sender direction, Text bytes, Frame &out) noexcept {
+    Header h;
+    const auto result = check_packet(direction, bytes, h);
+    if (result != ok) {
+        return result == Status::media_gap ? gap() : result;
+    }
+    auto &track = direction == up ? up_ : down_;
+    const Count ms = direction == up ? up_ms_ : down_ms_;
+    const Count samples = ms * (direction == up ? 16U : 24U);
     out = {h, ms, samples, h.sample + samples};
     track.packets++;
     track.padded = h.final;

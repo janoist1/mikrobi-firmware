@@ -20,6 +20,7 @@ struct TurnPlan {
     bool settles = true;       // Answer a cancel. Otherwise stay silent.
     unsigned cancel_after = 0; // Cancel the turn itself after this many reply packets.
     unsigned gap_after = 0;    // Skip a sequence number after this many reply packets.
+    unsigned bad_after = 0;    // Send a packet of another duration after this many.
     bool bad_endpoint = false; // Claim packets that were never sent.
     bool stalls = false;       // Never reply.
     bool floods = false;       // Send the reply without any pacing.

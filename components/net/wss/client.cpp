@@ -400,6 +400,15 @@ void Client::frame_sent() noexcept {
         ping_writing_ = false;
         pong_due_ = plus(idle_, 10'000'000);
     } else if (urgent(sending_)) {
+        if (sending_ == Kind::cancel && held_) {
+            // It was read before this write, so it cannot answer it.
+            yielding_ = true;
+            input();
+            yielding_ = false;
+            if (state_ != State::ready) {
+                return;
+            }
+        }
         // Repeating a cancel never extends the answer window of the first.
         if (sending_ == Kind::cancel && awaiting_turn_ != sending_turn_) {
             awaiting_turn_ = sending_turn_;

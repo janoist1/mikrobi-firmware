@@ -77,7 +77,14 @@ struct Session {
     // trace of it. The client then reads nothing more, keeps what it has read
     // behind it, and offers the same message again on every poll until it is
     // taken. Everything behind it waits, so the session has to bound the hold.
+    // Only a pong and what overtakes() names pass. Our own cancel ends every
+    // hold: what was read before its written() comes before it, and until the
+    // answer a refused message is dropped.
     virtual Decision message(bool binary, Bytes bytes) noexcept = 0;
+    // A text message of the same read waits behind a held one. True for a cancel of
+    // the live turn, which message() then gets at once, ahead of what is held. Leave
+    // no trace here. Everything else keeps its place.
+    virtual bool overtakes(Bytes text) noexcept = 0;
 };
 
 // Two distinct, stable HAL pool mappings dedicated to this owner. Receive
@@ -145,8 +152,8 @@ class Client {
     void poll() noexcept;
     State state() const noexcept { return state_; }
     Time generation() const noexcept { return generation_; }
-    // When the message that message() is delivering was received. That is the end of
-    // its read, or the moment its turn came if it had to wait behind a held one.
+    // When the read ended that brought the message which message() is delivering. A
+    // hold does not change it.
     Time received_at() const noexcept { return received_; }
     // Earliest absolute timer wakeup in monotonic microseconds, UINT64_MAX
     // when inactive. A fence past its trigger asks for a repoll every 10 ms.
@@ -226,6 +233,9 @@ class Client {
     void upgrade() noexcept;
     void dispatch(detail::Frame frame) noexcept;
     void message(bool binary, Bytes bytes) noexcept;
+    void keep(Bytes bytes) noexcept;
+    // One look at the rest of the read behind the first held message.
+    void look_ahead() noexcept;
     // Every WebSocket close goes through here, whoever decided it. Retire
     // session timers and the handshake power override. A committed suffix and
     // close share one flush budget, under the write and local abort limits.
@@ -268,8 +278,12 @@ class Client {
     detail::Decoder decoder_;
     std::array<char, text_limit> response_{};
     std::size_t response_size_{}, packet_cap_{}, unsent_{};
-    std::size_t fed_{};         // Bytes of the current read that the decoder has taken.
-    std::optional<Bytes> held_; // The refused message, still in the decoder.
+    std::size_t fed_{};   // Bytes of the current read that the decoder has taken.
+    std::size_t early_{}; // End of the message in it that was delivered ahead of its place.
+    bool looked_{};       // look_ahead() has seen the current read.
+    bool yielding_{};     // Our cancel is written. Nothing may be held.
+    std::array<char, packet_limit> waiting_{};
+    std::optional<Bytes> held_; // The refused message, in waiting_.
     Time received_{};
     std::array<char, 125> pong_{};
     std::size_t pong_size_{};

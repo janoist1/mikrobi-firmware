@@ -184,7 +184,6 @@ void Client::input() noexcept {
         return;
     }
     if (held_) {
-        received_ = clock_.now().us;
         message(true, *std::exchange(held_, std::nullopt));
         feed();
         return;
@@ -204,7 +203,8 @@ void Client::input() noexcept {
         return;
     }
     idle_ = received_ = reading_.observed;
-    fed_ = 0;
+    fed_ = early_ = 0;
+    looked_ = false;
     feed();
 }
 
@@ -225,6 +225,40 @@ void Client::feed() noexcept {
             dispatch(decoder_.feed(b, packet_cap_));
         }
     }
+}
+
+void Client::keep(Bytes bytes) noexcept {
+    if (yielding_ || awaiting_turn_) {
+        return;
+    }
+    MIKROBI_REQUIRE(bytes.size() <= waiting_.size());
+    std::memmove(waiting_.data(), bytes.data(), bytes.size());
+    held_ = Bytes(waiting_.data(), bytes.size());
+    if (looked_) {
+        return;
+    }
+    looked_ = true;
+    look_ahead();
+    if (early_ && held_ && state_ == State::ready) {
+        message(true, *std::exchange(held_, std::nullopt));
+    }
+}
+
+// The decoder is between two messages here, and it starts there again afterwards.
+void Client::look_ahead() noexcept {
+    for (auto next = fed_; next < reading_.value.bytes && !early_;) {
+        const auto event = decoder_.feed(rx_.data[next++], packet_cap_);
+        if (event.error || event.code == Opcode::close) {
+            break; // Handled in its place.
+        }
+        if (event.code == Opcode::pong) {
+            dispatch(event);
+        } else if (event.code == Opcode::text && session_.overtakes(event.data)) {
+            early_ = next;
+            message(false, event.data);
+        }
+    }
+    decoder_.reset();
 }
 
 void Client::dispatch(detail::Frame event) noexcept {
@@ -256,6 +290,9 @@ void Client::dispatch(detail::Frame event) noexcept {
     }
     case Opcode::text:
     case Opcode::binary:
+        if (fed_ == early_) {
+            return;
+        }
         message(event.code == Opcode::binary, event.data);
         break;
     }
@@ -282,7 +319,7 @@ void Client::message(bool binary, Bytes bytes) noexcept {
         return;
     }
     if (state_ == State::ready && binary && decision.action == Action::hold) {
-        held_ = bytes;
+        keep(bytes);
         return;
     }
     if (state_ == State::ready && decision.action == Action::accept) {
