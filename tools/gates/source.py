@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
+import tidy_cache
 from inventory import NATIVE, ROOT, git_paths, inventory, portable_edges, size_check
 from toolchain import TASK_ID, host_policy, vendor_files
 
@@ -403,8 +404,14 @@ def header_profile(header, owner, compiled, targets, compilers, override, preset
 def run_each(commands):
     """Run independent checks a few at a time. Finish all of them, then fail if any failed."""
     def run(job):
-        command, directory = job
-        return subprocess.run(command, cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        command, directory, *unit = job
+        entry = tidy_cache.entry(command, *unit, ROOT) if unit else None
+        if entry and entry.exists():
+            return subprocess.CompletedProcess(command, 0, "")
+        result = subprocess.run(command, cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if result.returncode == 0:
+            tidy_cache.remember(entry)
+        return result
 
     with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
         jobs = [pool.submit(run, job) for job in commands]
@@ -443,7 +450,7 @@ def analysis(database, preset):
         check_flags(item, expected[path], preset, system_dirs)
         if expected[path] == "portable":
             check_portable(item, language, headers, edges)
-        lint.append(([*tidy, "-p", database.parent, path], ROOT))
+        lint.append(([*tidy, "-p", database.parent, path], ROOT, item))
     overrides = policy.get("header_languages", {})
     for source in sources:
         if source.path.suffix.lower() in TUS or source.category not in {"portable", "host-platform"}:
@@ -459,7 +466,8 @@ def analysis(database, preset):
                 for directive in directives(header, item.command[0], lang):
                     check_pragma(header, directive)
             if header.suffix.lower() in HEADERS:
-                lint.append(([*tidy, header, "--", "-x", f"{lang}-header", *item.command[1:]], item.directory))
+                lint.append(([*tidy, header, "--", "-x", f"{lang}-header", *item.command[1:]], item.directory,
+                             Compile(header, item.directory, [item.command[0], "-x", f"{lang}-header", *item.command[1:]])))
     if overrides:
         raise ValueError("unused header language overrides")
     graph = json.loads(subprocess.check_output([TOOL_BIN / "ninja", "-t", "compdb"], cwd=database.parent))
