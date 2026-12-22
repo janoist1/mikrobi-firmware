@@ -177,7 +177,24 @@
     "socket::the network counts as occupied until its old work has returned",
     "socket::an abort whose drain ends late times out",
     "socket::a connect without memory for its stream fails without ending the process",
-    "platform::a crash state that the host cannot establish ends the simulation"
+    "platform::a crash state that the host cannot establish ends the simulation",
+    "harness::seeded device models agree after every step",
+    "harness::turn fence rejects stale streams and callbacks through settlement",
+    "harness::crossed opener retires its stream and missing ack closes",
+    "harness::reconnect offers only settled context and never replays",
+    "harness::attempt limit and withdrawal survive resets",
+    "harness::trial death and reset after validity choose opposite slots",
+    "harness::prefix oracle detects skipped fences stale output and late retries",
+    "harness::prefix oracle detects replay and unsafe release decisions",
+    "harness::release preserves zero and incompatible selection high water",
+    "harness::blocked cancellation and unsolicited acknowledgement end the socket",
+    "harness::reconnect adapter drives a separate turn owner",
+    "harness::new session restarts wire ids but never reuses a capture token",
+    "harness::capture unwraps counters and reports missing blocks per boot",
+    "harness::radio deadline wins at equality and late writes have no effect",
+    "harness::peer loss distinguishes request and response loss",
+    "harness::power interruption persists only a torn prefix across reset",
+    "harness::release follows every pinned server crash boundary"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",
@@ -186,19 +203,21 @@
     "desktop/desktop_test": "desktop::",
     "audio/audio_test": "audio::",
     "platform_test": "platform::",
-    "socket_test": "socket::"
+    "socket_test": "socket::",
+    "harness_test": "harness::"
   },
   "host-debug": [],
   "host-tsan": [],
   "host-release": [],
   "python": {
-    "minimum": 69,
+    "minimum": 73,
     "suites": [
       "test_gate_policy.GatePolicyTest",
       "test_map_budget.MapBudgetTest",
       "test_provenance.ProvenanceTest",
       "test_nested_components.NestedComponentTest",
-      "test_trace.TraceTest"
+      "test_trace.TraceTest",
+      "test_bench.BenchTest"
     ]
   }
 }

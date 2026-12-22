@@ -164,6 +164,7 @@ Implement normal sockets with validated TLS, isolated per-robot temporary files 
 
 **Own** `tests/harness/`, `tools/bench/`
 
+**Status** Implemented in W0, see [evidence](evidence/FW-050.md).
 Provide scripted HAL test doubles for monotonic time, I2S, flash, radio and peer faults and a filtered bench runner. Separate hardware preflight, manual authorization and diagnostic capture. Pin synthetic test fixture revisions.
 
 - **Accept** Harness reproduces a wrap, missed block, reset, slow writer and interrupt-at-write with exact expected outcomes. Bench dry run prints only allowlisted metrics and never changes the device.

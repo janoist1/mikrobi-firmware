@@ -1,0 +1,28 @@
+{
+  "source": "mikrobi-server",
+  "commit": "c78fdcf48109bd6d69f1d66d8e42943e128a8798",
+  "task": "FW-050",
+  "owner": "Mikrobi",
+  "license": "First-party synthetic fixtures",
+  "notice": "Host tests only, no target distribution",
+  "schema": {
+    "schema_revision": "schema-v1.0",
+    "contract_revision": "v1.0",
+    "vector_revision": "vectors-v1.0",
+    "digest": "5da8255984d1b8958cba6cad7c2756659f00225efa37668fb795c3a41858f7f0"
+  },
+  "services": {
+    "service_revision": "services-v1.0",
+    "voice_digest": "5da8255984d1b8958cba6cad7c2756659f00225efa37668fb795c3a41858f7f0",
+    "digest": "9e31d51a27a6d7c547c807f6cfcab8932a9ac462523df5397826f4cd0d232adc"
+  },
+  "voice_digest": "0dece249a408a9c69dda073cdedbc7f13d728fbb31d221aa88bdc3f816c6b983",
+  "metric_revision": "metrics-v1.0",
+  "files": {
+    "tests/harness/contract/v1/vectors/fencing.json": "d73914829e9dbe786023e075bbb6020762e34fb549584c3491be5c9f3de10c5f",
+    "tests/harness/contract/services/vectors/release.json": "544c2469919f202925cb0fb2bd004ac7f5bb9c95b33bfe62e8473a94b71722e1",
+    "tests/harness/contract/metrics/examples/wake.json": "969a53ee75cbc8b6e70815ca6455383249eb2d7dcfd87d31f83b3807bdaa210f",
+    "tools/trace/contract/metrics.v1.json": "51a8c4401175bdfbef73a3bac65a578ede9128e45ca9dd46d871e70adb3ed1b7",
+    "tools/trace/contract/intervals.v1.json": "ae0d0ccfa0dc8c5c4128a0aed27eacb3550f85ada943c3ef15a2614ea615072c"
+  }
+}

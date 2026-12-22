@@ -72,6 +72,24 @@ if(BUILD_TESTING)
     target_link_libraries(platform_test PRIVATE host_platform mikrobi_desktop platform_test_main Threads::Threads)
     doctest_discover_tests(platform_test TEST_PREFIX "platform::" PROPERTIES TIMEOUT 60)
 
+    set(harness "${repo}/tests/harness")
+    set(release_cases "${harness}/contract/services/vectors/release.json")
+    set(projection "${repo}/tests/FW-050/vectors.py")
+    set(release_vectors "${CMAKE_CURRENT_BINARY_DIR}/release-vectors.txt")
+    add_custom_command(OUTPUT "${release_vectors}"
+        COMMAND "${repo}/.venv/bin/python" -I "${projection}" "${release_cases}" "${release_vectors}"
+        DEPENDS "${projection}" "${release_cases}" VERBATIM)
+    add_executable(harness_test "${release_vectors}" "${repo}/tests/FW-050/vector_test.cpp"
+        "${repo}/tests/FW-050/model_test.cpp"
+        "${repo}/tests/FW-050/scenario_test.cpp" "${repo}/tests/FW-050/subjects.cpp"
+        "${harness}/scenario.cpp" "${harness}/model/turn.cpp"
+        "${harness}/model/resume.cpp" "${harness}/model/release.cpp")
+    target_compile_definitions(harness_test PRIVATE RELEASE_VECTORS="${release_vectors}")
+    target_include_directories(harness_test PRIVATE "${repo}/tests" "${harness}")
+    target_include_directories(harness_test SYSTEM PRIVATE "${repo}/third_party/doctest")
+    target_link_libraries(harness_test PRIVATE host_platform platform_test_main Threads::Threads)
+    doctest_discover_tests(harness_test TEST_PREFIX "harness::" PROPERTIES TIMEOUT 5)
+
     # These cases open loopback sockets, which some sandboxes forbid.
     add_executable(socket_test "${platform_tests}/network_test.cpp" "${platform_tests}/network_time_test.cpp" "${platform_tests}/tls_peer.cpp")
     target_include_directories(socket_test SYSTEM PRIVATE "${repo}/third_party/doctest")
