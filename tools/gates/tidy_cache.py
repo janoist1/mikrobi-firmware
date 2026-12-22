@@ -13,7 +13,7 @@ from pathlib import Path
 # Matches every place a file name can enter, including inactive branches and __has_include.
 NAMED = re.compile(rb'(?:include|include_next|import|embed|has_embed|has_include|has_include_next)(?:__)?\s*\(?\s*(["<])([^">\n]+)[">]')
 # A computed include, a trigraph or a spliced directive cannot be followed by the pattern above.
-OPAQUE = re.compile(rb'(?:#|%:)\s*(?:include|include_next|import|embed)\s+[^"<\s]|\?\?=|include[^\n]*\\\n|\\\r?\n[^\n]*include')
+OPAQUE = re.compile(rb'__has_(?:include|include_next|embed)\s*\(\s*[^"<\s)]|(?:#|%:)\s*(?:include|include_next|import|embed)\s+[^"<\s]|\?\?=|include[^\n]*\\\n|\\\r?\n[^\n]*include')
 
 
 def directory():
@@ -35,12 +35,11 @@ def reachable(source, files, vendor):
     """Return the source and every known file an include could reach, or None if one cannot be followed.
 
     Reviewed vendor files may name absent optional headers: one that appears later becomes an input.
-    Their computed includes make every repository header an input.
+    Their computed includes make every repository file an input.
     """
     by_name = {}
     for path in files:
         by_name.setdefault(path.name, []).append(path)
-    headers = [path for path in files if path.suffix in {".h", ".hh", ".hpp", ".inc", ".inl"}]
     found, pending = {source}, [source]
     while pending:
         path = pending.pop()
@@ -48,7 +47,7 @@ def reachable(source, files, vendor):
         if OPAQUE.search(text):
             if not reviewed:
                 return None
-            candidates += headers
+            candidates += files
         for quote, name in NAMED.findall(text):
             # Any file with this name counts. Search paths can only narrow the choice.
             named = by_name.get(name.decode(errors="replace").rsplit("/", 1)[-1], [])

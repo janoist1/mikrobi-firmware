@@ -80,10 +80,14 @@ class TidyCacheTest(unittest.TestCase):
             self.lint("-I.", f"-I{self.root}")
 
     def test_unfollowable_includes_and_ci_are_never_cached(self):
-        self.assertEqual([self.lint(CI="true"), self.lint(CI="true")], [1, 1])
-        self.assertEqual([self.lint(GITHUB_ACTIONS="true"), self.lint(MIKROBI_TIDY_CACHE="")], [1, 1])
-        self.source.write_text('#define PART "unit.hpp"\n#include PART\nint value();\n')
-        self.assertEqual([self.lint(), self.lint()], [1, 1])
+        off = {"CI": "true"}, {"GITHUB_ACTIONS": "true"}, {"MIKROBI_TIDY_CACHE": ""}
+        for _ in range(2):
+            self.assertEqual([self.lint(**switch) for switch in off], [1, 1, 1])
+        self.assertEqual([self.lint(), self.lint()], [1, 0])
+        self.assertEqual([self.lint(**switch) for switch in off], [1, 1, 1])
+        for use in ("#include PART\n", "#if __has_include(PART)\n#endif\n"):
+            self.source.write_text(f'#define PART "unit.hpp"\n{use}int value();\n')
+            self.assertEqual([self.lint(), self.lint()], [1, 1])
 
 
 if __name__ == "__main__":
