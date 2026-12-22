@@ -8,8 +8,8 @@ the source list change only through the contract-change task of the
 [quality rules](QUALITY.md): affected owners, revised interfaces and failure vectors, a
 compatibility decision, a new revision here and an undo procedure. The contract cases of
 `tests/FW-058` and `tests/FW-061` change with it. A task card that already names its new
-component extends the list by registering its sources below, as long as it adds only
-dependency edges that point towards the contract and HAL layers.
+component extends the list by registering that component below. It may add only the new
+sources and the new component's own dependency edges towards the contract and HAL layers.
 
 FW-058 defines the boundary between the portable C++17 core and host or ESP-IDF
 adapters. The composition supplies the port instances, clocks and pool storage
