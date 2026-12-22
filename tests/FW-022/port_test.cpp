@@ -3,6 +3,8 @@
 #include "audio/audio.hpp"
 #include <doctest.h>
 
+#include <algorithm>
+
 namespace {
 using namespace mikrobi;
 using namespace mikrobi::audio;
@@ -12,7 +14,9 @@ constexpr PlaybackStream stream{{1}, 2}, next{{2}, 4};
 // Device consumption is independent of poll. Each pull removes the queued prefix.
 struct Speaker final : Output {
     int pending{};
-    Speaker() : Output(24000, Pacing::device) { REQUIRE(set_device_period(720, 24000)); }
+    explicit Speaker(unsigned period) : Output(24000, Pacing::device) {
+        REQUIRE(set_device_period(static_cast<int>(period), 24000));
+    }
     bool write(const Block &, unsigned frames) noexcept override {
         pending += static_cast<int>(frames);
         return true;
@@ -25,7 +29,12 @@ struct Speaker final : Output {
         return count;
     }
     bool flush() noexcept override { return true; }
-    void short_pull() noexcept { on_pull(2); }
+    // A pull beyond the queue reports the missing bytes, as SDL does.
+    void pull(unsigned frames) noexcept {
+        const auto missing = static_cast<int>(frames) - pending;
+        on_pull(missing > 0 ? missing * 2 : 0);
+        pending = std::max(0, -missing);
+    }
 };
 
 struct Pump final : PlaybackPool, hal::MonotonicClock, opus::Meter {
@@ -37,22 +46,11 @@ struct Pump final : PlaybackPool, hal::MonotonicClock, opus::Meter {
     const unsigned ms;
     opus::Codec codec;
     Playout player;
-    unsigned consumed{};
+    unsigned accepted{};
 
-    explicit Pump(unsigned duration = 20)
-        : ms(duration), codec(storage, *this, *this, {20, ms}),
+    explicit Pump(unsigned duration = 20, unsigned period = 720)
+        : speaker(period), ms(duration), codec(storage, *this, *this, {20, ms}),
           player(codec, ms, *this, port, *this, {1, 4}) {}
-
-    // One device pull followed by a potentially delayed owner pass.
-    Status pull(unsigned samples, std::uint64_t delivery_delay = 0) {
-        REQUIRE(speaker.pending >= static_cast<int>(samples));
-        speaker.pending -= static_cast<int>(samples);
-        consumed += samples;
-        const auto at = now();
-        advance_to(time + delivery_delay);
-        const auto status = player.rendered(stream, consumed, at);
-        return status == Status::ok ? player.poll() : status;
-    }
 
     void advance_to(std::uint64_t us) {
         REQUIRE(us >= time);
@@ -64,44 +62,31 @@ struct Pump final : PlaybackPool, hal::MonotonicClock, opus::Meter {
     void seal() noexcept override { port.drain(); }
     bool idle() const noexcept override { return port.state() == State::idle; }
     std::uint64_t underruns() const noexcept override { return port.counts().underruns; }
+    std::uint64_t consumed() const noexcept override {
+        return port.counts().host_frames - static_cast<unsigned>(speaker.pending);
+    }
+
+    Status send(PlaybackStream to, bool padded = false) {
+        const auto toc = static_cast<std::uint8_t>(ms == 60 ? 0x18 : (ms == 40 ? 0x10 : 0x08));
+        const wire::Header header{to.id, accepted, 24 * ms * accepted, padded};
+        ++accepted;
+        return player.packet(to.generation, header, {{toc}, 1});
+    }
+    void push(unsigned count, PlaybackStream to = stream) {
+        for (unsigned i = 0; i < count; ++i) {
+            REQUIRE(send(to) == Status::ok);
+        }
+    }
 
     void start() {
         REQUIRE(player.begin(stream) == Status::ok);
-        for (unsigned i = 0; i < 2; ++i) {
-            const auto toc = static_cast<std::uint8_t>(ms == 60 ? 0x18 : 0x08);
-            REQUIRE(player.packet({1}, {2, i, 24 * ms * i, false}, {{toc}, 1}) == Status::ok);
-        }
+        push(2);
         REQUIRE(player.poll() == Status::ok);
         REQUIRE(player.poll() == Status::ok);
         REQUIRE(speaker.pending == 960);
     }
 };
 
-struct Writer {
-    std::uint64_t available_us{};
-    std::uint64_t written{}, aborted{};
-    unsigned attempts{};
-
-    void pass(Pump &pump, hal::MonotonicTime detected) {
-        if (written || aborted) {
-            return;
-        }
-        // Model a separate transport pass 10 ms after the watchdog wakes.
-        const auto decision = pump.player.cancel(stream, detected);
-        pump.advance_to(pump.time + 10000);
-        if (decision == Status::timed_out) {
-            aborted = pump.time;
-            return;
-        }
-        REQUIRE(decision == Status::ok);
-        if (pump.player.cancelled(stream)) {
-            ++attempts;
-            if (pump.time >= available_us) {
-                written = pump.time;
-            }
-        }
-    }
-};
 } // namespace
 
 TEST_CASE("device drain waits for underrun silence after the last loan") {
@@ -133,102 +118,168 @@ TEST_CASE("TX progress committed before the stall deadline survives a late poll"
     p.start();
     REQUIRE(p.player.end(stream, {2, 960}) == Status::ok);
     p.advance_to(995000);
-    REQUIRE(p.pull(240, 5000) == Status::ok);
+    p.speaker.pull(240);
+    p.advance_to(1000000);
+    REQUIRE(p.player.poll() == Status::ok);
     const auto progress = p.player.report();
     REQUIRE(progress);
     CHECK(progress->counts.played == 240);
     CHECK_FALSE(progress->counts.drained);
     p.advance_to(1010000);
-    REQUIRE(p.pull(720) == Status::ok);
+    p.speaker.pull(720);
+    REQUIRE(p.player.poll() == Status::ok);
     const auto drain = p.player.report();
     REQUIRE(drain);
     CHECK(drain->counts.drained);
     CHECK(drain->counts.played == 960);
 }
 
-TEST_CASE("blocked cancellation writer aborts transport within the original budget") {
-    for (const auto writable : {30000U, 110000U}) {
-        Pump p;
-        p.start();
-        const auto received = p.now();
-        Writer writer{writable};
-        for (const auto wake : {0U, 20000U, 60000U, 90000U, 100000U}) {
-            p.advance_to(wake);
-            writer.pass(p, received);
-        }
-        CHECK(p.idle());
-        CHECK(p.speaker.pending == 0);
-        CHECK(writer.attempts >= 2);
-        if (writable == 30000) {
-            CHECK(writer.written == 30000);
-            CHECK(writer.aborted == 0);
-        } else {
-            CHECK(writer.written == 0);
-            CHECK(writer.aborted == 100000);
-        }
-    }
-}
-
-TEST_CASE("sixty millisecond packets survive thirty millisecond device pulls") {
-    Pump p(60);
-    p.start();
-    REQUIRE(p.player.end(stream, {2, 2880}) == Status::ok);
-    for (unsigned tick = 1; tick <= 12; ++tick) {
-        p.advance_to(tick * 10000);
-        if (tick % 3 == 0) {
-            REQUIRE(p.pull(720) == Status::ok);
-        } else {
-            REQUIRE(p.player.poll() == Status::ok);
-        }
-        CHECK(p.port.counts().silence_frames == 0);
-    }
-    const auto drain = p.player.report();
-    REQUIRE(drain);
-    CHECK(drain->counts.drained);
-    CHECK(drain->counts.played == 2880);
-    CHECK(drain->counts.underruns == 0);
-}
-
-TEST_CASE("partial TX resets the stall window at consumption without returning a loan") {
+TEST_CASE("a partial device pull restarts the stall window without a completion") {
     Pump p;
     p.start();
     p.advance_to(500000);
-    REQUIRE(p.pull(120, 500000) == Status::ok);
+    p.speaker.pull(120);
+    REQUIRE(p.player.poll() == Status::ok);
     CHECK(p.port.counts().returned == 0);
-    const auto report = p.player.report();
-    REQUIRE(report);
-    CHECK(report->counts.played == 120);
-    CHECK(report->counts.queued_ms == 35);
     p.advance_to(1499999);
     REQUIRE(p.player.poll() == Status::ok);
     p.advance_to(1500000);
     CHECK(p.player.poll() == Status::timed_out);
     REQUIRE(p.player.cancelled(stream));
     CHECK(p.player.cancelled(stream)->played == 120);
+    // Samples purged with the old stream are no progress of the next one.
+    REQUIRE(p.player.begin(next) == Status::ok);
+    p.accepted = 0;
+    p.push(2, next);
+    p.advance_to(2499999);
+    REQUIRE(p.player.poll() == Status::ok);
+    p.advance_to(2500000);
+    CHECK(p.player.poll() == Status::timed_out);
 }
 
-TEST_CASE("a late first render cannot revive a stalled stream") {
-    for (const unsigned render_us : {1000000U, 1015000U}) {
-        Pump p;
-        p.start();
-        p.advance_to(render_us);
-        CHECK(p.pull(240, 1020000 - render_us) == Status::timed_out);
-        REQUIRE(p.player.cancelled(stream));
-        CHECK(p.player.cancelled(stream)->played == 240);
-        CHECK(p.idle());
+TEST_CASE("underrun silence cannot hide a missing media end") {
+    Pump p;
+    p.start();
+    REQUIRE(p.send(stream, true) == Status::ok);
+    // Speech ends at 40 ms, then the device plays only silence.
+    for (unsigned at = 10; at < 1040; at += 10) {
+        p.advance_to(at * 1000);
+        p.speaker.pull(240);
+        REQUIRE(p.player.poll() == Status::ok);
     }
+    REQUIRE(p.underruns() > 90);
+    p.advance_to(1040000);
+    p.speaker.pull(240);
+    CHECK(p.player.poll() == Status::timed_out);
+    REQUIRE(p.player.cancelled(stream));
+    CHECK(p.player.cancelled(stream)->played == 960);
+}
+
+// Pump every 10 ms from any phase. The poll that sees the trigger is also late,
+// the transport acts one ready-queue pass later and then tears down.
+TEST_CASE("blocked cancellation writer aborts transport within the original budget") {
+    for (unsigned phase = 0; phase <= Playout::pump_us; phase += 1111) {
+        for (const bool blocked : {false, true}) {
+            Pump p;
+            p.start();
+            const auto received = p.now();
+            auto wake = std::min(phase, Playout::pump_us - 1);
+            std::uint64_t ended = 0;
+            while (!ended) {
+                p.advance_to(wake >= Playout::abort_trigger_us ? wake + Playout::wake_lag_us
+                                                               : wake);
+                const auto decision = p.player.cancel(stream, received);
+                if (decision == Status::timed_out) {
+                    ended = p.time + Playout::ready_pass_us + Playout::teardown_us;
+                } else if (!blocked && p.player.cancelled(stream)) {
+                    ended = p.time + Playout::ready_pass_us;
+                }
+                wake += Playout::pump_us;
+            }
+            CHECK(ended <= 100000);
+            CHECK((p.player.poll() == Status::timed_out) == blocked);
+            CHECK(p.idle());
+            CHECK(p.speaker.pending == 0);
+        }
+    }
+}
+
+TEST_CASE("buffered media reaches every device period without silence") {
+    for (const unsigned ms : {20U, 40U, 60U}) {
+        for (const unsigned period_ms : {5U, 10U, 20U, 30U, 40U, 50U}) {
+            CAPTURE(ms);
+            CAPTURE(period_ms);
+            Pump p(ms, period_ms * 24);
+            REQUIRE(p.player.begin(stream) == Status::ok);
+            p.push(240 / ms);
+            REQUIRE(p.player.end(stream, {p.accepted, 5760}) == Status::ok);
+            REQUIRE(p.player.poll() == Status::ok);
+            REQUIRE(p.player.poll() == Status::ok);
+            for (unsigned at = 5; at <= 240; at += 5) {
+                p.advance_to(at * 1000);
+                if (at % period_ms == 0) {
+                    p.speaker.pull(period_ms * 24);
+                }
+                if (at % 10 == 0) {
+                    REQUIRE(p.player.poll() == Status::ok);
+                }
+            }
+            if (!p.idle()) {
+                p.speaker.pull(period_ms * 24);
+                REQUIRE(p.player.poll() == Status::ok);
+            }
+            CHECK(p.port.counts().silence_frames == 0);
+            const auto drain = p.player.report();
+            REQUIRE(drain);
+            CHECK(drain->counts.drained);
+            CHECK(drain->counts.played == 5760);
+            CHECK(drain->counts.underruns == 0);
+        }
+    }
+}
+
+TEST_CASE("a packet that beats the pump to a dry device needs no silence") {
+    Pump p;
+    p.start();
+    p.advance_to(40000);
+    p.speaker.pull(960);
+    p.push(1);
+    REQUIRE(p.player.poll() == Status::ok);
+    CHECK(p.port.counts().silence_frames == 0);
+    CHECK(p.speaker.pending == 480);
+    CHECK(p.player.cancel(stream, p.now()) == Status::ok);
+}
+
+TEST_CASE("a completed prime resumes before more silence and raises the target once") {
+    Pump p;
+    p.start();
+    p.advance_to(40000);
+    p.speaker.pull(1200);
+    REQUIRE(p.player.poll() == Status::ok);
+    REQUIRE(p.port.counts().silence_frames == 240);
+    REQUIRE(p.player.prime_packets() == 3);
+    p.advance_to(60000);
+    p.speaker.pull(480);
+    p.push(3);
+    // The late arrival raised the next target. The rebuffer gap itself must not.
+    REQUIRE(p.player.prime_packets() == 4);
+    REQUIRE(p.player.poll() == Status::ok);
+    CHECK(p.underruns() == 3);
+    CHECK(p.port.counts().silence_frames == 240);
+    CHECK(p.speaker.pending == 960);
+    CHECK(p.player.prime_packets() == 4);
+    CHECK(p.player.cancel(stream, p.now()) == Status::ok);
 }
 
 TEST_CASE("late media end includes short pulls observed during seal") {
     Pump p;
     p.start();
     p.advance_to(40000);
-    p.speaker.short_pull();
-    REQUIRE(p.pull(960) == Status::ok);
+    p.speaker.pull(1200);
+    REQUIRE(p.player.poll() == Status::ok);
     REQUIRE(p.underruns() == 2);
     REQUIRE(p.speaker.pending == 240);
-    p.speaker.pending = 0;
-    p.speaker.short_pull();
+    p.speaker.pull(480);
     REQUIRE(p.player.end(stream, {2, 960}) == Status::ok);
     REQUIRE(p.underruns() == 3);
     const auto report = p.player.report();

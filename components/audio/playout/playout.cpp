@@ -9,12 +9,8 @@ namespace {
 constexpr auto down = opus::Direction::down;
 constexpr unsigned samples_per_ms = 24;
 constexpr unsigned block = 240;
-constexpr unsigned hot_samples = 80 * samples_per_ms;
 constexpr unsigned report_interval_us = 200000;
 constexpr unsigned progress_window_us = 1000000;
-constexpr unsigned wake_margin_us = 20000;
-constexpr unsigned dispatch_margin_us = 10000;
-constexpr unsigned abort_watchdog_us = 100000 - wake_margin_us - dispatch_margin_us;
 } // namespace
 
 Playout::Playout(opus::Codec &codec, unsigned frame_ms, const hal::MonotonicClock &clock,
@@ -58,6 +54,7 @@ Status Playout::begin(PlaybackStream stream) noexcept {
     padded_ = ended_ = sealed_ = abort_transport_ = false;
     failure_ = Status::ok;
     initial_gaps_ = gaps_ = pool_.underruns();
+    consumed_ = pool_.consumed();
     report_us_ = clock_.now().us;
     MIKROBI_ENSURE(live() && !loans_ && codec_.depth(down) == 0);
     check();
@@ -168,7 +165,7 @@ Status Playout::cancel(PlaybackStream stream, hal::MonotonicTime detected) noexc
 
 Status Playout::abort_status(std::uint64_t detected_us) noexcept {
     MIKROBI_REQUIRE(!live());
-    if (clock_.now().us - detected_us >= abort_watchdog_us) {
+    if (clock_.now().us - detected_us >= abort_trigger_us) {
         abort_transport_ = true;
     }
     return abort_transport_ ? Status::timed_out : Status::ok;
@@ -203,12 +200,8 @@ void Playout::complete(void *owner, const hal::PlayedAudio &event) noexcept {
     p.played_ += static_cast<wire::Count>(event.rendered.value);
     p.head_ = (p.head_ + 1) % slots;
     --p.loans_;
-    if (p.live()) {
-        if (result.status == Status::ok) {
-            p.progress_us_ = p.clock_.now().us;
-        } else {
-            p.failure_ = result.status;
-        }
+    if (p.live() && result.status != Status::ok) {
+        p.failure_ = result.status;
     }
     p.check();
 }
@@ -237,14 +230,17 @@ Status Playout::submit() noexcept {
     return status;
 }
 
+// Keep every loan slot filled while media is buffered. The loans hold at most
+// 70 ms of hot PCM, plus the one decoded frame being split into blocks. A lower
+// decode threshold would let a 60 ms frame wait until a slow device runs dry.
 Status Playout::refill() noexcept {
+    if (phase_ == Phase::priming && !ended_ && valid_ - played_ < goal_ * frame_) {
+        return Status::ok;
+    }
+    phase_ = Phase::playing;
     while (loans_ < slots && submitted_ < valid_) {
         if (!decoded_.valid.value) {
-            const auto playable = submitted_ - played_;
-            if (playable + frame_ > hot_samples) {
-                break;
-            }
-            const auto status = codec_.step({playable}, decoded_);
+            const auto status = codec_.step({submitted_ - played_}, decoded_);
             if (status != Status::ok) {
                 return fail(status);
             }
@@ -265,10 +261,12 @@ Status Playout::refill() noexcept {
     return Status::ok;
 }
 
-void Playout::observe_gaps() noexcept {
+// Only a gap in running playback is evidence for a larger prime. Silence while
+// priming is the cost of the last gap, even if this pump just resumed playback.
+void Playout::observe_gaps(bool running) noexcept {
     const auto count = pool_.underruns();
     MIKROBI_REQUIRE(count >= gaps_);
-    if (count > gaps_ && phase_ == Phase::playing && !ended_) {
+    if (count > gaps_ && running && !ended_) {
         stable_ = 0;
         target_ms_ = std::min(100U, target_ms_ + 20);
         if (!loans_) {
@@ -279,8 +277,15 @@ void Playout::observe_gaps() noexcept {
     gaps_ = count;
 }
 
-Status Playout::rendered(PlaybackStream, wire::Count, hal::MonotonicTime) noexcept {
-    return Status::ok;
+// Loans complete per block, so the device counter supplies progress within one.
+// Without a loan or a sealed tail before the poll, the device rendered only
+// underrun silence, which must not hide a missing media_end.
+void Playout::observe_progress(bool rendering) noexcept {
+    const auto count = pool_.consumed();
+    if (count != consumed_ && rendering) {
+        progress_us_ = clock_.now().us;
+    }
+    consumed_ = count;
 }
 
 Status Playout::poll() noexcept {
@@ -296,20 +301,25 @@ Status Playout::poll() noexcept {
     if (!live()) {
         return abort_transport_ ? Status::timed_out : Status::ok;
     }
-    // The HAL delivers committed progress only from poll, without a timestamp.
+    // Hand over buffered media first. The port fills a dry device with silence.
+    const bool running = phase_ == Phase::playing;
+    const auto status = refill();
+    if (status != Status::ok) {
+        return status;
+    }
+    // Neither the HAL nor the device counter timestamps progress. Observe it
+    // before the deadline so the device always gets its full window.
+    const bool rendering = loans_ || sealed_;
     port_.poll();
     if (failure_ != Status::ok) {
         return fail(failure_);
     }
+    observe_progress(rendering);
     const auto pending = played_ < valid_ || padded_ || (sealed_ && !pool_.idle());
     if (pending && clock_.now().us - progress_us_ >= progress_window_us) {
         return fail(Status::timed_out);
     }
-    observe_gaps();
-    if (phase_ == Phase::priming && !ended_ && valid_ - played_ < goal_ * frame_) {
-        return Status::ok;
-    }
-    phase_ = Phase::playing;
+    observe_gaps(running);
     return refill();
 }
 
@@ -328,7 +338,8 @@ std::optional<Report> Playout::report() noexcept {
         codec_.cancel(down, stream_.generation);
     }
     check();
-    const auto gaps = std::min<std::uint64_t>(UINT32_MAX, gaps_ - initial_gaps_);
+    // Read the port, since sealing polls it outside the pump.
+    const auto gaps = std::min<std::uint64_t>(UINT32_MAX, pool_.underruns() - initial_gaps_);
     return Report{stream_,
                   {accepted_, played_, (valid_ - played_) / samples_per_ms,
                    static_cast<wire::Count>(gaps), drained}};

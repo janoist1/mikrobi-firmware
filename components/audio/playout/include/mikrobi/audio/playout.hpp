@@ -35,6 +35,10 @@ struct PlaybackPool {
     // underrun silence, and can accept the next generation.
     virtual bool idle() const noexcept = 0;
     virtual std::uint64_t underruns() const noexcept = 0;
+    // Samples the device has consumed, silence included, at any rate or origin.
+    // Must move within a block, which hal-v1.0 completions cannot show, and only
+    // when the device does. For the host port: counts().host_frames - queued(false).
+    virtual std::uint64_t consumed() const noexcept = 0;
 };
 
 // One serialized pump per robot. Bind the negotiated downlink duration of the
@@ -43,6 +47,13 @@ struct PlaybackPool {
 // FW-018/020 validate socket, turn, ID order and media before admission.
 class Playout {
   public:
+    // Own abort work ends within 100 ms. Reserve one pump interval until a poll
+    // sees the trigger, a late wake, a ready-queue pass and transport teardown.
+    static constexpr unsigned abort_limit_us = 100000, pump_us = 10000, wake_lag_us = 20000,
+                              ready_pass_us = 10000, teardown_us = 5000;
+    static constexpr unsigned abort_trigger_us =
+        abort_limit_us - pump_us - wake_lag_us - ready_pass_us - teardown_us;
+
     Playout(opus::Codec &codec, unsigned frame_ms, const hal::MonotonicClock &clock,
             hal::AudioPlayback &port, PlaybackPool &pool, hal::BufferHandle first) noexcept;
     ~Playout();
@@ -57,16 +68,8 @@ class Playout {
                        const opus::Packet &data) noexcept;
     hal::Status end(PlaybackStream stream, wire::MediaEnd boundary) noexcept;
 
-    // For independently paced TX, deliver each device advance in owner order
-    // before poll. Timestamp at consumption on the shared clock, never at delivery.
-    // through is the exclusive 24 kHz media position, including partial blocks
-    // and excluding underrun silence. Only HAL callbacks return loan ownership.
-    // Stale notifications have no effect. A late advance fences the stream.
-    hal::Status rendered(PlaybackStream stream, wire::Count through,
-                         hal::MonotonicTime at) noexcept;
-
-    // Pump independently of the writer, including while reclaiming cancelled
-    // loans. Errors fence locally and require turn cancellation. Take reports
+    // Pump every 10 ms independently of the writer, including while reclaiming
+    // cancelled loans. Errors fence locally and require turn cancellation. Take reports
     // only with writer capacity, discarding uncommitted reports on a fence.
     hal::Status poll() noexcept;
     std::optional<Report> report() noexcept;
@@ -107,7 +110,8 @@ class Playout {
         MIKROBI_INVARIANT(!abort_transport_ || !live());
     }
     void arrival(std::uint64_t now) noexcept;
-    void observe_gaps() noexcept;
+    void observe_gaps(bool running) noexcept;
+    void observe_progress(bool rendering) noexcept;
     void seal() noexcept;
     hal::Status abort_status(std::uint64_t detected_us) noexcept;
     hal::Status fail(hal::Status why) noexcept;
@@ -125,7 +129,7 @@ class Playout {
     Phase phase_ = Phase::idle;
     unsigned target_ms_ = 40, stable_{}, goal_{};
     std::uint64_t arrival_us_{}, progress_us_{}, report_us_{}, abort_us_{}, overflows_{};
-    std::uint64_t initial_gaps_{}, gaps_{};
+    std::uint64_t initial_gaps_{}, gaps_{}, consumed_{};
     wire::Count accepted_{}, valid_{}, submitted_{}, played_{};
     bool padded_{}, ended_{}, sealed_{}, abort_transport_{};
     opus::Output decoded_{};

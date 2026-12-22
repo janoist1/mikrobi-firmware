@@ -32,6 +32,7 @@ struct HostPool final : PlaybackPool {
     void seal() noexcept override { port.drain(); }
     bool idle() const noexcept override { return port.state() == State::idle; }
     std::uint64_t underruns() const noexcept override { return port.counts().underruns; }
+    std::uint64_t consumed() const noexcept override { return port.counts().host_frames; }
 };
 
 // The device can retain all DMA buffers through cancellation. Only poll
@@ -46,7 +47,7 @@ struct Device final : hal::AudioPlayback, PlaybackPool {
     std::array<Pool::Pcm, 7> pcm{};
     std::array<Job, 7> jobs{};
     unsigned size{}, stops{}, seals{}, limit = 7, prefix{};
-    std::uint64_t gaps{}, muted{}, now{}, retired{};
+    std::uint64_t gaps{}, muted{}, now{}, retired{}, used{};
     bool release{}, fail{}, reuse{};
     Status admission = Status::ok;
     hal::Receiver<hal::PlayedAudio> last{};
@@ -61,6 +62,7 @@ struct Device final : hal::AudioPlayback, PlaybackPool {
     void seal() noexcept override { ++seals; }
     bool idle() const noexcept override { return size == 0; }
     std::uint64_t underruns() const noexcept override { return gaps; }
+    std::uint64_t consumed() const noexcept override { return used; }
     Status play(hal::Request r, hal::AudioBlock block,
                 hal::Receiver<hal::PlayedAudio> receiver) noexcept override {
         if (size == limit) {
@@ -89,6 +91,7 @@ struct Device final : hal::AudioPlayback, PlaybackPool {
                                                            : (fail ? Status::io_error : Status::ok);
         const auto count = result == Status::ok ? head.block.pcm.bytes / 2 : prefix;
         prefix = 0;
+        used += count;
         returned = {{{op, result}, head.block.pcm.handle, count * 2}, {count}};
         last = head.receiver;
         last.notify(last.context, returned);
@@ -162,6 +165,11 @@ template <typename Output> struct Rig {
         return report->counts;
     }
     void stop() { REQUIRE(player.cancel(stream, clock.now()) == Status::ok); }
+    void reclaim() {
+        while (output.size) {
+            tick(1000);
+        }
+    }
 };
 using Host = Rig<HostPool>;
 using Fake = Rig<Device>;
@@ -428,18 +436,18 @@ TEST_CASE("blocked writer cannot delay mute purge or decoder reset") {
     const auto retired = r.output.returned;
     r.stop();
     CHECK(r.output.stops == 1);
-    while (r.output.size) {
-        r.tick(1000);
-    }
+    r.reclaim();
     const auto ack = r.player.cancelled(first);
     REQUIRE(ack.has_value());
     CHECK(ack->playback_stream == 2);
     CHECK(ack->played == 91);
     r.open(second);
+    r.output.release = false;
     r.push(2);
     r.tick(0);
     REQUIRE(r.output.size == 4);
     CHECK(r.output.pcm[0] == fresh);
+    r.output.release = true;
     r.output.last.notify(r.output.last.context, retired);
     r.end();
     for (unsigned i = 0; i < 4; ++i) {
@@ -481,16 +489,17 @@ TEST_CASE("stream fences reject crossed cancels and stale media on ID reuse") {
 }
 
 TEST_CASE("fence watchdog preserves margin and never recycles outstanding loans") {
-    for (const unsigned wake : {70000U, 90000U, 100000U}) {
+    constexpr auto trigger = Playout::abort_trigger_us;
+    for (const unsigned wake : {trigger, trigger + Playout::wake_lag_us, 100000U}) {
         Fake r;
         r.output.limit = 1;
         r.push(2);
         r.tick(0);
-        r.clock.time = 60000;
+        r.clock.time = trigger - 10000;
         REQUIRE(r.player.cancel(first, {0}) == Status::ok);
         r.tick(9999);
         r.stop();
-        r.output.release = wake != 70000;
+        r.output.release = wake != trigger;
         r.clock.time = wake;
         CHECK(r.player.poll() == Status::timed_out);
         if (!r.output.release) {
@@ -516,9 +525,7 @@ TEST_CASE("a stalled TX gets the full progress window") {
     CHECK(r.player.poll() == Status::timed_out);
     CHECK(r.output.stops == 1);
     r.output.release = true;
-    while (r.output.size) {
-        r.tick(0);
-    }
+    r.reclaim();
     REQUIRE(r.player.cancelled(first));
     CHECK(r.player.cancelled(first)->played == 240);
     CHECK_FALSE(r.player.report());
@@ -561,9 +568,7 @@ TEST_CASE("TX failure counts only the rendered prefix and cannot drain") {
     r.output.release = r.output.fail = true;
     CHECK(r.player.poll() == Status::io_error);
     CHECK_FALSE(r.player.report());
-    while (r.output.size) {
-        r.tick(0);
-    }
+    r.reclaim();
     REQUIRE(r.player.cancelled(second));
     CHECK(r.player.cancelled(second)->played == 79);
 }
@@ -590,8 +595,6 @@ TEST_CASE("independent pumps allocate nothing and isolate underruns") {
     a.output.release = b.output.release = true;
     a.stop();
     b.stop();
-    while (a.output.size || b.output.size) {
-        a.tick(0);
-        b.tick(0);
-    }
+    a.reclaim();
+    b.reclaim();
 }
