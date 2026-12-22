@@ -27,17 +27,21 @@ struct Options {
     std::uint32_t tail_ms = 200;
     std::uint64_t run_ms = 0;
     bool resume = true, follow = true, manual = false, events = false, help = false;
+    bool staging = false; // Allow a server that is not on this machine.
     bool window = false, microphone = false, speaker = false;
     bool interactive() const noexcept { return window || microphone || speaker; }
 };
 
 extern const char *const usage_text;
+// Every event name, report field and exit code, for the programs that read standard output.
+extern const char *const output_text;
 
 // Returns an empty string on success. Errors name the option, never its value.
 std::string parse_options(const std::vector<std::string> &arguments, Options &out);
 
 // The numeric address of the server: the given one, a numeric host, or loopback for localhost and
-// names below it. Anything else is empty, because the robot never asks a resolver.
+// names below it. Anything else is empty, because the robot never asks a resolver. So is an address
+// beyond this machine without the staging flag.
 std::string server_address(const Options &options);
 
 // Everything a run reads from files and the environment. On failure `error` names what is wrong,

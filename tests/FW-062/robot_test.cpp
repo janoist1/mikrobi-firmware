@@ -66,14 +66,33 @@ TEST_CASE("two turns complete in real time with the samples of virtual time") {
     const auto virtual_run = [] {
         VirtualSim sim(Setup{{}, two_turns});
         REQUIRE(sim.finish());
-        return std::pair(sim.events(), sim.robot->media().played().digest());
+        return std::pair(sim.decisions(), sim.robot->media().played().digest());
     }();
-    for (int i = 0; i < 2; ++i) {
-        RealSim sim(Setup{{}, two_turns});
+    for (const unsigned pause_ms : {0U, 0U, 20U, 20U}) {
+        CAPTURE(pause_ms);
+        Setup setup{{}, two_turns};
+        setup.pause_ms = pause_ms;
+        RealSim sim(setup);
         REQUIRE(sim.finish());
         check_two_turns(sim);
-        CHECK(sim.events() == virtual_run.first);
+        CHECK(sim.decisions() == virtual_run.first);
         CHECK(sim.robot->media().played().digest() == virtual_run.second);
+    }
+}
+
+TEST_CASE("late wakes change neither the turns nor the samples") {
+    const auto run = [](std::uint64_t pause_ms) {
+        Setup setup{{}, two_turns};
+        setup.pause_ms = pause_ms;
+        VirtualSim sim(setup);
+        REQUIRE(sim.finish());
+        check_two_turns(sim);
+        return std::pair(sim.decisions(), sim.robot->media().played().digest());
+    };
+    const auto punctual = run(0);
+    for (std::uint64_t pause_ms = 5; pause_ms <= 20; pause_ms += 5) {
+        CAPTURE(pause_ms);
+        CHECK(run(pause_ms) == punctual);
     }
 }
 

@@ -169,7 +169,10 @@ struct SyntheticServer::State {
     void close_upload(std::string_view who) {
         capturing = false;
         log("upload " + std::string(who) + " packets=" + std::to_string(packets));
-        if (!plan().stalls) {
+        if (!plan().outcome.empty()) {
+            ended_turn = turn;
+            send(turn, 0, wire::TurnEnd{plan().outcome, plan().next});
+        } else if (!plan().stalls) {
             wire::Transcript transcript{"synthetic", true};
             send(turn, 0, transcript);
             start_reply("answer");
@@ -247,7 +250,8 @@ struct SyntheticServer::State {
             return send_packet();
         }
         const wire::MediaEnd end{sent_packets, sent_samples};
-        if (streams.end(turn, playback, end) != wire::Status::accept) {
+        const bool gap = plan().gap_after && sent_packets > plan().gap_after; // Not recorded.
+        if (!gap && streams.end(turn, playback, end) != wire::Status::accept) {
             violate("media_end");
         }
         send(turn, playback, end);
@@ -371,7 +375,9 @@ struct SyntheticServer::State {
         samples += frame.samples;
         const auto [low, high] = std::minmax_element(pcm.begin(), pcm.end());
         peak = std::max({peak, -int{*low}, int{*high}});
-        if (capturing && plan().endpoint_after && packets >= plan().endpoint_after) {
+        // A padded frame is not committed before the listen_close that must follow it.
+        if (capturing && !frame.header.final && plan().endpoint_after &&
+            packets >= plan().endpoint_after) {
             endpoint();
         }
     }
@@ -464,7 +470,11 @@ void SyntheticServer::begin_silent_reply() {
     state_->replying = false;
 }
 
-void SyntheticServer::cancel_turn() { state_->cancel(); }
+void SyntheticServer::cancel_turn() {
+    if (state_->turn != 0 && state_->turn != state_->ended_turn) {
+        state_->cancel();
+    }
+}
 
 std::uint64_t SyntheticServer::upload_digest() const { return state_->digest; }
 std::uint64_t SyntheticServer::upload_samples() const { return state_->samples; }

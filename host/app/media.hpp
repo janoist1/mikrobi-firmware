@@ -60,8 +60,12 @@ class Media final : private audio::PlaybackPool, private opus::Meter {
     void close() noexcept;
     bool closed() const noexcept;
 
-    // Remember where speech starts. Resume waits for the end of the acoustic tail instead.
-    void arm(bool resume) noexcept;
+    // The current position of the capture clock.
+    std::uint64_t heard() const noexcept { return front_.next().value; }
+    // Speech starts at this position, or as close to it as the clean history still reaches.
+    void arm(std::uint64_t mark) noexcept;
+    // Speech starts at the end of the acoustic tail.
+    void arm_resume() noexcept;
     // The size of the clean prefix once the armed capture is open. Call until it has a value.
     std::optional<wire::Count> open() noexcept;
     void upload(wire::Count stream) noexcept;
@@ -135,6 +139,8 @@ class Media final : private audio::PlaybackPool, private opus::Meter {
 
     bool resume_ = false;
     std::uint64_t mark_ = 0;
+    const std::uint64_t tail_;
+    std::uint64_t clean_ = 0; // The end of the last acoustic tail.
     unsigned up_ms_ = 20;
     wire::Count up_stream_ = 0, packets_ = 0, samples_ = 0;
     std::array<std::int16_t, 960 + 160> speech_{};

@@ -111,7 +111,8 @@ bool Robot::holds(Step::For condition) const noexcept {
     case Step::For::thinking:
         return state.phase == Phase::thinking;
     case Step::For::playing:
-        return state.phase == Phase::playing;
+        // Also a reply that was over before anybody looked.
+        return state.phase == Phase::playing || link_.counts().sounded != replies_seen_;
     case Step::For::idle:
         return state.online && state.phase == Phase::idle;
     case Step::For::said:
@@ -120,49 +121,61 @@ bool Robot::holds(Step::For condition) const noexcept {
     return false;
 }
 
-// True once the step is over.
-bool Robot::act(const Step &step) noexcept {
+// True once the wait or sleep is over.
+bool Robot::wait(const Step &step) noexcept {
     const auto now = clock_.now().us;
-    switch (step.action) {
-    case Step::Do::wait:
-    case Step::Do::sleep: {
-        const bool sleep = step.action == Step::Do::sleep;
-        if (!step_end_us_) {
-            const auto jitter = step.jitter_ms ? random_() % (step.jitter_ms + 1) : 0;
-            step_end_us_ = now + (step.ms + jitter) * 1000;
-        }
-        if (!sleep && holds(step.condition)) {
-            return true;
-        }
-        if (now < *step_end_us_) {
-            return false;
-        }
-        if (!sleep) {
-            quit(Outcome::timed_out);
-        }
-        return sleep;
+    const bool sleep = step.action == Step::Do::sleep;
+    if (!step_end_us_) {
+        const auto jitter = step.jitter_ms ? random_() % (step.jitter_ms + 1) : 0;
+        step_end_us_ = now + (step.ms + jitter) * 1000;
     }
+    if (!sleep && holds(step.condition)) {
+        if (step.condition == Step::For::playing || step.condition == Step::For::idle) {
+            replies_seen_ = link_.counts().sounded;
+        }
+        return true;
+    }
+    if (now < *step_end_us_) {
+        return false;
+    }
+    if (!sleep) {
+        quit(Outcome::timed_out);
+    }
+    return sleep;
+}
+
+// False if the step had no effect.
+bool Robot::press(const Step &step) noexcept {
+    switch (step.action) {
     case Step::Do::talk:
-        link_.talk();
-        break;
+        replies_seen_ = link_.counts().sounded;
+        return link_.talk();
     case Step::Do::wake:
     case Step::Do::greet:
-        link_.wake(session::Detector::button, step.action == Step::Do::greet);
-        break;
+        replies_seen_ = link_.counts().sounded;
+        return link_.wake(session::Detector::button, step.action == Step::Do::greet);
     case Step::Do::finish:
-        link_.finish();
-        break;
+        return link_.finish();
     case Step::Do::cancel:
-        link_.cancel();
-        break;
+        return link_.cancel();
     case Step::Do::drop:
-        link_.drop();
-        break;
+        return link_.drop();
     case Step::Do::quit:
         quit();
-        break;
-    case Step::Do::say:
-        break;
+        return true;
+    default:
+        return true;
+    }
+}
+
+// True once the step is over.
+bool Robot::act(const Step &step) noexcept {
+    if (step.action == Step::Do::wait || step.action == Step::Do::sleep) {
+        return wait(step);
+    }
+    if (!press(step)) {
+        ++ignored_;
+        observer_.note({clock_.now().us, "step_ignored", 0, 0, std::int64_t(step_) + 1});
     }
     if (step.clip && track_) {
         track_->say(step.clip);

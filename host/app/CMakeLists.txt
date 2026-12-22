@@ -10,7 +10,7 @@ add_library(host_app STATIC
     scenario.cpp scenario.hpp
     track.cpp track.hpp)
 target_include_directories(host_app PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(host_app PUBLIC host_audio mikrobi::wss mikrobi::session mikrobi::wire
+target_link_libraries(host_app PUBLIC host_audio mikrobi::wss mikrobi::session_limits mikrobi::wire
     mikrobi::audio_playout mikrobi::audio_history mikrobi::dsp mikrobi::opus mikrobi::hal
     mikrobi::ui_eyes mikrobi::contract)
 

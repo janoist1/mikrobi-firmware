@@ -22,6 +22,7 @@ struct TurnPlan {
     unsigned gap_after = 0;    // Skip a sequence number after this many reply packets.
     bool bad_endpoint = false; // Claim packets that were never sent.
     bool stalls = false;       // Never reply.
+    std::string outcome{};     // End the turn with this outcome instead of a reply.
 };
 
 struct Plan {

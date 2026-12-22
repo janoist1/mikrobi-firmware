@@ -47,13 +47,14 @@ struct Setup {
     std::string script{}; // Empty for a test that drives the robot itself.
     app::Link::Config link{};
     std::uint32_t seed = 7;
-    MakeFace make_face{}; // Without it nothing is drawn.
+    std::uint64_t pause_ms = 0; // Now and then the owner wakes this much later.
+    MakeFace make_face{};       // Without it nothing is drawn.
 };
 
 // One robot against one synthetic server. Virtual time moves a millisecond per pass. In real time
 // the same passes follow the host clock.
 template <class Clock> struct Sim {
-    explicit Sim(Setup setup) : server(setup.plan) {
+    explicit Sim(Setup setup) : server(setup.plan), pause_ms(setup.pause_ms) {
         const std::string name = "sim.localhost";
         std::copy(name.begin(), name.end(), setup.link.endpoint.host.begin());
         setup.link.endpoint.port = 8443;
@@ -85,10 +86,11 @@ template <class Clock> struct Sim {
     }
     void pass() {
         live = robot->poll();
+        const auto ms = pause_ms && ++passes % 40 == 0 ? pause_ms : 1;
         if constexpr (std::is_same_v<Clock, host::SteppedClock>) {
-            clock.advance(1000);
+            clock.advance(ms * 1000);
         } else {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            std::this_thread::sleep_for(std::chrono::milliseconds(ms));
         }
     }
     // False if the time ran out first.
@@ -111,7 +113,7 @@ template <class Clock> struct Sim {
     bool online() {
         return until([this] { return robot->link().online(); });
     }
-    // Ordered names and values that do not depend on when a report happened to be due.
+    // Ordered names and values, without times.
     std::vector<std::string> events() const {
         std::vector<std::string> out(log.events.size());
         std::transform(log.events.begin(), log.events.end(), out.begin(), [](const auto &event) {
@@ -119,6 +121,26 @@ template <class Clock> struct Sim {
                    std::to_string(event.stream) + " " + std::to_string(event.value);
         });
         return out;
+    }
+    // What the turn, the wire and the audio did. The expression is sampled once per pass, and the
+    // prefix of an upload depends on when that pass came, so a late wake may change both.
+    std::vector<std::string> decisions() const {
+        std::vector<std::string> out;
+        for (const auto &event : log.events) {
+            const std::string name = event.name;
+            if (name.rfind("eyes_", 0) != 0) {
+                const auto value = name == "listen_open" ? 0 : event.value;
+                out.push_back(name + " " + std::to_string(event.turn) + " " +
+                              std::to_string(event.stream) + " " + std::to_string(value));
+            }
+        }
+        return out;
+    }
+    // The value of the last event with this name.
+    std::int64_t last(const std::string &name) const {
+        const auto found = std::find_if(log.events.rbegin(), log.events.rend(),
+                                        [&name](const auto &event) { return name == event.name; });
+        return found == log.events.rend() ? -1 : found->value;
     }
     bool saw(const std::string &name) const {
         return std::any_of(log.events.begin(), log.events.end(),
@@ -135,6 +157,8 @@ template <class Clock> struct Sim {
     std::unique_ptr<app::Face> face;
     std::unique_ptr<app::Robot> robot;
     bool live = true;
+    const std::uint64_t pause_ms;
+    unsigned passes = 0;
 };
 using VirtualSim = Sim<host::SteppedClock>;
 using RealSim = Sim<host::HostMonotonicClock>;

@@ -12,6 +12,7 @@
 #include <fstream>
 #include <functional>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -95,6 +96,13 @@ class Child {
         return at == std::string::npos ? -1 : std::stoll(text.substr(at + name.size() + 2));
     }
 
+    // The text after a report field, without quotes.
+    std::string word(const std::string &name) const {
+        const auto at = text.find("\"" + name + "\":\"", text.rfind("{\"type\":\"report\""));
+        const auto start = at == std::string::npos ? at : at + name.size() + 4;
+        return at == std::string::npos ? "" : text.substr(start, text.find('"', start) - start);
+    }
+
     std::string text;
 
   private:
@@ -159,6 +167,54 @@ struct Bench {
     int connections = 0;
 };
 
+void little(std::string &out, std::uint32_t value, unsigned bytes) {
+    for (unsigned i = 0; i < bytes; ++i) {
+        out.push_back(static_cast<char>((value >> (8U * i)) & 0xffU));
+    }
+}
+
+// A 400 Hz square wave as a mono 16 kHz PCM16 file.
+std::string tone_file(unsigned ms) {
+    const std::uint32_t bytes = 32 * ms;
+    std::string out = "RIFF";
+    little(out, 36 + bytes, 4);
+    out += "WAVEfmt ";
+    little(out, 16, 4);
+    little(out, 1, 2);
+    little(out, 1, 2);
+    little(out, 16000, 4);
+    little(out, 32000, 4);
+    little(out, 2, 2);
+    little(out, 16, 2);
+    out += "data";
+    little(out, bytes, 4);
+    for (unsigned i = 0; i < 16 * ms; ++i) {
+        little(out, (i / 20) % 2 ? 9000U : 0x10000U - 9000U, 2);
+    }
+    return out;
+}
+
+// Every name that a program may read from standard output, as `name` in the lines of a run.
+std::vector<std::string> names_in(const std::string &output) {
+    std::vector<std::string> names;
+    std::istringstream lines(output);
+    for (std::string line; std::getline(lines, line);) {
+        CHECK(line.rfind("{\"type\":\"", 0) == 0);
+        CHECK(line.back() == '}');
+        const bool event = line.rfind("{\"type\":\"event\"", 0) == 0;
+        for (auto at = line.find('"'); at != std::string::npos; at = line.find('"', at + 1)) {
+            const auto start = at + 1;
+            at = line.find('"', start);
+            const auto name = line.substr(start, at - start);
+            const bool key = line[at + 1] == ':';
+            if (event ? !key : key && name != "type") {
+                names.push_back(name);
+            }
+        }
+    }
+    return names;
+}
+
 const std::string turns = "wait online\ntalk\nwait playing\nwait idle\nwake\nwait playing\n"
                           "wait idle\n";
 } // namespace
@@ -177,6 +233,45 @@ TEST_CASE("the command line robot completes two turns over verified TLS") {
     CHECK(child.field("disconnects") == 0);
     CHECK(child.text.find(credential) == std::string::npos);
     CHECK(bench.server.violations == std::vector<std::string>{});
+}
+
+TEST_CASE("the command line robot speaks a clip and documents all that it prints") {
+    Plan plan;
+    plan.turns[0].endpoint_after = 0; // Push to talk: the robot ends the capture.
+    Bench bench(plan);
+    auto arguments = bench.arguments("wait online\ntalk hello\nwait listening\nsleep 700\nfinish\n"
+                                     "wait playing\nwait idle\nwake\nfinish\n",
+                                     bench.pki);
+    const auto clip = bench.files.path() + "/hello.wav", secret = bench.files.path() + "/bearer";
+    std::ofstream(clip, std::ios::binary) << tone_file(600);
+    std::ofstream(secret) << credential << "\n";
+    arguments[4] = "--credential-file";
+    arguments[5] = secret;
+    arguments.insert(arguments.end(), {"--clip", "hello=" + clip, "--address", "127.0.0.1",
+                                       "--manual", "--no-resume", "--events"});
+    Child child(arguments);
+    REQUIRE(bench.run(child) == 0);
+    CHECK(bench.server.trace.at(0) == "hello up=20 down=20 resume=none fresh");
+    CHECK(bench.server.trace.at(1) == "listen_open button manual");
+    CHECK(bench.server.upload_samples() >= 16 * 600);
+    CHECK(bench.server.upload_peak() > 0.1);
+    CHECK(bench.server.violations == std::vector<std::string>{});
+    CHECK(child.field("turns_completed") == 1);
+    CHECK(child.field("steps_ignored") == 1); // Finish, before the capture of the wake is open.
+    const auto digest = child.word("played_digest");
+    CHECK(digest.size() == 16);
+    CHECK(digest.find_first_not_of("0123456789abcdef") == std::string::npos);
+    CHECK(digest != "cbf29ce484222325"); // FNV-1a of nothing.
+
+    Child help({"--help"});
+    REQUIRE(bench.run(help) == 0);
+    const auto names = names_in(child.text);
+    CHECK(names.size() > 40);
+    for (const auto &name : names) {
+        CAPTURE(name);
+        const bool eyes = name.rfind("eyes_", 0) == 0;
+        CHECK(help.text.find(eyes ? name.substr(5) : name) != std::string::npos);
+    }
 }
 
 TEST_CASE("a termination request says goodbye and still reports") {
@@ -251,6 +346,9 @@ TEST_CASE("usage and setup mistakes have their own codes and repeat no values") 
     auto remote = good;
     remote[1] = "secret.example:443";
     CHECK(run(remote) == 2);
+    auto elsewhere = good;
+    elsewhere.insert(elsewhere.end(), {"--address", "192.0.2.1"});
+    CHECK(run(elsewhere) == 2);
 }
 
 #ifdef MIKROBI_SIM_SDL_BINARY

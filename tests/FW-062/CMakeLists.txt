@@ -5,24 +5,38 @@ add_library(sim_peer STATIC synthetic_server.cpp synthetic_server.hpp websocket.
 target_include_directories(sim_peer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(sim_peer PUBLIC mikrobi::wire PRIVATE opus_subset)
 
-add_executable(sim_test main.cpp robot_test.cpp failure_test.cpp input_test.cpp sim.hpp
-    memory_network.hpp)
+add_library(sim_test_main STATIC main.cpp)
+target_link_libraries(sim_test_main PRIVATE mikrobi::contract)
+target_include_directories(sim_test_main SYSTEM PRIVATE "${repo}/third_party/doctest")
+
+add_executable(sim_test robot_test.cpp outcome_test.cpp failure_test.cpp input_test.cpp
+    limits_test.cpp sim.hpp memory_network.hpp)
 target_include_directories(sim_test SYSTEM PRIVATE "${repo}/third_party/doctest")
-target_link_libraries(sim_test PRIVATE sim_peer host_app host_platform mikrobi_desktop)
+target_link_libraries(sim_test PRIVATE sim_test_main sim_peer host_app host_platform
+    mikrobi_desktop)
 doctest_discover_tests(sim_test TEST_PREFIX "sim::" PROPERTIES TIMEOUT 60)
 
 # These cases open loopback sockets and start the robot as a child process.
-add_executable(sim_process_test main.cpp process_test.cpp "${repo}/tests/FW-061/tls_peer.cpp")
-target_include_directories(sim_process_test PRIVATE "${repo}/tests/FW-061")
+add_executable(sim_process_test process_test.cpp)
 target_include_directories(sim_process_test SYSTEM PRIVATE "${repo}/third_party/doctest")
 target_compile_definitions(sim_process_test PRIVATE
     MIKROBI_SIM_BINARY="$<TARGET_FILE:mikrobi_sim>")
-target_link_libraries(sim_process_test PRIVATE sim_peer host_platform mbedtls_subset
-    Threads::Threads)
+target_link_libraries(sim_process_test PRIVATE sim_test_main tls_peer sim_peer host_platform)
 add_dependencies(sim_process_test mikrobi_sim)
+# Always type-check the key test, like the console itself. It runs only with SDL.
+add_library(sim_console_case OBJECT console_test.cpp sim.hpp memory_network.hpp)
+target_include_directories(sim_console_case SYSTEM PRIVATE "${repo}/third_party/doctest"
+    "${repo}/third_party/sdl3/include")
+target_link_libraries(sim_console_case PRIVATE sim_peer host_app host_platform)
 if(MIKROBI_HOST_SDL)
     target_compile_definitions(sim_process_test PRIVATE
         MIKROBI_SIM_SDL_BINARY="$<TARGET_FILE:mikrobi_sim_sdl>")
     add_dependencies(sim_process_test mikrobi_sim_sdl)
+
+    add_executable(sim_console_test $<TARGET_OBJECTS:sim_console_case>
+        $<TARGET_OBJECTS:app_sdl_console>)
+    target_link_libraries(sim_console_test PRIVATE sim_test_main sim_peer host_app host_platform
+        host_audio_sdl mikrobi_desktop_sdl)
+    doctest_discover_tests(sim_console_test TEST_PREFIX "sim_console::" PROPERTIES TIMEOUT 60)
 endif()
 doctest_discover_tests(sim_process_test TEST_PREFIX "sim_process::" PROPERTIES TIMEOUT 60)

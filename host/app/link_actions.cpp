@@ -34,6 +34,21 @@ Line::Kind mirrored(const wss::Kind kind, std::uint32_t stream) noexcept {
         return stream != 0 ? Line::Kind::upload : Line::Kind::control;
     }
 }
+bool live(Phase phase) noexcept {
+    return phase != Phase::idle && phase != Phase::queued && phase != Phase::waiting;
+}
+struct Ending {
+    const char *name;
+    std::uint32_t Link::Counts::*count;
+};
+Ending ending_of(wire::Text outcome) noexcept {
+    using Counts = Link::Counts;
+    return outcome == "ok"        ? Ending{"turn_ok", &Counts::completed}
+           : outcome == "empty"   ? Ending{"turn_empty", &Counts::empty}
+           : outcome == "busy"    ? Ending{"turn_busy", &Counts::busy}
+           : outcome == "expired" ? Ending{"turn_expired", &Counts::expired}
+                                  : Ending{"turn_failed", &Counts::failed};
+}
 } // namespace
 
 // Turn actions.
@@ -42,11 +57,13 @@ Result Link::step(const session::Input &input, std::uint64_t detected_us,
                   const wire::Event *event) noexcept {
     detected_us_ = detected_us;
     const bool was_online = online();
+    const bool was_live = live(turn_.state().phase);
     const auto actions = turn_.step(now(), input);
     for (std::size_t i = 0; i < actions.size; ++i) {
         apply(actions.items[i], event);
     }
     if (was_online && !online()) {
+        counts_.broken += was_live && !stopping_us_ ? 1U : 0U;
         ended();
         return actions.result;
     }
@@ -63,7 +80,7 @@ Result Link::step(const session::Input &input, std::uint64_t detected_us,
     if (advice_) {
         const auto advice = *advice_;
         advice_.reset();
-        media_.arm(true);
+        media_.arm_resume();
         resuming_ =
             step(session::Start{advice, session::Origin::resume}, detected_us) == Result::accept;
     }
@@ -87,6 +104,7 @@ void Link::apply(const session::Action &action, const wire::Event *event) noexce
     case Effect::cue:
     case Effect::play:
     case Effect::end:
+    case Effect::complete:
         return apply_reply(action, event);
     default:
         return apply_control(action);
@@ -175,10 +193,19 @@ void Link::apply_reply(const session::Action &action, const wire::Event *event) 
             fault_ = session::Cause::media_gap;
         }
         break;
-    case Effect::play:
-        note("play", tag.turn, tag.stream);
+    case Effect::complete: {
+        // Turn completes only on the turn_end of the server.
+        const auto *end = event ? std::get_if<wire::TurnEnd>(&event->body) : nullptr;
+        const auto next = turn_.state().next;
+        const auto ending = ending_of(end ? end->outcome : "failed");
+        ++(counts_.*ending.count);
+        note(ending.name, tag.turn, 0, static_cast<int>(next));
+        if (config_.follow && !stopping_us_ && next == session::Next::listen) {
+            advice_ = tag;
+        }
         break;
-    default: // A cue only changes the expression, which FW-025 owns.
+    }
+    default: // A cue only changes the expression, which FW-025 owns. playback() has seen the play.
         break;
     }
 }
@@ -202,13 +229,6 @@ void Link::apply_control(const session::Action &action) noexcept {
         send(wss::Kind::control, {sid_, tag.turn, tag.stream, report});
         break;
     }
-    case Effect::complete:
-        ++counts_.completed;
-        note("complete", tag.turn, 0, static_cast<int>(turn_.state().next));
-        if (config_.follow && !stopping_us_ && turn_.state().next == session::Next::listen) {
-            advice_ = tag;
-        }
-        break;
     case Effect::fence:
         streams_.fence();
         media_.close_upload();
@@ -218,17 +238,23 @@ void Link::apply_control(const session::Action &action) noexcept {
         break;
     case Effect::cancel:
         ++counts_.cancels;
+        cancelled_ = tag.turn;
+        if (const auto why = std::get<wire::Cancel>(action.detail).reason;
+            why != "button" && why != "shutdown") {
+            ++counts_.broken;
+        }
         cancel_tag_ = tag;
         note("cancel", tag.turn);
         send(wss::Kind::cancel, {sid_, tag.turn, 0, std::get<wire::Cancel>(action.detail)});
         break;
     case Effect::cancelled:
         cancelled_tag_ = tag;
+        // Crossed cancels end the same turn. Only the first one says why.
+        counts_.broken += cancelled_ != tag.turn ? 1U : 0U;
         send(wss::Kind::cancelled, {sid_, tag.turn, 0, std::get<wire::Cancelled>(action.detail)});
         break;
     case Effect::close:
         close_ = std::get<session::Count>(action.detail);
-        counts_.last_close = *close_;
         if (!*close_) {
             lose(detected_us_);
         }
@@ -248,6 +274,7 @@ void Link::apply_control(const session::Action &action) noexcept {
 
 void Link::ended() noexcept {
     previous_sid_ = sid_;
+    cancelled_ = sounded_ = 0; // The next session counts from the start again.
     previous_turn_ = turn_.state().settled;
     outbox_.clear();
     opening_.reset();

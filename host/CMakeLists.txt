@@ -99,9 +99,13 @@ if(BUILD_TESTING)
     doctest_discover_tests(harness_test TEST_PREFIX "harness::" PROPERTIES TIMEOUT 5)
 
     # These cases open loopback sockets, which some sandboxes forbid.
-    add_executable(socket_test "${platform_tests}/network_test.cpp" "${platform_tests}/network_time_test.cpp" "${platform_tests}/tls_peer.cpp")
+    add_library(tls_peer STATIC "${platform_tests}/tls_peer.cpp")
+    target_include_directories(tls_peer PUBLIC "${platform_tests}")
+    target_include_directories(tls_peer SYSTEM PRIVATE "${repo}/third_party/doctest")
+    target_link_libraries(tls_peer PUBLIC host_platform mbedtls_subset Threads::Threads)
+    add_executable(socket_test "${platform_tests}/network_test.cpp" "${platform_tests}/network_time_test.cpp")
     target_include_directories(socket_test SYSTEM PRIVATE "${repo}/third_party/doctest")
-    target_link_libraries(socket_test PRIVATE host_platform platform_test_main mbedtls_subset Threads::Threads)
+    target_link_libraries(socket_test PRIVATE host_platform platform_test_main tls_peer)
     doctest_discover_tests(socket_test TEST_PREFIX "socket::" PROPERTIES TIMEOUT 60)
 endif()
 

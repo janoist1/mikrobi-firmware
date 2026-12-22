@@ -39,11 +39,17 @@ bool durations(const std::string &text, wire::Durations &out) {
     return true;
 }
 
-bool numeric(const std::string &address) {
+enum class Reach : std::uint8_t { none, loopback, remote }; // None for a name.
+Reach reach_of(const std::string &address) {
     in_addr four{};
     in6_addr six{};
-    return inet_pton(AF_INET, address.c_str(), &four) == 1 ||
-           inet_pton(AF_INET6, address.c_str(), &six) == 1;
+    if (inet_pton(AF_INET, address.c_str(), &four) == 1) {
+        return ntohl(four.s_addr) >> 24U == 127 ? Reach::loopback : Reach::remote;
+    }
+    if (inet_pton(AF_INET6, address.c_str(), &six) == 1) {
+        return IN6_IS_ADDR_LOOPBACK(&six) ? Reach::loopback : Reach::remote;
+    }
+    return Reach::none;
 }
 
 bool server(const std::string &text, Options &out) {
@@ -65,9 +71,10 @@ bool named_file(const std::string &text, Options &out) {
 }
 
 bool flag(const std::string &name, Options &out) {
-    const std::array<std::pair<const char *, bool *>, 7> set{{
+    const std::array<std::pair<const char *, bool *>, 8> set{{
         {"--manual", &out.manual},
         {"--events", &out.events},
+        {"--staging", &out.staging},
         {"--window", &out.window},
         {"--microphone", &out.microphone},
         {"--speaker", &out.speaker},
@@ -223,6 +230,7 @@ const char *const usage_text =
     "mikrobi_sim --server HOST:PORT --ca FILE (--credential-file FILE | --credential-env NAME)\n"
     "\n"
     "  --address NUMERIC      where HOST lives, loopback for localhost\n"
+    "  --staging              allow an approved staging server beyond this machine\n"
     "  --scenario FILE        steps to run, see host/app/scenario.hpp\n"
     "  --clip NAME=FILE       a 16 kHz WAV file that the scenario can speak, repeatable\n"
     "  --up-ms, --down-ms     acceptable frame durations, most preferred first (20,60)\n"
@@ -235,6 +243,52 @@ const char *const usage_text =
     "  --events               one JSON line per event on standard output\n"
     "  --window --speaker     SDL devices of an interactive build\n"
     "  --microphone           open the real microphone, nothing is recorded\n";
+
+const char *const output_text =
+    "\n"
+    "Standard output has one JSON object per line. `type` is ready, event or report.\n"
+    "\n"
+    "ready    elapsed_us: the first session is negotiated\n"
+    "event    at_us, name, turn, stream, value (zero where nothing is said here)\n"
+    "  online               value 1 if the server resumed the previous session\n"
+    "  offline              value: the last settled turn\n"
+    "  talk, finish         a press that starts a turn or ends its capture\n"
+    "  wake_scripted        an injected wake, never a detector result\n"
+    "  step_ignored         value: the number of a scenario step without effect\n"
+    "  listen_open          value: samples from before the opener\n"
+    "  listen_stop          the robot ended the upload, value: samples\n"
+    "  listen_closed        the server ended the upload, value: samples\n"
+    "  transcript, reply    a transcript came, a reply stream opened\n"
+    "  play                 the first block of a reply reached the device\n"
+    "  drained              the reply was played, value: samples\n"
+    "  turn_ok, turn_empty, turn_busy, turn_expired, turn_failed\n"
+    "                       the outcome of a turn, value: next, 0 idle, 1 listen, 2 sleep\n"
+    "  cancel, fence, mute  the robot ends a turn, mute value: samples played\n"
+    "  cancel_settled       the server confirmed that cancel\n"
+    "  peer_cancel          the server cancelled the turn\n"
+    "  speech_lost, retry_capture  the writer was too slow for the microphone\n"
+    "  open_withdrawn       an opener never left, so the session starts again\n"
+    "  error                a recoverable error of the server, value: retry_ms\n"
+    "  eyes_*               the expression changed: neutral, attention, listening, thinking,\n"
+    "                       buffering, speaking, sleeping, error. Sampled once per pass\n"
+    "\n"
+    "report   one at the end, counts over the whole run unless noted\n"
+    "  exit_code, elapsed_us\n"
+    "  steps_done, steps_ignored    scenario steps that ran, and those without effect\n"
+    "  sessions, resumed, disconnects\n"
+    "  uploads, packets_up, packets_down, transcripts, replies_sounded\n"
+    "  turns_completed              outcome ok only\n"
+    "  turns_empty, turns_busy, turns_expired, turns_failed   the other outcomes\n"
+    "  turns_broken                 ended by a loss, a limit or a cancel that no user asked for\n"
+    "  cancels, cancels_settled, peer_cancels, recoverable_errors\n"
+    "  scripted_wakes, detector_wakes   no detector is linked, so the second is always 0\n"
+    "  speech_lost, withdrawn_opens, transport_aborts, writer_overflows\n"
+    "  last_close_code              the last close code that the robot decided\n"
+    "  capture_gaps, underruns, played_samples\n"
+    "  played_digest                FNV-1a of the played PCM16, 16 hexadecimal digits\n"
+    "\n"
+    "exit     0 the scenario or the user ended the run, whatever became of its turns\n"
+    "         2 usage, 3 setup, 4 denied, 5 timed out, 6 a port did not close\n";
 
 std::string parse_options(const std::vector<std::string> &arguments, Options &out) {
     for (std::size_t i = 0; i < arguments.size(); ++i) {
@@ -265,15 +319,15 @@ std::string parse_options(const std::vector<std::string> &arguments, Options &ou
         return "--scenario is required without --window";
     }
     if (server_address(out).empty()) {
-        return "--server needs a loopback name or a numeric --address";
+        return "--server needs a loopback name or address, or --staging and a numeric --address";
     }
     return {};
 }
 
 std::string server_address(const Options &options) {
     const auto &chosen = options.address.empty() ? options.host : options.address;
-    if (numeric(chosen)) {
-        return chosen;
+    if (const auto reach = reach_of(chosen); reach != Reach::none) {
+        return reach == Reach::loopback || options.staging ? chosen : "";
     }
     constexpr std::string_view local = "localhost", below = ".localhost";
     const auto &host = options.host;

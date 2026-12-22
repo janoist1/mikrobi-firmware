@@ -11,7 +11,7 @@
 #include "events.hpp"
 #include "line.hpp"
 #include "media.hpp"
-#include "mikrobi/session/turn.hpp"
+#include "mikrobi/session/limits.hpp"
 #include "mikrobi/wss/client.hpp"
 
 namespace mikrobi::app {
@@ -57,12 +57,13 @@ class Link final : private wss::Session, private session::Speaker {
     void stop() noexcept;
     bool closed() const noexcept;
     // Lose the connection on purpose. The client reconnects on its own.
-    void drop() noexcept;
+    // Like the intents below: false if it had no effect.
+    bool drop() noexcept;
 
     // The talk button. Opens a turn, ends the capture or interrupts the reply.
-    void talk() noexcept;
-    void finish() noexcept;
-    void cancel() noexcept;
+    bool talk() noexcept;
+    bool finish() noexcept;
+    bool cancel() noexcept;
     // An injected wake. It never comes from a detector, whatever source the scenario names.
     bool wake(session::Detector source, bool greeting) noexcept;
 
@@ -77,6 +78,10 @@ class Link final : private wss::Session, private session::Speaker {
         std::uint32_t transcripts{}, scripted_wakes{}, withdrawn_opens{}, aborts{}, recoverable{};
         std::uint32_t speech_lost{}; // Captures that ended because the writer was too slow.
         std::uint32_t last_close{};  // The code of the last close that the robot decided.
+        // `completed` counts the outcome ok only. The others ended by turn_end as well.
+        std::uint32_t empty{}, busy{}, expired{}, failed{};
+        std::uint32_t broken{};  // Turns that ended without turn_end, unless the user wanted it.
+        std::uint32_t sounded{}; // Reply streams whose first block reached the device.
     };
     const Counts &counts() const noexcept { return counts_; }
     const wss::Counts &transport() const noexcept { return client_.counts(); }
@@ -90,8 +95,11 @@ class Link final : private wss::Session, private session::Speaker {
         std::string text;
     };
 
-    using Wish = std::variant<session::Start, session::Wake>;
-    enum class Pace : std::uint8_t { none, silence, sound }; // What the turn is waiting for.
+    using Opener = std::variant<session::Start, session::Wake>;
+    struct Wish {
+        Opener opener;
+        std::uint64_t mark{}; // Where speech starts, on the capture clock.
+    };
 
     // wss::Session
     bool random(std::uint8_t *out, std::size_t length) noexcept override;
@@ -139,13 +147,11 @@ class Link final : private wss::Session, private session::Speaker {
     void watch_transport() noexcept;
     void lose(std::uint64_t detected_us) noexcept;
     void settle_abort() noexcept;
-    bool offer(const Wish &wish) noexcept;
+    bool offer(const Opener &opener) noexcept;
     void offer_wanted() noexcept;
     void playback() noexcept;
     void open_capture() noexcept;
     void capture() noexcept;
-    static Pace pace_of(session::Phase phase) noexcept;
-    void watch_progress() noexcept;
     bool writable() const noexcept;
 
     const hal::MonotonicClock &clock_;
@@ -188,8 +194,9 @@ class Link final : private wss::Session, private session::Speaker {
     Upload packet_;
     std::optional<std::uint32_t> opening_; // An open capture that the turn has not taken yet.
     bool limit_ = false;
-    Pace pace_ = Pace::none;
-    std::uint64_t pace_us_ = 0;
+    session::Limits limits_;
+    std::uint32_t sounded_ = 0;   // The last reply stream that was heard.
+    std::uint32_t cancelled_ = 0; // The last turn that the robot cancelled.
     std::optional<std::uint64_t> stopping_us_;
 };
 

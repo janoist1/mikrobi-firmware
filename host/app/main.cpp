@@ -13,7 +13,7 @@
 #include "tls_network.hpp"
 
 // Standard output carries JSON lines only: `ready` once the first session is negotiated, `event`
-// lines on request and one `report` at the end. Every value is a number or a fixed name.
+// lines on request and one `report` at the end. app::output_text names them all.
 
 namespace {
 using namespace mikrobi;
@@ -89,6 +89,7 @@ void report(const app::Robot &robot, std::uint64_t elapsed_us, int code) {
         {"exit_code", static_cast<std::uint64_t>(code)},
         {"elapsed_us", elapsed_us},
         {"steps_done", robot.steps_done()},
+        {"steps_ignored", robot.steps_ignored()},
         {"sessions", link.sessions},
         {"resumed", link.resumed},
         {"disconnects", link.disconnects},
@@ -97,6 +98,12 @@ void report(const app::Robot &robot, std::uint64_t elapsed_us, int code) {
         {"packets_down", link.packets_down},
         {"transcripts", link.transcripts},
         {"turns_completed", link.completed},
+        {"turns_empty", link.empty},
+        {"turns_busy", link.busy},
+        {"turns_expired", link.expired},
+        {"turns_failed", link.failed},
+        {"turns_broken", link.broken},
+        {"replies_sounded", link.sounded},
         {"cancels", link.cancels},
         {"cancels_settled", link.settled_cancels},
         {"peer_cancels", link.peer_cancels},
@@ -111,13 +118,13 @@ void report(const app::Robot &robot, std::uint64_t elapsed_us, int code) {
         {"capture_gaps", media.gaps()},
         {"underruns", media.underruns()},
         {"played_samples", media.played().samples()},
-        {"played_digest", media.played().digest()},
     };
     std::printf("{\"type\":\"report\"");
     for (const auto &field : fields) {
         std::printf(",\"%s\":%" PRIu64, field.name, field.value);
     }
-    std::printf("}\n");
+    // As text, because many JSON readers round numbers above 2^53.
+    std::printf(",\"played_digest\":\"%016" PRIx64 "\"}\n", media.played().digest());
     std::fflush(stdout);
 }
 
@@ -242,6 +249,7 @@ int main(int argc, char **argv) {
     }
     if (options.help) {
         std::fputs(app::usage_text, stderr);
+        std::fputs(app::output_text, stderr);
         return success;
     }
     auto inputs = app::load_inputs(options);

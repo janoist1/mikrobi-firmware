@@ -14,11 +14,6 @@ using wire::Sender;
 namespace {
 constexpr std::uint64_t second_us = 1'000'000;
 constexpr std::uint64_t goodbye_us = second_us / 2;
-// PROTOCOL.md: at most 30 s of capture, 30 s to the first reply audio and 10 min per stream.
-// The capture ends early enough for the 200 ms that may still wait in the history.
-constexpr wire::Count capture_limit = 16'000 * 30 - 16'000 / 2;
-constexpr std::uint64_t reply_limit_us = 30 * second_us;
-constexpr std::uint64_t stream_limit_us = 600 * second_us;
 constexpr unsigned media_slots = 3;
 
 bool outputs(Phase phase) noexcept {
@@ -146,6 +141,9 @@ wss::Decision Link::message(bool binary, wss::Bytes bytes) noexcept {
     if (close_ && *close_) {
         decision_ = refuse(*close_);
     }
+    if (decision_.close_code != 0) {
+        counts_.last_close = decision_.close_code;
+    }
     close_.reset();
     return decision_;
 }
@@ -233,7 +231,7 @@ void Link::packet(wss::Bytes bytes, std::uint64_t at) noexcept {
 }
 
 void Link::turn_open(wss::Time, std::uint32_t turn, wss::OpenResult result) noexcept {
-    if (result == wss::OpenResult::withdrawn) {
+    if (result == wss::OpenResult::withdrawn && !abort_) { // Once, also for a wake and its upload.
         // Turn has consumed the ID, but the peer never saw it. Only a new session agrees again.
         ++counts_.withdrawn_opens;
         note("open_withdrawn", turn);
@@ -260,20 +258,6 @@ session::Count Link::mute(session::Tag output, session::Count reported) noexcept
     }
     note("mute", output.turn, output.stream, muted.played);
     return muted.played;
-}
-
-Link::Pace Link::pace_of(Phase phase) noexcept {
-    switch (phase) {
-    case Phase::idle:
-    case Phase::capture: // Limited by its samples.
-    case Phase::waiting: // Limited by Turn.
-        return Pace::none;
-    case Phase::playing:
-    case Phase::draining:
-        return Pace::sound;
-    default:
-        return Pace::silence;
-    }
 }
 
 // Transport.
@@ -328,13 +312,16 @@ void Link::poll() noexcept {
     playback();
     open_capture();
     capture();
-    watch_progress();
+    if (limits_.expired(turn_.state(), now())) {
+        abort_turn(session::Cause::timeout, now());
+    }
     flush();
     settle_abort();
 }
 
 std::uint64_t Link::next_due() const noexcept {
-    const auto turn = turn_.next_deadline().value_or(UINT64_MAX);
+    const auto turn = std::min(turn_.next_deadline().value_or(UINT64_MAX),
+                               limits_.next_deadline().value_or(UINT64_MAX));
     return queued_ ? now() : std::min(turn, client_.next_due());
 }
 
@@ -357,9 +344,11 @@ bool Link::closed() const noexcept {
     return stopping_us_ && (client_.state() == wss::State::off || denied());
 }
 
-void Link::drop() noexcept {
+bool Link::drop() noexcept {
+    const bool acts = online();
     lose(now());
     settle_abort();
+    return acts;
 }
 
 // Media.
@@ -375,8 +364,14 @@ void Link::playback() noexcept {
                    now());
         return;
     }
-    if (turn_.state().phase == Phase::buffering && media_.sounding()) {
-        step(session::Play{turn_.tag()});
+    if (media_.sounding() && sounded_ != turn_.tag().stream) {
+        // A short reply can be complete, and so draining, before its first block sounds.
+        sounded_ = turn_.tag().stream;
+        ++counts_.sounded;
+        note("play", turn_.tag().turn, sounded_);
+        if (turn_.state().phase == Phase::buffering) {
+            step(session::Play{turn_.tag()});
+        }
     }
     if (writable()) {
         if (const auto report = media_.report()) {
@@ -401,7 +396,7 @@ void Link::open_capture() noexcept {
 
 void Link::capture() noexcept {
     while (turn_.state().phase == Phase::capture && writable() && line_.media() < media_slots) {
-        if (!limit_ && media_.uploaded().samples >= capture_limit) {
+        if (!limit_ && media_.uploaded().samples >= session::Limits::capture_samples) {
             limit_ = true;
             media_.finish();
         }
@@ -420,31 +415,17 @@ void Link::capture() noexcept {
     }
 }
 
-// The server owns the reply deadline. This only ends a turn that nobody else will. The wait for
-// audio is one period, however many phases it passes through.
-void Link::watch_progress() noexcept {
-    const auto pace = pace_of(turn_.state().phase);
-    if (pace != pace_) {
-        pace_ = pace;
-        pace_us_ = now();
-    }
-    if (pace != Pace::none &&
-        now() - pace_us_ >= (pace == Pace::sound ? stream_limit_us : reply_limit_us)) {
-        abort_turn(session::Cause::timeout, now());
-    }
-}
-
 // Intents.
 
 // Turn takes a start only while idle, and a wake only with a free writer. During the short wait for
-// the settlement of a cancel the wish is kept with the tag of its observation and offered again,
-// with a fresh tail check.
-bool Link::offer(const Wish &wish) noexcept {
+// the settlement of a cancel the wish is kept with the tag of its observation and offered again.
+// Its mark stays at the press, so what was said while it waited is uploaded too.
+bool Link::offer(const Opener &opener) noexcept {
     const auto phase = turn_.state().phase;
     if (!online() || stopping_us_ || (phase != Phase::idle && phase != Phase::waiting)) {
         return false; // No voice barge-in: a wake during a turn has no effect.
     }
-    wanted_ = wish;
+    wanted_ = Wish{opener, media_.heard()};
     offer_wanted();
     flush();
     settle_abort();
@@ -456,19 +437,21 @@ void Link::offer_wanted() noexcept {
         return;
     }
     const auto wish = *std::exchange(wanted_, std::nullopt);
-    media_.arm(false);
+    media_.arm(wish.mark);
     resuming_ = false;
-    const auto result = std::visit([this](const auto &input) { return step(input); }, wish);
+    const auto result = std::visit([this](const auto &input) { return step(input); }, wish.opener);
     if (result == Result::retry) {
         wanted_ = wish;
     }
 }
 
-void Link::talk() noexcept {
+bool Link::talk() noexcept {
+    if (!online() || stopping_us_) {
+        return false;
+    }
     switch (turn_.state().phase) {
     case Phase::capture:
-        finish();
-        break;
+        return finish();
     case Phase::queued:
         if (resuming_) { // The user wants to speak now anyway. The next press takes it back.
             resuming_ = false;
@@ -476,34 +459,37 @@ void Link::talk() noexcept {
             step(session::Start{turn_.tag()});
             break;
         }
-        cancel();
-        break;
+        return cancel();
     case Phase::idle:
     case Phase::waiting:
         if (!wanted_) {
             note("talk");
-            offer(session::Start{turn_.tag()});
-            break;
+            return offer(session::Start{turn_.tag()});
         }
         [[fallthrough]]; // The second press takes the first one back.
     default:
-        cancel();
-        break;
+        return cancel();
     }
+    return true;
 }
 
-void Link::finish() noexcept {
-    if (turn_.state().phase == Phase::capture) {
-        note("finish", turn_.state().turn);
-        media_.finish();
+bool Link::finish() noexcept {
+    if (turn_.state().phase != Phase::capture) {
+        return false;
     }
+    note("finish", turn_.state().turn);
+    media_.finish();
+    return true;
 }
 
-void Link::cancel() noexcept {
+bool Link::cancel() noexcept {
+    const auto phase = turn_.state().phase;
+    const bool acts = wanted_ || (phase != Phase::idle && phase != Phase::waiting);
     wanted_.reset();
     abort_turn(session::Cause::button, now());
     flush();
     settle_abort();
+    return acts;
 }
 
 bool Link::wake(session::Detector source, bool greeting) noexcept {

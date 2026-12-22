@@ -3,6 +3,9 @@
 
 #include <algorithm>
 #include <cstring>
+#include <deque>
+#include <string>
+#include <utility>
 
 #include "buffer_pool.hpp"
 #include "mikrobi/hal/monotonic_clock.hpp"
@@ -20,6 +23,7 @@ class MemoryNetwork final : public hal::Network {
 
     bool refuse = false;             // Fail the next connects.
     bool blocked = false;            // The peer takes no bytes.
+    std::uint64_t down_us = 0;       // Latency on the way to the robot.
     std::uint32_t chunk = 1U << 20U; // Bytes per transfer.
     std::uint32_t unsent = 0;        // Of the frame on the wire, zero between frames.
     int connects = 0;
@@ -81,14 +85,20 @@ class MemoryNetwork final : public hal::Network {
         if (open_) {
             server_.step(now.us);
         }
-        if (auto *entry = receives_.pending(); entry && !server_.output.empty() && !broken_) {
-            const auto bytes = std::min(
-                {chunk, entry->buffer.bytes, static_cast<std::uint32_t>(server_.output.size())});
-            std::memcpy(receives_.data(*entry), server_.output.data(), bytes);
-            server_.output.erase(0, bytes);
+        if (!server_.output.empty()) {
+            air_.emplace_back(now.us + down_us, std::exchange(server_.output, {}));
+        }
+        for (; !air_.empty() && air_.front().first <= now.us; air_.pop_front()) {
+            landed_ += air_.front().second;
+        }
+        if (auto *entry = receives_.pending(); entry && !landed_.empty() && !broken_) {
+            const auto bytes =
+                std::min({chunk, entry->buffer.bytes, static_cast<std::uint32_t>(landed_.size())});
+            std::memcpy(receives_.data(*entry), landed_.data(), bytes);
+            landed_.erase(0, bytes);
             finish(receives_, *entry, hal::Status::ok, bytes);
         }
-        if (broken_ || (open_ && server_.closing && server_.output.empty())) {
+        if (broken_ || (open_ && server_.closing && air_.empty() && landed_.empty())) {
             fail(sends_);
             fail(receives_);
         }
@@ -121,6 +131,8 @@ class MemoryNetwork final : public hal::Network {
             server_.disconnected();
         }
         open_ = broken_ = false;
+        air_.clear();
+        landed_.clear();
     }
 
     SyntheticServer &server_;
@@ -133,6 +145,8 @@ class MemoryNetwork final : public hal::Network {
     host::OperationQueue<hal::Completion, Nothing> aborts_{admission_, nullptr, 1};
     std::uint64_t generation_ = 0;
     bool open_ = false;
+    std::deque<std::pair<std::uint64_t, std::string>> air_; // Under way, by arrival time.
+    std::string landed_;
     bool broken_ = false;
 };
 

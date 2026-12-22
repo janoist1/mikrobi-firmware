@@ -15,6 +15,7 @@ namespace mikrobi::app {
 // One line of a scenario file: a command and its arguments. Empty lines and # comments are skipped.
 //
 //   wait online|listening|thinking|playing|idle|offline|said [timeout_ms]   default 60000
+//                           playing: a reply was heard since the last start or wait
 //   sleep MS [JITTER_MS]    jitter comes from the seeded generator
 //   talk [CLIP]             press the talk button, then speak
 //   wake [CLIP]             inject a wake (never a detector result), then speak

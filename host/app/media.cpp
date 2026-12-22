@@ -14,6 +14,7 @@ constexpr auto up = opus::Direction::up;
 constexpr hal::BufferHandle first_playback_slot{1, audio::normal_loans};
 // The capture clock can trail real sound by the block being recorded and the one being delivered.
 constexpr std::uint64_t capture_lag = 2U * audio::capture_frames;
+constexpr std::uint64_t history_reach = 8000; // PROTOCOL.md: at most 500 ms before the opener.
 } // namespace
 
 Status PlaybackTap::play(hal::Request request, hal::AudioBlock block,
@@ -39,7 +40,7 @@ Media::Media(const hal::MonotonicClock &clock, audio::Input &input, audio::Outpu
              hal::SampleDuration tail) noexcept
     : clock_(clock), output_(output), capture_(pool_, clock, input),
       playback_(pool_, clock, output), tap_(playback_, pool_),
-      front_(vad_, {dsp::Source::native16}), history_(tail) {}
+      front_(vad_, {dsp::Source::native16}), history_(tail), tail_(tail.value) {}
 
 std::uint64_t Media::consumed() const noexcept {
     const auto written = playback_.counts().host_frames;
@@ -149,15 +150,27 @@ bool Media::closed() const noexcept {
     return closing_ && idle() && capture_.state() == audio::State::idle;
 }
 
-void Media::arm(bool resume) noexcept {
+void Media::arm(std::uint64_t mark) noexcept {
     close_upload();
-    resume_ = resume && playing_ != 0;
-    mark_ = front_.next().value;
+    resume_ = false;
+    mark_ = mark;
+}
+
+void Media::arm_resume() noexcept {
+    arm(heard());
+    resume_ = playing_ != 0;
 }
 
 std::optional<wire::Count> Media::open() noexcept {
     if (!codec_ || uploading_) {
         return std::nullopt;
+    }
+    if (!resume_) {
+        const auto now = heard();
+        mark_ = std::max({mark_, clean_, now - std::min(now, history_reach)});
+        if (audible_ || mark_ > now) {
+            return std::nullopt;
+        }
     }
     const auto generation = resume_ ? playing_ : generation_ + 1;
     const auto opening =
@@ -169,7 +182,7 @@ std::optional<wire::Count> Media::open() noexcept {
         generation_ = generation;
     }
     if (opening.status != CaptureStatus::ok || codec_->open(up, {generation}) != Status::ok) {
-        // The beginning is lost or still in the acoustic tail. Never splice: start over from now.
+        // A capture gap took the beginning. Never splice: start over from now.
         history_.fence({generation});
         resume_ = false;
         mark_ = front_.next().value;
@@ -285,7 +298,9 @@ Status Media::end(wire::MediaEnd boundary) noexcept { return playout_->end(strea
 void Media::silent() noexcept {
     if (audible_) {
         audible_ = false;
-        const auto status = history_.drain({playing_}, {front_.next().value + capture_lag});
+        const auto silence = heard() + capture_lag;
+        const auto status = history_.drain({playing_}, {silence});
+        clean_ = silence + tail_;
         MIKROBI_ENSURE(status == Status::ok);
     }
 }

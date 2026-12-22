@@ -53,6 +53,8 @@ class Robot {
     const Media &media() const noexcept { return media_; }
     Outcome outcome() const noexcept { return outcome_; }
     std::size_t steps_done() const noexcept { return step_; }
+    // Steps that could not do anything, such as a press without a session.
+    std::uint32_t steps_ignored() const noexcept { return ignored_; }
     Expression expression() const noexcept { return expression_; }
     // The next time that needs a poll without socket activity.
     std::uint64_t next_due() const noexcept;
@@ -60,6 +62,8 @@ class Robot {
   private:
     void run() noexcept;
     bool act(const Step &step) noexcept;
+    bool wait(const Step &step) noexcept;
+    bool press(const Step &step) noexcept;
     bool holds(Step::For condition) const noexcept;
     void show() noexcept;
     bool lost_speech() noexcept;
@@ -74,6 +78,8 @@ class Robot {
     std::minstd_rand random_;
 
     std::size_t step_ = 0;
+    std::uint32_t ignored_ = 0;
+    std::uint32_t replies_seen_ = 0; // Replies that an earlier step has accounted for.
     std::optional<std::uint64_t> step_end_us_;
     std::uint64_t next_audio_us_ = 0;
     Outcome outcome_ = Outcome::running;

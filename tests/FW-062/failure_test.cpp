@@ -93,6 +93,21 @@ TEST_CASE("cancelling an unseen opener starts a new session instead of reusing i
     CHECK(sim.server.violations == std::vector<std::string>{});
 }
 
+TEST_CASE("a wake withdrawn together with its upload counts as one withdrawal") {
+    VirtualSim sim(Setup{});
+    REQUIRE(sim.online());
+    sim.network.blocked = true;
+    REQUIRE(sim.robot->link().wake(session::Detector::button, false));
+    for (int i = 0; i < 3 && sim.robot->link().state().phase != Phase::capture; ++i) {
+        sim.robot->poll();
+    }
+    REQUIRE(sim.robot->link().state().phase == Phase::capture);
+    sim.robot->link().cancel();
+    CHECK(sim.robot->link().counts().withdrawn_opens == 1);
+    sim.network.blocked = false;
+    REQUIRE(sim.online());
+}
+
 TEST_CASE("a press that is taken back before the capture opens leaves no trace") {
     VirtualSim sim(Setup{});
     REQUIRE(sim.online());
@@ -143,6 +158,7 @@ TEST_CASE("a broken or fatal message ends the session, only a refusal denies the
         REQUIRE(sim.until([&] { return !sim.robot->link().online(); }, 100));
         sim.run(5000);
         CHECK(sim.server.trace.at(1) == item.close);
+        CHECK("close " + std::to_string(sim.robot->link().counts().last_close) == item.close);
         CHECK((sim.robot->outcome() == app::Outcome::denied) == item.denied);
         CHECK(sim.robot->link().online() == !item.denied);
         CHECK(sim.robot->link().counts().sessions == (item.denied ? 1 : 2));
@@ -162,6 +178,8 @@ TEST_CASE("speech lost behind a slow writer is shown and reported before the can
     sim.network.chunk = 1;
     REQUIRE(sim.until([&] { return sim.robot->link().counts().speech_lost == 1; }));
     CHECK(sim.robot->expression() == app::Expression::error);
+    CHECK(sim.saw("eyes_error"));
+    CHECK_FALSE(sim.saw("error")); // That name is an error of the server.
     sim.network.chunk = 1U << 20U;
     REQUIRE(sim.reaches(Phase::idle));
     const auto &trace = sim.server.trace;

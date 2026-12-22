@@ -50,8 +50,10 @@ TEST_CASE("options take durations in order of preference and limits at their edg
 }
 
 TEST_CASE("only loopback names and numeric addresses reach a socket") {
-    const auto address = [](const std::string &host, const std::string &given) {
+    const auto address = [](const std::string &host, const std::string &given,
+                            bool staging = false) {
         Options options;
+        options.staging = staging;
         options.host = host;
         options.address = given;
         return server_address(options);
@@ -64,6 +66,13 @@ TEST_CASE("only loopback names and numeric addresses reach a socket") {
     CHECK(address("notlocalhost", "").empty());
     CHECK(address(".localhost", "").empty());
     CHECK(address("localhost", "robot.test").empty());
+    CHECK(address("::1", "") == "::1");
+    CHECK(address("robot.test", "192.0.2.1").empty());
+    CHECK(address("192.0.2.1", "").empty());
+    CHECK(address("robot.test", "2001:db8::1").empty());
+    CHECK(address("robot.test", "128.0.0.1").empty());
+    CHECK(address("robot.test", "192.0.2.1", true) == "192.0.2.1");
+    CHECK(address("robot.test", "", true).empty()); // Still no resolver.
 }
 
 TEST_CASE("one credential source is required") {
