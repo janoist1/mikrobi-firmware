@@ -12,9 +12,9 @@ constexpr unsigned block = 240;
 constexpr unsigned hot_samples = 80 * samples_per_ms;
 constexpr unsigned report_interval_us = 200000;
 constexpr unsigned progress_window_us = 1000000;
-// Leave a pump tick and a transport tick before the local FEN-7 limit.
-constexpr unsigned abort_margin_us = 20000;
-constexpr unsigned abort_watchdog_us = 100000 - abort_margin_us;
+constexpr unsigned wake_margin_us = 20000;
+constexpr unsigned dispatch_margin_us = 10000;
+constexpr unsigned abort_watchdog_us = 100000 - wake_margin_us - dispatch_margin_us;
 } // namespace
 
 Playout::Playout(opus::Codec &codec, unsigned frame_ms, const hal::MonotonicClock &clock,
@@ -26,7 +26,7 @@ Playout::Playout(opus::Codec &codec, unsigned frame_ms, const hal::MonotonicCloc
     check();
 }
 
-Playout::~Playout() { MIKROBI_INVARIANT(!live() && loans_ == 0); }
+Playout::~Playout() { MIKROBI_INVARIANT(!live() && phase_ != Phase::stopping && !loans_); }
 
 unsigned Playout::prime_packets() const noexcept {
     const auto ms = frame_ / samples_per_ms;
@@ -40,7 +40,7 @@ Status Playout::begin(PlaybackStream stream) noexcept {
     if (stream.generation.value <= stream_.generation.value) {
         return Status::stale;
     }
-    if (live() || loans_ || codec_.depth(opus::Direction::up)) {
+    if (live() || phase_ == Phase::stopping || !pool_.idle() || codec_.depth(opus::Direction::up)) {
         return Status::busy;
     }
     const auto result = codec_.open(down, stream.generation);
@@ -55,7 +55,7 @@ Status Playout::begin(PlaybackStream stream) noexcept {
     phase_ = Phase::priming;
     goal_ = prime_packets();
     accepted_ = valid_ = submitted_ = played_ = head_ = 0;
-    padded_ = ended_ = sealed_ = false;
+    padded_ = ended_ = sealed_ = abort_transport_ = false;
     failure_ = Status::ok;
     initial_gaps_ = gaps_ = pool_.underruns();
     report_us_ = clock_.now().us;
@@ -121,6 +121,7 @@ void Playout::seal() noexcept {
             // A late media_end may follow the very last TX callback.
             // Let the port retire this generation before the drain report.
             if (!loans_) {
+                progress_us_ = clock_.now().us;
                 port_.poll();
             }
         }
@@ -151,23 +152,30 @@ Status Playout::cancel(PlaybackStream stream, hal::MonotonicTime detected) noexc
     if (!stream.id || !matches(stream)) {
         return Status::stale;
     }
+    MIKROBI_REQUIRE(detected.us <= clock_.now().us);
     if (live()) {
-        MIKROBI_REQUIRE(detected.us <= clock_.now().us);
-        phase_ = Phase::fenced;
+        phase_ = Phase::stopping;
         abort_us_ = detected.us;
         port_.cancel(stream.generation);
         codec_.cancel(down, stream.generation);
         decoded_.valid = {};
-        port_.poll();
         MIKROBI_ENSURE(!live() && codec_.depth(down) == 0);
-        check();
+        return poll();
     }
-    return loans_ && clock_.now().us - abort_us_ >= abort_watchdog_us ? Status::timed_out
-                                                                      : Status::ok;
+    // A crossed peer cancel can require a new write after local TX has stopped.
+    return abort_status(phase_ == Phase::stopping ? abort_us_ : detected.us);
+}
+
+Status Playout::abort_status(std::uint64_t detected_us) noexcept {
+    MIKROBI_REQUIRE(!live());
+    if (clock_.now().us - detected_us >= abort_watchdog_us) {
+        abort_transport_ = true;
+    }
+    return abort_transport_ ? Status::timed_out : Status::ok;
 }
 
 std::optional<wire::Cancelled> Playout::cancelled(PlaybackStream stream) const noexcept {
-    if (!matches(stream) || live() || loans_ || !stream.id) {
+    if (!matches(stream) || (phase_ != Phase::fenced && phase_ != Phase::drained)) {
         return std::nullopt;
     }
     return wire::Cancelled{stream.id, played_};
@@ -272,20 +280,26 @@ void Playout::observe_gaps() noexcept {
 }
 
 Status Playout::poll() noexcept {
-    if (!live() && !loans_) {
-        return Status::ok;
+    if (phase_ == Phase::stopping) {
+        port_.poll();
+        if (!loans_ && pool_.idle()) {
+            phase_ = Phase::fenced;
+        }
+        check();
+        // This wake still owes a deadline check even if it returned the last loan.
+        return abort_status(abort_us_);
     }
-    const auto pending = played_ < valid_ || padded_;
-    if (live() && pending && clock_.now().us - progress_us_ >= progress_window_us) {
-        return fail(Status::timed_out);
-    }
-    port_.poll();
-    const auto now = clock_.now().us;
     if (!live()) {
-        return loans_ && now - abort_us_ >= abort_watchdog_us ? Status::timed_out : Status::ok;
+        return abort_transport_ ? Status::timed_out : Status::ok;
     }
+    // The HAL delivers committed progress only from poll, without a timestamp.
+    port_.poll();
     if (failure_ != Status::ok) {
         return fail(failure_);
+    }
+    const auto pending = played_ < valid_ || padded_ || (sealed_ && !pool_.idle());
+    if (pending && clock_.now().us - progress_us_ >= progress_window_us) {
+        return fail(Status::timed_out);
     }
     observe_gaps();
     if (phase_ == Phase::priming && !ended_ && valid_ - played_ < goal_ * frame_) {
@@ -299,7 +313,7 @@ std::optional<Report> Playout::report() noexcept {
     if (!live()) {
         return std::nullopt;
     }
-    const bool drained = sealed_ && !loans_ && played_ == valid_;
+    const bool drained = sealed_ && !loans_ && played_ == valid_ && pool_.idle();
     const auto elapsed = clock_.now().us - report_us_;
     if (!drained && elapsed < report_interval_us) {
         return std::nullopt;

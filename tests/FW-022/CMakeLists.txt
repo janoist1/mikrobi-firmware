@@ -1,4 +1,4 @@
-add_executable(playout_test playout_test.cpp)
+add_executable(playout_test playout_test.cpp port_test.cpp)
 target_include_directories(playout_test SYSTEM PRIVATE "${repo}/third_party/doctest")
 target_include_directories(playout_test PRIVATE "${repo}/tests/FW-061")
 target_link_libraries(playout_test PRIVATE mikrobi::audio_playout host_audio platform_test_main)

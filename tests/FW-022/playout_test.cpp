@@ -30,12 +30,14 @@ struct HostPool final : PlaybackPool {
     explicit HostPool(const Clock &clock) : port(slots, clock, sink) {}
     Pool::Pcm &samples(hal::BufferHandle h) noexcept override { return slots.samples(h); }
     void seal() noexcept override { port.drain(); }
+    bool idle() const noexcept override { return port.state() == State::idle; }
     std::uint64_t underruns() const noexcept override { return port.counts().underruns; }
 };
 
 // The device can retain all DMA buffers through cancellation. Only poll
 // dispatches terminal prefixes. Replaying a returned event never frees a slot.
 struct Device final : hal::AudioPlayback, PlaybackPool {
+    explicit Device(const Clock &) {}
     struct Job {
         hal::Request request;
         hal::AudioBlock block;
@@ -57,6 +59,7 @@ struct Device final : hal::AudioPlayback, PlaybackPool {
         return pcm.at(h.slot - 4U);
     }
     void seal() noexcept override { ++seals; }
+    bool idle() const noexcept override { return size == 0; }
     std::uint64_t underruns() const noexcept override { return gaps; }
     Status play(hal::Request r, hal::AudioBlock block,
                 hal::Receiver<hal::PlayedAudio> receiver) noexcept override {
@@ -104,7 +107,7 @@ template <typename Output> struct Rig {
     unsigned accepted{};
 
     explicit Rig(unsigned ms = 20)
-        : frame(ms * 24), codec(storage, clock, clock, {ms, ms}), output(make_output()),
+        : frame(ms * 24), codec(storage, clock, clock, {ms, ms}), output(clock),
           player(codec, ms, clock, port(), output, {5, 4}) {
         opus::Capture signal{};
         for (unsigned i = 0; i < signal.size(); ++i) {
@@ -116,13 +119,6 @@ template <typename Output> struct Rig {
         REQUIRE(codec.step({}, encoded) == Status::ok);
         packet = encoded.packet;
         open(first);
-    }
-    Output make_output() {
-        if constexpr (std::is_same_v<Output, HostPool>) {
-            return HostPool(clock);
-        } else {
-            return Device{};
-        }
     }
     hal::AudioPlayback &port() {
         if constexpr (std::is_same_v<Output, HostPool>) {
@@ -485,23 +481,27 @@ TEST_CASE("stream fences reject crossed cancels and stale media on ID reuse") {
 }
 
 TEST_CASE("fence watchdog preserves margin and never recycles outstanding loans") {
-    Fake r;
-    r.push(2);
-    r.tick(0);
-    r.clock.time = 70000;
-    REQUIRE(r.player.cancel(first, {0}) == Status::ok);
-    r.tick(9999);
-    r.stop();
-    ++r.clock.time;
-    CHECK(r.player.poll() == Status::timed_out);
-    CHECK(r.player.begin(second) == Status::busy);
-    r.output.release = true;
-    while (r.output.size) {
-        static_cast<void>(r.player.poll());
+    for (const unsigned wake : {70000U, 90000U, 100000U}) {
+        Fake r;
+        r.output.limit = 1;
+        r.push(2);
+        r.tick(0);
+        r.clock.time = 60000;
+        REQUIRE(r.player.cancel(first, {0}) == Status::ok);
+        r.tick(9999);
+        r.stop();
+        r.output.release = wake != 70000;
+        r.clock.time = wake;
+        CHECK(r.player.poll() == Status::timed_out);
+        if (!r.output.release) {
+            CHECK(r.player.begin(second) == Status::busy);
+            r.output.release = true;
+        }
+        CHECK(r.player.poll() == Status::timed_out);
+        REQUIRE(r.player.cancelled(first));
+        r.open(second);
+        r.stop();
     }
-    REQUIRE(r.player.cancelled(first));
-    r.open(second);
-    r.stop();
 }
 
 TEST_CASE("a stalled TX gets the full progress window") {
@@ -513,9 +513,9 @@ TEST_CASE("a stalled TX gets the full progress window") {
     r.output.release = false;
     r.tick(999999);
     ++r.clock.time;
-    r.output.release = true;
     CHECK(r.player.poll() == Status::timed_out);
     CHECK(r.output.stops == 1);
+    r.output.release = true;
     while (r.output.size) {
         r.tick(0);
     }
