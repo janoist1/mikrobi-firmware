@@ -1,0 +1,6 @@
+add_executable(opus_test codec_test.cpp)
+target_include_directories(opus_test SYSTEM PRIVATE "${opus_repo}/third_party/doctest")
+target_include_directories(opus_test PRIVATE "${opus_repo}/tests/FW-061")
+target_link_libraries(opus_test PRIVATE mikrobi::opus opus_subset platform_test_main)
+include("${opus_repo}/third_party/doctest/doctest.cmake")
+doctest_discover_tests(opus_test TEST_PREFIX "opus::" PROPERTIES TIMEOUT 20)

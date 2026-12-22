@@ -140,6 +140,21 @@ class GatePolicyTest(unittest.TestCase):
                          {ROOT / component / "fixture.hpp" for component in (a, b)})
         self.assertEqual(allowed_headers(a / "core.cpp", headers, edges, transitive=True), headers)
 
+    def test_opus_headers_are_private_to_the_codec_implementation(self):
+        codec = Path("components/opus")
+        edges = {codec: set(), Path("components/other"): {codec}}
+        public = ROOT / "third_party/opus/include"
+        api = public / "opus.h"
+        closure = {api, public / "opus_types.h", public / "opus_defines.h"}
+        headers = closure | {public / "opus_custom.h", public.parent / "celt/arch.h"}
+        unit = codec / "codec.cpp"
+        self.assertEqual(allowed_headers(unit, headers, edges), {api})
+        self.assertEqual(allowed_headers(unit, headers, edges, transitive=True), closure)
+        self.assertFalse(allowed_headers(unit, headers - {api}, edges))
+        for path in (codec / "codec.hpp", Path("components/other/use.cpp")):
+            for transitive in (False, True):
+                self.assertFalse(allowed_headers(path, headers, edges, transitive=transitive))
+
     def test_c11_trigraphs_in_source_and_header(self):
         compiler = os.environ.get("CC", "clang")
         with tempfile.TemporaryDirectory() as temp:

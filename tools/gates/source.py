@@ -111,8 +111,12 @@ def allowed_headers(path, headers, edges, *, transitive=False):
         dependencies = edges[pending.pop()] - allowed
         allowed.update(dependencies)
         pending.extend(dependencies)
-    return {header for header in headers
-            if any(header.is_relative_to(ROOT / component) for component in allowed)}
+    result = {header for header in headers
+              if any(header.is_relative_to(ROOT / component) for component in allowed)}
+    if path == Path("components/opus/codec.cpp"):
+        names = ("opus.h", "opus_types.h", "opus_defines.h") if transitive else ("opus.h",)
+        result.update(headers & {ROOT / "third_party/opus/include" / name for name in names})
+    return result
 
 
 def static_inputs():
@@ -447,6 +451,7 @@ def analysis(database, preset):
     targets = target_sources(database)
     headers = {ROOT / s.path for s in sources if s.category == "portable"
                and s.path.suffix.lower() not in TUS}
+    headers.update(ROOT / path for path in vendor if path.parent == Path("third_party/opus/include"))
     edges = portable_edges()
     compilers = {var: selected_compiler(os.environ[var]) for var in ("CC", "CXX")}
     tidy = [TOOL_BIN / "clang-tidy", f"--config-file={ROOT / '.clang-tidy'}", "--warnings-as-errors=*"]

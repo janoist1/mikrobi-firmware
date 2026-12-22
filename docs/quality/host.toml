@@ -17,6 +17,7 @@ sdk = []
 "components/dsp" = ["components/contract", "components/hal"]
 "components/gate_smoke" = []
 "components/hal" = []
+"components/opus" = ["components/contract", "components/hal"]
 "components/resources" = ["components/contract", "components/hal"]
 "components/store" = ["components/contract", "components/hal"]
 "components/ui/boot" = ["components/contract", "components/hal"]
@@ -121,3 +122,15 @@ digest_list = "third_party/mbedtls/SHA256SUMS"
 [vendor.mbedtls.files]
 "third_party/mbedtls/LICENSE" = "9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b"
 "third_party/mbedtls/SHA256SUMS" = "fe6cd11bc34c1e695b80b1f34911ee10a1ca44d9fd16997127d4739c46e96eb2"
+
+[vendor.libopus]
+version = "1.6.1"
+url = "https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz"
+sha256 = "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1"
+license = "BSD-3-Clause"
+notice = "third_party/opus/COPYING"
+task = "FW-019"
+digest_list = "third_party/opus/SHA256SUMS"
+[vendor.libopus.files]
+"third_party/opus/COPYING" = "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551"
+"third_party/opus/SHA256SUMS" = "3e7a97773588e662681f48c23af062c312d26d5cd988f78ab3d68680b8486fa5"

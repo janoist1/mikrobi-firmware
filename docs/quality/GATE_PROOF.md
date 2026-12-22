@@ -70,6 +70,7 @@ A vendor entry may name a `digest_list`, a `sha256sum` file inside the vendor di
 | Digest list | `test_vendor_digest_list_is_pinned_and_covers_each_file` accepts a matching list. It rejects a list whose own digest differs, a changed listed file, a duplicate record, a path containing `..` and a malformed record. |
 | Digest list approval | `test_vendor_digest_list_is_approved_before_it_is_read` refuses an unpinned list without opening it. It also refuses pinned lists outside `third_party/`, through `..` or a link, and anything that is no regular file. |
 | Vendor source list | `test_vendor_sources_match_the_digest_list_exactly` configures a fixture. The compiled files come from the digest list. A planted or missing C file fails the configuration. |
+| FW-019 private Opus headers | The compile gate rejected the pinned `opus.h`. `test_opus_headers_are_private_to_the_codec_implementation` failed before the fix. Only `components/opus/codec.cpp` can include that approved header directly. Its two pinned transitive headers pass dependency resolution. Other vendor files, unregistered headers, public headers and consumers remain excluded. |
 | Vendor compile commands | `test_vendor_compile_commands_are_audited` accepts pinned units with the preset flags. It rejects a missing, planted or duplicate unit, missing or disabled sanitizer flags, an ignore list, a response or configuration file, `-Xclang`, `-Xarch` and another compiler. In the real build, removing `-fsanitize` from the vendor target failed the audit. |
 
 ## Open items

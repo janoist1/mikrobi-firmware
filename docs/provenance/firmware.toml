@@ -1388,8 +1388,9 @@ verification_step = "Obtain the exact standalone source release and its LICENSE,
 
 [[component]]
 id = "libopus"
-source = "/opt/homebrew/Cellar/opus/1.6.1"
+source = "Xiph.Org release opus-1.6.1.tar.gz (fixed-point subset vendored by FW-019)"
 version = "1.6.1"
+sha256 = "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1"
 owner = "Xiph.Org, Skype Limited, Octasic and contributors listed in COPYING"
 license = "BSD-3-Clause"
 host_use = "allowed"
@@ -1399,7 +1400,7 @@ notice = "Keep copyright, license conditions and disclaimer in source and binary
 disposition = "use"
 replacement = "Qualify another cleared libopus pin on both targets with the existing Opus wire codec."
 tasks = ["FW-019","FW-022","FW-048","FW-063"]
-evidence = ["/opt/homebrew/Cellar/opus/1.6.1/.brew/opus.rb:4-7","/opt/homebrew/Cellar/opus/1.6.1/COPYING:1-42"]
+evidence = ["third_party/opus/SHA256SUMS:1-176","third_party/opus/COPYING:1-44","components/opus/CMakeLists.txt:1-30"]
 approval = "owner-approved"
 verified = true
 verification_step = "FW-019 verifies the source archive, selected build options and host/target parity. The owner checks the patent grants referenced in COPYING for product distribution."

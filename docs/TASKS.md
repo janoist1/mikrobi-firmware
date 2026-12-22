@@ -258,6 +258,8 @@ Build a portable async WSS owner with keepalive, hello deadline, one ordered wri
 
 **Own** `components/opus/`
 
+**Status** Implemented in W1, see [evidence](evidence/FW-019.md).
+
 Use the portable audio HAL for bounded encode and decode, VBR cap, reset and priority by playout occupancy. Instrument codec CPU, age, bursts and stack.
 
 - **Accept** 20/60 ms profiles round-trip at exact directional counts, optional 40 ms measured. Steady state allocates nothing per frame. Invalid packets leave epoch clean.

@@ -262,7 +262,21 @@
     "wire::exclusive boundaries survive rejected media and late reports",
     "wire::all frozen v1 outcomes in both directions",
     "wire::stream identifiers and sequence never roll over",
-    "wire::directional binding matches schema v1"
+    "wire::directional binding matches schema v1",
+    "opus::directional fixed point goldens cover Audio and VoIP",
+    "opus::VBR respects the negotiated ceiling under load",
+    "opus::bad profiles and PCM extents never claim a frame",
+    "opus::short upload pads only the suffix and seals the stream",
+    "opus::padded download waits for the exclusive end and trims playback",
+    "opus::bad padded boundaries and trailing packets retire download",
+    "opus::malformed packets purge only the live decoder epoch",
+    "opus::TOC only and multi frame packets obey total duration",
+    "opus::bounded queues preserve FIFO through flood and wrap",
+    "opus::priority switches at forty milliseconds and meters both lanes",
+    "opus::crossed cancels fence held work and leave newer generations alone",
+    "opus::independent owners copy inputs and release storage on destruction",
+    "opus::full download still validates media and fences without wrap",
+    "opus::steady encode decode and reopen allocate nothing"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",
@@ -276,7 +290,8 @@
     "platform_test": "platform::",
     "socket_test": "socket::",
     "harness_test": "harness::",
-    "tests/FW-018/wire_test": "wire::"
+    "tests/FW-018/wire_test": "wire::",
+    "tests/FW-019/opus_test": "opus::"
   },
   "host-debug": [],
   "host-tsan": [],
