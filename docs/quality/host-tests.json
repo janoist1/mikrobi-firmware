@@ -297,12 +297,19 @@
     "wss::full controls abort and peer ping precedes queued media",
     "wss::reconnect discards partial frames and clears the upgrade slot",
     "wss::a simultaneous failed write cannot hide a peer denial",
-    "wss::late wakes retire TLS upgrade hello media and pong inside limits",
     "wss::urgent triggers preserve the asynchronous abort fence",
     "wss::delivery before a trigger wins when HAL poll returns late",
     "wss::cancel preserves a healthy committed write and purges the queue",
     "wss::urgent behind session control prevents pong preemption",
-    "wss::a fenced media prefix cannot send its uncommitted suffix"
+    "wss::full TLS upgrade hello media and pong windows precede fresh retirement",
+    "wss::cancel withdraws staged turn data before any socket byte",
+    "wss::a timely abort completion survives late drain processing",
+    "wss::unparseable retry delays recover on normal jitter",
+    "wss::cancelled has one second from the completed cancel write",
+    "wss::an unresolved turn loan is fenced before it can transmit",
+    "wss::a committed prefix still respects the original abort tier",
+    "wss::TLS and upgrade each grant the last microsecond",
+    "wss::pong window starts when the complete ping is written"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",

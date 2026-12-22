@@ -94,15 +94,20 @@ TEST_CASE("crossed cancels purge turn data and preserve original budget") {
     CHECK(r.take(1, "cancel"));
     CHECK(r.take(1, "reply"));
     CHECK(r.peer.output.empty());
+    CHECK(c.next_due() == 1'000'000);
+    r.peer.input = packet(129, "cancelled");
+    r.pump();
+    CHECK(c.next_due() == 20'000'000);
     CHECK(c.enqueue(id, Kind::media, "new", 2) == Status::ok);
     r.peer.blocked = true;
     r.pump();
     r.step(70'000);
-    REQUIRE(c.enqueue(id, Kind::cancelled, "stop", 2, 0) == Status::ok);
-    CHECK(c.next_due() == 85'000);
+    CHECK(c.enqueue(id, Kind::cancelled, "stop", 2, 0) == Status::cancelled);
+    CHECK(r.peer.retired == id);
+    r.peer.blocked = false;
     r.step(20'000);
     CHECK(r.peer.retired == id);
-    CHECK(r.peer.closing.deadline.at.us == 95'000);
+    CHECK(r.peer.closing.deadline.at.us == 100'000);
     CHECK(r.peer.aborts == 1);
     CHECK(c.counts().abort_failures == 0);
 }
@@ -123,7 +128,7 @@ TEST_CASE("idle ping requires a matching timely pong even with traffic") {
         challenge += static_cast<char>(r.peer.output[i] ^ r.peer.output[i + 4]);
     }
     CHECK(r.take(9, challenge));
-    r.step(9'984'999);
+    r.step(9'999'999);
     r.peer.input = packet(138, challenge);
     r.pump();
     r.step(20'000'000);
@@ -132,7 +137,7 @@ TEST_CASE("idle ping requires a matching timely pong even with traffic") {
     for (std::size_t i = 2; i < 6; ++i) {
         challenge[i - 2] = static_cast<char>(r.peer.output[i] ^ r.peer.output[i + 4]);
     }
-    r.step(9'984'999);
+    r.step(9'999'999);
     CHECK(r.client.state() == State::ready);
     r.peer.input = packet(138, challenge);
     r.step(1);
@@ -168,10 +173,10 @@ TEST_CASE("peer cancel fences before the writer selects another frame") {
     CHECK(r.peer.output.empty());
     CHECK(c.enqueue(id, Kind::control, "late", 1) == Status::stale);
     r.peer.blocked = true;
-    r.step(80'000);
+    r.step(75'000);
     REQUIRE(c.enqueue(id, Kind::cancelled, "reply", 1, 0) == Status::ok);
     r.pump();
-    CHECK(r.peer.tx.request.deadline.at.us == 85'000);
+    CHECK(r.peer.tx.request.deadline.at.us == 80'000);
     r.step(4'999);
     CHECK(c.state() == State::ready);
     r.step(1);
@@ -205,9 +210,14 @@ TEST_CASE("cancel preserves a healthy committed write and purges the queue") {
     auto id = c.generation();
     REQUIRE(c.enqueue(id, Kind::media, "committed", 1) == Status::ok);
     REQUIRE(c.enqueue(id, Kind::media, "purge", 1) == Status::ok);
-    r.pump(1);
+    r.peer.chunk = 1;
+    r.pump(2);
+    REQUIRE(r.peer.output.size() == 1);
     REQUIRE(c.enqueue(id, Kind::cancel, "cancel", 1, 0) == Status::ok);
-    CHECK(c.next_due() < 100'000);
+    CHECK(c.next_due() == 80'000);
+    r.pump(1);
+    CHECK(r.peer.output.size() == 2);
+    r.peer.chunk = send_capacity;
     CHECK(c.enqueue(id, Kind::media, "late", 1) == Status::stale);
     r.step(1'000);
     CHECK(c.state() == State::ready);
@@ -215,7 +225,7 @@ TEST_CASE("cancel preserves a healthy committed write and purges the queue") {
     CHECK(r.take(2, "committed"));
     CHECK(r.take(1, "cancel"));
     CHECK(r.peer.output.empty());
-    CHECK(c.next_due() == 20'001'000);
+    CHECK(c.next_due() == 1'001'000);
 }
 
 TEST_CASE("urgent behind session control prevents pong preemption") {
@@ -232,18 +242,57 @@ TEST_CASE("urgent behind session control prevents pong preemption") {
     CHECK(r.take(10, "probe"));
 }
 
-TEST_CASE("a fenced media prefix cannot send its uncommitted suffix") {
+TEST_CASE("cancel withdraws staged turn data before any socket byte") {
+    Robot r;
+    r.ready();
+    auto &c = r.client;
+    auto id = c.generation();
+    REQUIRE(c.enqueue(id, Kind::media, "audio", 1) == Status::ok);
+    r.pump(1);
+    REQUIRE(r.peer.output.empty());
+    REQUIRE(c.enqueue(id, Kind::cancel, "cancel", 1, 0) == Status::ok);
+    r.step(1'000);
+    CHECK(r.take(1, "cancel"));
+    CHECK(r.peer.output.empty());
+    CHECK(c.state() == State::ready);
+    CHECK(r.peer.aborts == 0);
+}
+
+TEST_CASE("an unresolved turn loan is fenced before it can transmit") {
+    Robot r;
+    r.ready();
+    auto &c = r.client;
+    auto id = c.generation();
+    r.peer.blocked = true;
+    REQUIRE(c.enqueue(id, Kind::control, "turn", 1) == Status::ok);
+    r.pump();
+    REQUIRE(r.peer.pool.loaned(r.peer.pool.buffer(0).handle));
+    CHECK(c.enqueue(id, Kind::cancel, "cancel", 1, 0) == Status::cancelled);
+    CHECK(r.peer.retired == id);
+    r.peer.blocked = false;
+    r.pump();
+    CHECK(r.peer.output.empty());
+    CHECK(c.state() == State::waiting);
+    CHECK(r.peer.aborts == 1);
+    CHECK(c.counts().abort_failures == 0);
+}
+
+TEST_CASE("a committed prefix still respects the original abort tier") {
     Robot r;
     r.ready();
     auto &c = r.client;
     auto id = c.generation();
     r.peer.chunk = 1;
     REQUIRE(c.enqueue(id, Kind::media, "audio", 1) == Status::ok);
-    r.pump(1);
+    r.pump(2);
+    REQUIRE(r.peer.output.size() == 1);
+    r.peer.blocked = true;
+    r.step(50'000);
     REQUIRE(c.enqueue(id, Kind::cancel, "cancel", 1, 0) == Status::ok);
-    r.step(1'000);
-    CHECK(r.peer.output.size() == 1);
-    CHECK(c.state() == State::waiting);
-    CHECK(r.peer.aborts == 1);
-    CHECK(c.counts().abort_failures == 0);
+    CHECK(c.next_due() == 80'000);
+    r.step(29'999);
+    CHECK(c.state() == State::ready);
+    r.step(1);
+    CHECK(r.peer.retired == id);
+    CHECK(r.peer.closing.deadline.at.us == 100'000);
 }

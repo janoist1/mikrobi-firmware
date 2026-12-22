@@ -191,7 +191,8 @@ void Client::dispatch(detail::Frame event) noexcept {
         std::copy(event.data.begin(), event.data.end(), pong_.begin());
         break;
     case Opcode::pong:
-        if (event.data == Bytes(challenge_.data(), challenge_.size())) {
+        if (reading_.observed < pong_due_ &&
+            event.data == Bytes(challenge_.data(), challenge_.size())) {
             pong_due_ = 0;
         }
         break;
@@ -212,7 +213,7 @@ void Client::message(bool binary, Bytes bytes) noexcept {
         close(1002, State::denied);
         return;
     }
-    const auto received = clock_.now().us;
+    const auto received = reading_.observed;
     const auto decision = session_.message(binary, bytes);
     if (decision.action == Action::deny || decision.action == Action::retry) {
         close(decision.close_code, decision.action == Action::deny ? State::denied : State::waiting,
@@ -220,6 +221,9 @@ void Client::message(bool binary, Bytes bytes) noexcept {
         return;
     }
     if (state_ == State::ready && decision.action == Action::accept) {
+        if (received < ack_due_ && decision.acknowledged_turn == awaiting_turn_) {
+            ack_due_ = awaiting_turn_ = 0;
+        }
         if (decision.fence_turn && cancel_turn(decision.fence_turn, received) == hal::Status::ok &&
             !reply_due_) {
             reply_due_ = detail::plus(received, detail::abort_budget);
@@ -229,10 +233,6 @@ void Client::message(bool binary, Bytes bytes) noexcept {
     if (state_ != State::hello || decision.action != Action::confirmed ||
         decision.payload_cap < 512 || decision.payload_cap > 1275) {
         close(1002, State::denied);
-        return;
-    }
-    if (clock_.now().us >= phase_due_) {
-        retire(State::waiting, clock_.now().us);
         return;
     }
     packet_cap_ = 16U + decision.payload_cap;

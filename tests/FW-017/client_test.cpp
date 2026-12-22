@@ -89,8 +89,8 @@ TEST_CASE("hello and TLS deadlines restore handshake power at equality") {
     r.step(2'000'000);
     r.peer.input = upgrade;
     r.pump();
-    CHECK(r.client.next_due() == 6'985'000);
-    r.step(4'984'999);
+    CHECK(r.client.next_due() == 7'000'000);
+    r.step(4'999'999);
     CHECK(r.app.power);
     r.peer.input = packet(129, ack);
     r.step(1);
@@ -130,8 +130,8 @@ TEST_CASE("media deadline survives prefix writes and expires at 250 ms") {
     REQUIRE(c.enqueue(c.generation(), Kind::media, "audio", 1) == Status::ok);
     r.pump(2);
     r.peer.blocked = true;
-    r.step(234'999);
-    CHECK(r.peer.tx.request.deadline.at.us == 235'000);
+    r.step(249'999);
+    CHECK(r.peer.tx.request.deadline.at.us == 250'000);
     CHECK(c.state() == State::ready);
     r.step(1);
     CHECK(c.state() == State::waiting);
@@ -153,7 +153,7 @@ TEST_CASE("abort fences immediately and drains late loans before reuse") {
     c.abort(id, 50'000);
     CHECK(r.peer.aborts == 1);
     CHECK(r.peer.retired == id);
-    CHECK(r.peer.closing.deadline.at.us == 95'000);
+    CHECK(r.peer.closing.deadline.at.us == 100'000);
     CHECK(r.peer.pool.loaned(old.buffer.handle));
     r.step(2'000'000);
     CHECK(c.state() == State::draining);
@@ -165,7 +165,9 @@ TEST_CASE("abort fences immediately and drains late loans before reuse") {
     r.ready();
     CHECK(c.generation() > id);
     REQUIRE(c.enqueue(c.generation(), Kind::media, "new", 1) == Status::ok);
-    r.pump(1);
+    r.peer.blocked = true;
+    r.pump(2);
+    r.peer.blocked = false;
     old.receiver.notify(old.receiver.context,
                         {{old.request.operation, Status::io_error}, old.buffer.handle, 0});
     c.abort(id, 0);
@@ -294,66 +296,79 @@ TEST_CASE("a simultaneous failed write cannot hide a peer denial") {
 }
 
 namespace {
-// Oversleep the advertised trigger. The actual fence must still have time
-// to complete in the original window, even if it takes another poll.
+// A window grants the peer its last microsecond. A late timeout wake starts
+// a new local abort budget, even if the original deadline is already past.
+void expire_window(Robot &r, Time end) {
+    const auto &c = r.client;
+    CHECK(c.next_due() == end);
+    r.step(end - r.peer.clock.now().us - 1);
+    CHECK(r.peer.aborts == 0);
+    r.peer.hold_fence = true;
+    r.step(5'001);
+    CHECK(c.state() == State::draining);
+    CHECK(r.peer.aborts == 1);
+    CHECK(r.peer.closing.deadline.at.us == end + 105'000);
+    CHECK(c.next_due() == end + 85'000);
+    r.peer.hold_fence = false;
+    r.step(94'000);
+    CHECK(c.counts().abort_failures == 0);
+    CHECK(c.state() == State::waiting);
+    CHECK(c.next_due() == c.retry_at());
+}
+
 void late_wake(Robot &r, Time hard_limit) {
     const auto &c = r.client;
-    const auto now = r.peer.clock.now().us;
     const auto due = c.next_due();
-    REQUIRE(due >= now);
-    REQUIRE(due <= hard_limit);
+    REQUIRE(due == hard_limit - 20'000);
     r.peer.hold_fence = true;
-    r.step(due - now + 5'000);
-    CHECK(r.peer.clock.now().us < hard_limit);
+    r.step(due - r.peer.clock.now().us + 19'000);
     CHECK(r.peer.aborts == 1);
     CHECK(r.peer.retired == c.generation());
     CHECK(c.state() == State::draining);
-    CHECK(r.peer.closing.deadline.at.us > r.peer.clock.now().us);
-    CHECK(r.peer.closing.deadline.at.us < hard_limit);
+    CHECK(r.peer.closing.deadline.at.us == hard_limit);
     r.peer.hold_fence = false;
-    r.step(1'000);
+    r.step(999);
     CHECK(c.state() == State::waiting);
     CHECK(c.counts().abort_failures == 0);
-    CHECK(r.peer.clock.now().us < hard_limit);
-    CHECK(c.next_due() == c.retry_at());
+    CHECK(r.peer.clock.now().us == hard_limit - 1);
 }
 } // namespace
 
-TEST_CASE("late wakes retire TLS upgrade hello media and pong inside limits") {
+TEST_CASE("full TLS upgrade hello media and pong windows precede fresh retirement") {
     Robot tls;
     CHECK(tls.client.next_due() == UINT64_MAX);
     tls.peer.stalled_connect = true;
     tls.begin();
-    CHECK(tls.client.next_due() == tls.peer.opening.deadline.at.us);
-    late_wake(tls, 10'000'000);
+    CHECK(tls.peer.opening.deadline.at.us == 10'000'000);
+    expire_window(tls, 10'000'000);
 
     Robot http;
     http.begin();
-    CHECK(http.client.next_due() == http.peer.rx.request.deadline.at.us);
-    late_wake(http, 10'000'000);
+    CHECK(http.peer.rx.request.deadline.at.us == 10'000'000);
+    expire_window(http, 10'000'000);
 
     Robot hello;
     hello.begin();
     hello.step(800'000);
     hello.peer.input = upgrade;
     hello.pump();
-    CHECK(hello.client.next_due() == hello.peer.rx.request.deadline.at.us);
-    late_wake(hello, 5'800'000);
+    CHECK(hello.peer.rx.request.deadline.at.us == 5'800'000);
+    expire_window(hello, 5'800'000);
 
     Robot media;
     media.ready();
     media.peer.blocked = true;
     REQUIRE(media.client.enqueue(media.client.generation(), Kind::media, "audio", 1) == Status::ok);
     media.pump();
-    CHECK(media.client.next_due() == media.peer.tx.request.deadline.at.us);
-    late_wake(media, 250'000);
+    CHECK(media.peer.tx.request.deadline.at.us == 250'000);
+    expire_window(media, 250'000);
 
     Robot pong;
     pong.ready();
     CHECK(pong.client.next_due() == 20'000'000);
     pong.step(20'000'000);
     REQUIRE(pong.peer.output.size() == 10);
-    late_wake(pong, 30'000'000);
+    expire_window(pong, 30'000'000);
 }
 
 TEST_CASE("urgent triggers preserve the asynchronous abort fence") {
@@ -388,9 +403,11 @@ TEST_CASE("delivery before a trigger wins when HAL poll returns late") {
     write.ready();
     auto id = write.client.generation();
     REQUIRE(write.client.enqueue(id, Kind::media, "audio", 1) == Status::ok);
-    write.pump(1);
+    write.peer.blocked = true;
+    write.pump(2);
+    write.peer.blocked = false;
     write.peer.after_delivery = 2'000;
-    write.step(write.client.next_due() - 1);
+    write.step(249'999);
     CHECK(write.client.state() == State::ready);
     CHECK(write.take(2, "audio"));
 
@@ -398,8 +415,8 @@ TEST_CASE("delivery before a trigger wins when HAL poll returns late") {
     policy.ready();
     REQUIRE(policy.client.enqueue(policy.client.generation(), Kind::media, "audio", 1) ==
             Status::ok);
-    policy.pump(1);
     policy.peer.blocked = true;
+    policy.pump(2);
     policy.peer.input = packet(136, "\x03\xf0");
     policy.peer.after_delivery = 2'000;
     policy.step(policy.client.next_due() - 1);
@@ -412,7 +429,7 @@ TEST_CASE("delivery before a trigger wins when HAL poll returns late") {
     hello.pump();
     hello.peer.input = packet(129, ack);
     hello.peer.after_delivery = 2'000;
-    hello.step(hello.client.next_due() - 1);
+    hello.step(4'999'999);
     CHECK(hello.client.state() == State::ready);
 
     Robot pong;
@@ -425,6 +442,97 @@ TEST_CASE("delivery before a trigger wins when HAL poll returns late") {
     }
     pong.peer.input = packet(138, challenge);
     pong.peer.after_delivery = 2'000;
-    pong.step(pong.client.next_due() - pong.peer.clock.now().us - 1);
+    pong.step(9'999'999);
     CHECK(pong.client.state() == State::ready);
+}
+
+TEST_CASE("a timely abort completion survives late drain processing") {
+    Robot r;
+    r.ready();
+    r.client.abort(r.client.generation(), 0);
+    r.peer.after_fence = 10'000;
+    r.step(94'000);
+    CHECK(r.peer.clock.now().us == 104'000);
+    CHECK(r.client.state() == State::waiting);
+    CHECK(r.client.counts().abort_failures == 0);
+}
+
+TEST_CASE("unparseable retry delays recover on normal jitter") {
+    for (auto value :
+         {"Fri, 01 Jan 2027 00:00:00 GMT", "12oops", "", "999999999999999999999999999"}) {
+        Robot r;
+        r.begin();
+        r.peer.input = std::string("HTTP/1.1 503 Busy\r\nRetry-After: ") + value + "\r\n\r\n";
+        r.pump();
+        REQUIRE(r.client.state() == State::waiting);
+        const auto due = r.client.next_due();
+        CHECK(due >= 500'000);
+        CHECK(due <= 1'000'000);
+        r.step(due - 1);
+        CHECK(r.peer.connects == 1);
+        r.step(1);
+        CHECK(r.peer.connects == 2);
+        r.ready();
+    }
+}
+
+TEST_CASE("cancelled has one second from the completed cancel write") {
+    for (bool answer : {false, true}) {
+        Robot r;
+        r.ready();
+        auto &c = r.client;
+        r.peer.chunk = 1;
+        REQUIRE(c.enqueue(c.generation(), Kind::cancel, "cancel", 1, 0) == Status::ok);
+        r.pump(2);
+        r.peer.chunk = send_capacity;
+        r.peer.after_delivery = 5'000;
+        r.step(60'000);
+        CHECK(r.take(1, "cancel"));
+        CHECK(c.next_due() == 1'060'000);
+        r.peer.input = packet(129, "other");
+        r.step(994'999);
+        CHECK(c.state() == State::ready);
+        CHECK(c.next_due() == 1'060'000);
+        if (answer) {
+            r.peer.input = packet(129, "cancelled");
+            r.peer.after_delivery = 5'001;
+            r.pump();
+            CHECK(c.state() == State::ready);
+            CHECK(r.peer.aborts == 0);
+        } else {
+            r.step(5'001);
+            CHECK(c.state() == State::waiting);
+            CHECK(r.peer.closing.deadline.at.us == 1'165'000);
+        }
+    }
+}
+
+TEST_CASE("TLS and upgrade each grant the last microsecond") {
+    Robot r;
+    r.peer.stalled_connect = true;
+    r.begin();
+    r.peer.stalled_connect = false;
+    r.peer.after_delivery = 5'001;
+    r.step(9'999'999);
+    REQUIRE(r.client.state() == State::upgrading);
+    CHECK(r.client.next_due() == 19'999'999);
+    r.peer.input = upgrade;
+    r.peer.after_delivery = 5'001;
+    r.step(9'994'998);
+    CHECK(r.client.state() == State::hello);
+    CHECK(r.client.next_due() == 24'999'998);
+}
+
+TEST_CASE("pong window starts when the complete ping is written") {
+    Robot r;
+    r.ready();
+    r.peer.blocked = true;
+    r.step(20'000'000);
+    r.peer.blocked = false;
+    r.step(200'000);
+    CHECK(r.client.next_due() == 30'200'000);
+    r.step(9'999'999);
+    CHECK(r.client.state() == State::ready);
+    r.step(1);
+    CHECK(r.client.state() == State::waiting);
 }

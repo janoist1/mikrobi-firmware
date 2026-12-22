@@ -72,6 +72,9 @@ struct App final : Session {
             if (!binary && bytes == "cancel") {
                 return {Action::accept, 0, 0, 0, 1};
             }
+            if (!binary && (bytes == "cancelled" || bytes == "other")) {
+                return {Action::accept, 0, 0, 0, 0, bytes == "cancelled" ? 1U : 2U};
+            }
             messages.emplace_back(bytes);
             return {};
         }
@@ -121,6 +124,7 @@ struct Peer final : hal::Network {
     bool blocked{}, delay{}, invalid{}, stalled_connect{};
     Time retired{}, connects{}, aborts{}, after_delivery{};
     bool hold_fence{};
+    Time after_fence{};
     hal::Operation last{};
     std::uint32_t chunk = send_capacity;
 
@@ -220,7 +224,10 @@ struct Peer final : hal::Network {
         clock.advance(after_delivery);
         after_delivery = 0;
         if (fence.notify && !hold_fence) {
-            fence.notify(fence.context, {closing.operation, Status::ok});
+            const auto outcome =
+                closing.deadline.expired(clock.now()) ? Status::timed_out : Status::ok;
+            fence.notify(fence.context, {closing.operation, outcome});
+            clock.advance(after_fence);
             fence = {};
         }
     }

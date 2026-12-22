@@ -22,6 +22,8 @@ struct Decision {
     // On a validated peer cancel, fence before this poll can write more media.
     // The session supplies the matching cancelled control after local cleanup.
     std::uint32_t fence_turn{};
+    // Only a validated cancelled from this session can answer a written cancel.
+    std::uint32_t acknowledged_turn{};
 };
 struct Counts {
     Time full{}, resumed{}, unknown{}, overflow{}, abort_failures{};
@@ -121,6 +123,11 @@ class Client {
     // FW-020 owns turn validity and duplicate suppression. On cancel/cancelled
     // supply original detection time. Purge unsent turn work, keep crossed
     // cancels, fence a blocked socket if the control cannot be sent in time.
+    // A turn frame is withdrawable until submission. Only confirmed byte
+    // progress commits it. Finish committed frames before sending a cancel.
+    // An unresolved loan cannot be withdrawn separately under hal-v1.0.
+    // The local abort budget starts at detection. The peer's one-second
+    // acknowledgement window starts when the complete cancel is written.
     hal::Status enqueue(Time socket_id, Kind kind, Bytes data, std::uint32_t turn = 0,
                         Time detected = 0) noexcept;
 
@@ -136,7 +143,10 @@ class Client {
         hal::Operation id{};
         bool busy{}, done{};
         T value{};
-        hal::Receiver<T> arm(hal::Operation operation) noexcept;
+        // Observe callback delivery, not the later return from Network::poll.
+        const hal::MonotonicClock *clock{};
+        Time observed{};
+        hal::Receiver<T> arm(hal::Operation operation, const hal::MonotonicClock &source) noexcept;
     };
     hal::Request request(Time deadline) noexcept;
     void connect() noexcept;
@@ -145,9 +155,11 @@ class Client {
     void retire(State next, Time detected, Time delay = 0) noexcept;
     void fail(hal::Status status) noexcept;
     void drain() noexcept;
-    // Earliest hard limit across the phase, live write and all cancellation
-    // paths. No prefix, crossing or cleanup step may extend that budget.
-    Time limit() const noexcept;
+    // Only local teardown carries its original limit into retirement.
+    // Peer windows expire at equality and start a fresh cleanup budget.
+    Time abort_limit() const noexcept;
+    Time timeout() const noexcept;
+    bool staged() const noexcept;
     void check_time() noexcept;
     void completions() noexcept;
     void receive() noexcept;
@@ -176,6 +188,9 @@ class Client {
     Pending<hal::ConnectResult> connection_;
     Pending<hal::BufferCompletion> reading_, writing_;
     Pending<hal::Completion> fence_;
+    Time ack_due_{};
+    std::uint32_t awaiting_turn_{};
+    bool committed_{}, ping_writing_{};
     bool power_held_{}, hello_sent_{}, ending_{};
     std::array<char, 28> accept_{};
     detail::Decoder decoder_;

@@ -180,20 +180,23 @@ struct Headers {
             target = value;
         }
         if (equal(name, "retry-after")) {
-            if (retry_seen || value.empty()) {
+            if (retry_seen) {
                 return false;
             }
             retry_seen = true;
+            // Publish only a complete delta in seconds. Dates and malformed
+            // values leave the transient response on normal jittered backoff.
+            Time seconds = 0;
             for (char c : value) {
                 if (c < '0' || c > '9') {
-                    return false;
+                    return true;
                 }
-                delay = delay * 10 + static_cast<unsigned>(c - '0');
-                if (delay > UINT64_MAX / 1'000'000) {
-                    return false;
+                seconds = seconds * 10 + static_cast<unsigned>(c - '0');
+                if (seconds > UINT64_MAX / 1'000'000) {
+                    return true;
                 }
             }
-            delay *= 1'000'000;
+            delay = seconds * 1'000'000;
         }
         return true;
     }
@@ -262,6 +265,7 @@ void Client::connected() noexcept {
         return;
     }
     state_ = State::upgrading;
+    phase_due_ = detail::plus(connection_.observed, 10'000'000);
     write_due_ = phase_due_;
 }
 
@@ -275,7 +279,7 @@ void Client::upgrade() noexcept {
         return;
     }
     state_ = State::hello;
-    phase_due_ = detail::plus(now, 5'000'000);
+    phase_due_ = detail::plus(reading_.observed, 5'000'000);
     const auto offer = session_.hello();
     if (offer.empty() || offer.size() > text_limit) {
         retire(State::denied, now);
