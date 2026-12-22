@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace mikrobi::wss {
 namespace {
@@ -179,8 +180,16 @@ void Client::frame(Opcode code, Bytes payload, Time deadline) noexcept {
 }
 
 void Client::input() noexcept {
-    if (!reading_.done ||
-        (state_ != State::ready && state_ != State::hello && state_ != State::upgrading)) {
+    if (state_ != State::ready && state_ != State::hello && state_ != State::upgrading) {
+        return;
+    }
+    if (held_) {
+        received_ = clock_.now().us;
+        message(true, *std::exchange(held_, std::nullopt));
+        feed();
+        return;
+    }
+    if (!reading_.done) {
         return;
     }
     reading_.done = false;
@@ -194,9 +203,16 @@ void Client::input() noexcept {
         fail(event.result.status);
         return;
     }
-    idle_ = reading_.observed;
-    for (std::size_t i = 0; i < event.bytes; ++i) {
-        auto b = rx_.data[i];
+    idle_ = received_ = reading_.observed;
+    fed_ = 0;
+    feed();
+}
+
+// Stops behind a held message. The rest of the read stays in the receive slot.
+void Client::feed() noexcept {
+    while (fed_ < reading_.value.bytes && !held_ && state_ != State::closing &&
+           state_ != State::draining) {
+        const auto b = rx_.data[fed_++];
         if (state_ == State::upgrading) {
             response_[response_size_++] = static_cast<char>(b);
             // An overlong response is never accepted, but its status still counts.
@@ -207,9 +223,6 @@ void Client::input() noexcept {
             }
         } else {
             dispatch(decoder_.feed(b, packet_cap_));
-        }
-        if (state_ == State::closing || state_ == State::draining) {
-            break;
         }
     }
 }
@@ -249,7 +262,7 @@ void Client::dispatch(detail::Frame event) noexcept {
 }
 
 void Client::message(bool binary, Bytes bytes) noexcept {
-    const auto received = reading_.observed;
+    const auto received = received_;
     if (ack_due_ && received >= ack_due_) {
         retire(State::waiting, clock_.now().us);
         return;
@@ -266,6 +279,10 @@ void Client::message(bool binary, Bytes bytes) noexcept {
     if (decision.action == Action::deny || decision.action == Action::retry) {
         close(decision.close_code, decision.action == Action::deny ? State::denied : State::waiting,
               Time{decision.retry_ms} * 1000);
+        return;
+    }
+    if (state_ == State::ready && binary && decision.action == Action::hold) {
+        held_ = bytes;
         return;
     }
     if (state_ == State::ready && decision.action == Action::accept) {

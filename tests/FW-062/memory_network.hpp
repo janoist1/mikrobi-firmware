@@ -24,8 +24,10 @@ class MemoryNetwork final : public hal::Network {
     bool refuse = false;             // Fail the next connects.
     bool blocked = false;            // The peer takes no bytes.
     std::uint64_t down_us = 0;       // Latency on the way to the robot.
+    bool stalled = false;            // Nothing arrives. All of it lands at once afterwards.
     std::uint32_t chunk = 1U << 20U; // Bytes per transfer.
     std::uint32_t unsent = 0;        // Of the frame on the wire, zero between frames.
+    std::size_t waiting() const { return landed_.size(); } // Landed, but not read yet.
     int connects = 0;
 
     void lose() { broken_ = open_; }
@@ -88,7 +90,7 @@ class MemoryNetwork final : public hal::Network {
         if (!server_.output.empty()) {
             air_.emplace_back(now.us + down_us, std::exchange(server_.output, {}));
         }
-        for (; !air_.empty() && air_.front().first <= now.us; air_.pop_front()) {
+        for (; !stalled && !air_.empty() && air_.front().first <= now.us; air_.pop_front()) {
             landed_ += air_.front().second;
         }
         if (auto *entry = receives_.pending(); entry && !landed_.empty() && !broken_) {

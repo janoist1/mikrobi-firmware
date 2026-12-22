@@ -109,13 +109,7 @@ hal::Status Line::send(hal::Request request, hal::Buffer input,
 
 hal::Status Line::receive(hal::Request request, hal::Buffer output,
                           hal::Receiver<hal::BufferCompletion> receiver) noexcept {
-    receiving_ = receiver;
-    return port_.receive(request, output,
-                         {this, [](void *self, const hal::BufferCompletion &event) noexcept {
-                              auto &line = *static_cast<Line *>(self);
-                              line.heard_us_ = line.clock_.now().us;
-                              line.receiving_.notify(line.receiving_.context, event);
-                          }});
+    return port_.receive(request, output, receiver);
 }
 
 hal::Status Line::abort(hal::Request request, hal::Generation through,

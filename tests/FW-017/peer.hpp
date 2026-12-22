@@ -57,6 +57,7 @@ struct App final : Session {
     std::vector<std::string> messages;
     std::vector<Receipt> receipts;
     std::optional<Decision> forced; // Stands in for a faulty session.
+    bool full{};                    // Hold every binary message.
     std::string token = std::string(9, 'x');
 
     void handshake_power(bool hold) noexcept override {
@@ -121,6 +122,9 @@ struct App final : Session {
                 }
                 // Return the decoded ID so the writer also checks eligibility.
                 return {Action::accept, 0, 0, 0, 0, turn};
+            }
+            if (binary && full) {
+                return {Action::hold};
             }
             messages.emplace_back(bytes);
             return {};

@@ -1,6 +1,6 @@
 # Firmware work breakdown
 
-**71 firmware tasks** · 46 h 25 min of agent effort. [Device calendar](SCHEDULE.md) · [Server and shared tasks](../../mikrobi-server/docs/TASKS.md) · [Protocol](../../mikrobi-server/docs/PROTOCOL.md) · [Measurement and rollback](../../mikrobi-server/docs/MIGRATION.md).
+**72 firmware tasks** · 47 h 5 min of agent effort. [Device calendar](SCHEDULE.md) · [Server and shared tasks](../../mikrobi-server/docs/TASKS.md) · [Protocol](../../mikrobi-server/docs/PROTOCOL.md) · [Measurement and rollback](../../mikrobi-server/docs/MIGRATION.md).
 
 ## How to take one task
 
@@ -395,6 +395,22 @@ Exercise stack high-water checks on host workers. Prepare linker-map accounting,
 - **Accept** Host runs report peak stack use and pass the slack gate in [QUALITY](QUALITY.md). Synthetic maps report internal physical usage, DRAM and IRAM without double-counting aliases. Flash and PSRAM stay separate. FW-066 owns target workflow integration and freezes real per-profile byte ceilings in W2.
 - **Verify** Deliberately exceed a host stack budget and each synthetic map ceiling. Reject missing section accounting and exercise policy denials and recovery through fake network, server and flash faults.
 - **Source** [Firmware quality gates](QUALITY.md#required-ci-on-every-commit).
+
+### FW-072 · Survive a delivery stall in a reply
+
+**M · 40 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
+
+**Needs** FW-017, FW-022, FW-062 · **Lane** Audio
+
+**Own** the receive path of `components/net/wss/` and `host/app/link.cpp`
+
+**Status** Implemented in W1, see [evidence](evidence/FW-072.md).
+
+A stall of the network ends with all late packets at once. Leave what the playback pool cannot hold in the socket, frame by frame, and read on as playback makes room. Protocol v1.0 and the 240 ms limit stay.
+
+- **Accept** A stall of 250–400 ms at the start or in the middle of a reply costs a pause and no sample. A local cancel mutes at once. A server that never paces ends in `backpressure`.
+- **Verify** Stall and burst on the sim in virtual time, with the end, a cancel of either side and a lost connection behind the full pool. SV-068 repeats the stall between the real server and the sim robot.
+- **Source** The stalled replies that the PR-017 relay found.
 
 ## W2 · Target builds and one risk probe
 

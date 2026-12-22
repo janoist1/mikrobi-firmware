@@ -126,6 +126,7 @@ class Link final : private wss::Session, private session::Speaker {
     void control(wss::Bytes bytes, std::uint64_t at) noexcept;
     void media_end(const wire::Event &event, std::uint64_t at) noexcept;
     void packet(wss::Bytes bytes, std::uint64_t at) noexcept;
+    bool waits(wss::Bytes bytes, std::uint64_t at) noexcept;
 
     session::Result step(const session::Input &input, std::uint64_t detected_us,
                          const wire::Event *event = nullptr) noexcept;
@@ -180,6 +181,7 @@ class Link final : private wss::Session, private session::Speaker {
     std::optional<session::Tag> advice_;
     std::optional<std::uint32_t> close_;
     bool receive_ = false;
+    std::uint64_t full_since_us_ = 0, full_us_ = 0; // First and latest hold of a full pool.
     wss::Decision decision_;
 
     std::optional<Wish> wanted_; // A start that waits for the last turn to settle.

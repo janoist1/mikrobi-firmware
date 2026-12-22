@@ -258,7 +258,10 @@ TEST_CASE("packet and duration caps include every TX loan and held suffix") {
     for (unsigned ms : {20U, 40U, 60U}) {
         Host r(ms);
         const unsigned cap = 240 / ms;
-        r.push(cap);
+        r.push(cap - 1);
+        CHECK_FALSE(r.player.full());
+        r.push(1);
+        CHECK(r.player.full());
         r.tick(0);
         CHECK(r.send() == Status::busy);
         for (unsigned i = 1; i < ms / 10; ++i) {
@@ -267,6 +270,7 @@ TEST_CASE("packet and duration caps include every TX loan and held suffix") {
         }
         CHECK(r.player.overflows() == ms / 10);
         r.tick();
+        CHECK_FALSE(r.player.full()); // One packet was played.
         REQUIRE(r.send(true) == Status::ok);
         r.end(1);
         for (unsigned i = 0; i < 24; ++i) {

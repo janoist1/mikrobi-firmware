@@ -260,6 +260,7 @@ const char *const output_text =
     "  listen_closed        the server ended the upload, value: samples\n"
     "  transcript, reply    a transcript came, a reply stream opened\n"
     "  play                 the first block of a reply reached the device\n"
+    "  full                 a late burst waits in the socket until playback makes room\n"
     "  drained              the reply was played, value: samples\n"
     "  turn_ok, turn_empty, turn_busy, turn_expired, turn_failed\n"
     "                       the outcome of a turn, value: next, 0 idle, 1 listen, 2 sleep\n"

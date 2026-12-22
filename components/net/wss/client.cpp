@@ -140,6 +140,7 @@ void Client::retire(State next, Time detected, Time delay) noexcept {
     state_ = State::draining;
     next_ = next;
     queue_ = {};
+    held_.reset();
     const hal::Generation through{generation_};
     net_.cancel(through);
     const auto now = clock_.now().us;
@@ -300,8 +301,9 @@ void Client::poll() noexcept {
     if (unsent_ && !writing_.busy && !staged() && live(state_)) {
         send();
     }
-    if (!reading_.busy && (state_ == State::ready || state_ == State::hello ||
-                           (state_ == State::upgrading && !unsent_))) {
+    if (!reading_.busy && !held_ &&
+        (state_ == State::ready || state_ == State::hello ||
+         (state_ == State::upgrading && !unsent_))) {
         receive();
     }
     MIKROBI_INVARIANT(!writing_.busy || unsent_);

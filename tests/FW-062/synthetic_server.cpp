@@ -47,7 +47,9 @@ struct SyntheticServer::State {
     bool capturing = false, replying = false, announced = false, waiting_drain = false;
     bool answered = false, greeting = false, own_cancel = false;
     unsigned reply_left = 0, sent_packets = 0, sent_samples = 0;
-    std::uint64_t next_packet_us = 0, reply_at_us = 0;
+    std::uint64_t next_packet_us = 0, reply_at_us = 0, reported_us = 0;
+    unsigned reported = 0; // Samples played, as of the last playout.
+    bool ahead = false;    // Too much is on its way. Wait until the robot has played it.
 
     Memory encoder, decoder;
     std::uint64_t digest = 14695981039346656037ULL, samples = 0;
@@ -195,8 +197,9 @@ struct SyntheticServer::State {
         send(turn, playback, wire::MediaBegin{role});
         reply_left = length;
         sent_packets = sent_samples = 0;
-        next_packet_us = now;
-        waiting_drain = false;
+        next_packet_us = reported_us = now;
+        reported = 0;
+        waiting_drain = ahead = false;
         auto *state = static_cast<OpusEncoder *>(encoder.reserve(opus_encoder_get_size(1)));
         opus_encoder_init(state, 24000, 1, OPUS_APPLICATION_AUDIO);
         opus_encoder_ctl(state, OPUS_SET_BITRATE(24000));
@@ -233,14 +236,32 @@ struct SyntheticServer::State {
         sent_samples += valid;
         reply_left -= valid;
         // Two packets prime the robot, then media time paces the rest.
-        next_packet_us += sent_packets < 3 ? 0 : down_ms() * 1000U;
+        next_packet_us += sent_packets < 3 || plan().floods ? 0 : down_ms() * 1000U;
     }
 
     unsigned down_ms() const { return negotiated_down; }
     unsigned negotiated_down = 20;
 
+    // As the real server: the robot may hold 240 ms, and a playout vouches for 295 ms of playback.
+    bool paused() {
+        const auto played =
+            reported + std::min<std::uint64_t>(now - reported_us, 295'000) * 24 / 1000;
+        const auto left = sent_samples - std::min<std::uint64_t>(sent_samples, played);
+        const auto frame = std::uint64_t{down_ms()} * rate_ms;
+        if (left + frame > 240 * rate_ms) {
+            ahead = true;
+        } else if (ahead && left <= frame) {
+            ahead = false;
+            next_packet_us = now;
+        }
+        return ahead;
+    }
+
     void reply() {
         if (!replying || waiting_drain || now < next_packet_us) {
+            return;
+        }
+        if (reply_left && !plan().floods && paused()) {
             return;
         }
         if (plan().cancel_after && sent_packets >= plan().cancel_after && !own_cancel) {
@@ -320,8 +341,12 @@ struct SyntheticServer::State {
             const auto status = streams.playout(event.turn, event.stream, *report);
             if (status == wire::Status::invalid_control) {
                 violate("playout");
-            } else if (status == wire::Status::accept && report->drained) {
-                drained(*report);
+            } else if (status == wire::Status::accept) {
+                reported = report->played;
+                reported_us = now;
+                if (report->drained) {
+                    drained(*report);
+                }
             }
         } else if (const auto *request = std::get_if<wire::Cancel>(&event.body)) {
             cancel_by_robot(*request);

@@ -67,6 +67,12 @@ class Playout {
     hal::Status packet(hal::Generation generation, wire::Header header,
                        const opus::Packet &data) noexcept;
     hal::Status end(PlaybackStream stream, wire::MediaEnd boundary) noexcept;
+    // The next packet of the live stream has to wait for playback. A full stream is
+    // always past its prime, so it makes room, or the progress limit fences it.
+    bool full() const noexcept {
+        return live() && !ended_ && !padded_ &&
+               accepted_ - played_ / frame_ >= max_samples / frame_;
+    }
 
     // Pump every 10 ms independently of the writer, including while reclaiming
     // cancelled loans. Errors fence locally and require turn cancellation. A

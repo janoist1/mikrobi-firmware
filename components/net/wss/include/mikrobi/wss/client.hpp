@@ -19,7 +19,7 @@ inline constexpr std::size_t urgent_limit = 512;
 inline constexpr Time delay_limit = 3'600'000'000;
 
 enum class State { off, waiting, connecting, upgrading, hello, ready, closing, draining, denied };
-enum class Action { accept, confirmed, retry, deny };
+enum class Action { accept, confirmed, retry, deny, hold };
 enum class OpenResult { committed, withdrawn };
 enum class Kind { control, media, cancel, cancelled, goodbye, turn_open, stream_open, upload };
 struct Decision {
@@ -73,6 +73,10 @@ struct Session {
                          Time completed) noexcept = 0;
     // A cancelled ahead of written() for its cancel answers nothing. No
     // application message observed at or beyond the FEN-8 cutoff is delivered.
+    // hold refuses one binary message of a ready session for now and leaves no
+    // trace of it. The client then reads nothing more, keeps what it has read
+    // behind it, and offers the same message again on every poll until it is
+    // taken. Everything behind it waits, so the session has to bound the hold.
     virtual Decision message(bool binary, Bytes bytes) noexcept = 0;
 };
 
@@ -98,7 +102,7 @@ struct Frame {
 
 // Feed in order. Only FIN publishes a message. Controls never touch the
 // fragmented payload. After error discard the stream. Returned views last
-// through the current byte only. Reset on each new connection.
+// until the next byte. Reset on each new connection.
 class Decoder {
   public:
     Frame feed(std::uint8_t byte, std::size_t binary_limit) noexcept;
@@ -141,6 +145,9 @@ class Client {
     void poll() noexcept;
     State state() const noexcept { return state_; }
     Time generation() const noexcept { return generation_; }
+    // When the message that message() is delivering was received. That is the end of
+    // its read, or the moment its turn came if it had to wait behind a held one.
+    Time received_at() const noexcept { return received_; }
     // Earliest absolute timer wakeup in monotonic microseconds, UINT64_MAX
     // when inactive. A fence past its trigger asks for a repoll every 10 ms.
     // Also poll on enqueue and socket readiness. The owner must keep pumping
@@ -215,6 +222,7 @@ class Client {
     void completions() noexcept;
     void receive() noexcept;
     void input() noexcept;
+    void feed() noexcept;
     void upgrade() noexcept;
     void dispatch(detail::Frame frame) noexcept;
     void message(bool binary, Bytes bytes) noexcept;
@@ -260,6 +268,9 @@ class Client {
     detail::Decoder decoder_;
     std::array<char, text_limit> response_{};
     std::size_t response_size_{}, packet_cap_{}, unsent_{};
+    std::size_t fed_{};         // Bytes of the current read that the decoder has taken.
+    std::optional<Bytes> held_; // The refused message, still in the decoder.
+    Time received_{};
     std::array<char, 125> pong_{};
     std::size_t pong_size_{};
     bool reply_{};

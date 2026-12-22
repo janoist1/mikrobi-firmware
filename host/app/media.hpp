@@ -80,6 +80,8 @@ class Media final : private audio::PlaybackPool, private opus::Meter {
     hal::Status begin(wire::Count stream) noexcept;
     hal::Status packet(const wire::Header &header, wire::Text payload) noexcept;
     hal::Status end(wire::MediaEnd boundary) noexcept;
+    // The next packet of the live stream has to wait for playback.
+    bool full() const noexcept { return playout_ && playout_->full(); }
     bool sounding() const noexcept { return tap_.samples() != before_; }
     std::optional<wire::Playout> report() noexcept;
     struct Muted {

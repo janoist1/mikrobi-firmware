@@ -87,7 +87,7 @@ Status Playout::packet(hal::Generation generation, wire::Header header,
     if (ended_ || padded_ || header.seq != accepted_ || header.sample != valid_) {
         return fail(Status::invalid);
     }
-    if (accepted_ - played_ / frame_ >= max_samples / frame_) {
+    if (full()) {
         ++overflows_;
         return Status::busy;
     }

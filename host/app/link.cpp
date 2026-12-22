@@ -15,6 +15,10 @@ namespace {
 constexpr std::uint64_t second_us = 1'000'000;
 constexpr std::uint64_t goodbye_us = second_us / 2;
 constexpr unsigned media_slots = 3;
+// A flood refills the pool after every packet that is played, 60 ms at most. A pool that kept
+// room for longer than this was relieved.
+constexpr std::uint64_t relief_us = 100'000;
+constexpr std::uint64_t saturated_us = second_us;
 
 bool outputs(Phase phase) noexcept {
     return phase == Phase::buffering || phase == Phase::playing || phase == Phase::draining;
@@ -23,8 +27,7 @@ bool outputs(Phase phase) noexcept {
 
 Link::Link(const Ports &ports, Config config, Random random)
     : clock_(ports.clock), media_(ports.media), observer_(ports.observer),
-      config_(std::move(config)), random_(std::move(random)),
-      line_(ports.network, ports.clock, ports.tx.data),
+      config_(std::move(config)), random_(std::move(random)), line_(ports.network, ports.tx.data),
       client_(line_, ports.clock, *this, config_.endpoint, ports.tx, ports.rx) {}
 
 bool Link::random(std::uint8_t *out, std::size_t length) noexcept { return random_(out, length); }
@@ -131,9 +134,12 @@ wss::Decision Link::message(bool binary, wss::Bytes bytes) noexcept {
         // After a local close without a code the rest of the batch has no session any more.
         return client_.state() == wss::State::ready ? wss::Decision{} : negotiate(binary, bytes);
     }
-    const auto at = line_.heard_us();
+    const auto at = client_.received_at();
     decision_ = {};
     if (binary) {
+        if (waits(bytes, at)) {
+            return {wss::Action::hold};
+        }
         packet(bytes, at);
     } else {
         control(bytes, at);
@@ -195,6 +201,28 @@ void Link::media_end(const wire::Event &event, std::uint64_t at) noexcept {
     } else {
         step(session::Rejected{{generation, event.turn, event.stream}, status, at}, at);
     }
+}
+
+// After a stall the late packets arrive at once, more than the pool may hold. They stay in the
+// socket, in order, until playback makes room. A paced server lets the pool run down again. One
+// that keeps it full is not pacing.
+bool Link::waits(wss::Bytes bytes, std::uint64_t at) noexcept {
+    wire::Header header;
+    if (!outputs(turn_.state().phase) || !media_.full() ||
+        wire::read_header(bytes, header) != wire::Status::accept ||
+        header.stream != turn_.tag().stream) {
+        return false;
+    }
+    if (full_us_ == 0 || at - full_us_ > relief_us) {
+        full_since_us_ = at;
+        note("full", turn_.tag().turn, header.stream);
+    }
+    full_us_ = at;
+    if (at - full_since_us_ < saturated_us) {
+        return true;
+    }
+    abort_turn(session::Cause::backpressure, at);
+    return false;
 }
 
 void Link::packet(wss::Bytes bytes, std::uint64_t at) noexcept {
