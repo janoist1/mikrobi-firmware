@@ -119,7 +119,8 @@ struct Peer final : hal::Network {
         abort_result{Status::ok};
     std::string output, input;
     bool blocked{}, delay{}, invalid{}, stalled_connect{};
-    Time retired{}, connects{}, aborts{};
+    Time retired{}, connects{}, aborts{}, after_delivery{};
+    bool hold_fence{};
     hal::Operation last{};
     std::uint32_t chunk = send_capacity;
 
@@ -216,7 +217,9 @@ struct Peer final : hal::Network {
         }
         advance(rx, false);
         advance(tx, true);
-        if (fence.notify) {
+        clock.advance(after_delivery);
+        after_delivery = 0;
+        if (fence.notify && !hold_fence) {
             fence.notify(fence.context, {closing.operation, Status::ok});
             fence = {};
         }
@@ -229,6 +232,7 @@ struct Robot {
     Client client{peer, peer.clock, app, endpoint(), peer.slot(0), peer.slot(1)};
     ~Robot() {
         peer.delay = false;
+        peer.hold_fence = false;
         client.stop();
         pump();
         CHECK_FALSE(peer.invalid);

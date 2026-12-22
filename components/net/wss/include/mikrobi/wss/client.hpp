@@ -104,6 +104,10 @@ class Client {
     void poll() noexcept;
     State state() const noexcept { return state_; }
     Time generation() const noexcept { return generation_; }
+    // Earliest absolute timer wakeup in monotonic microseconds, UINT64_MAX
+    // when inactive. Also poll on enqueue and socket readiness. The owner
+    // must keep pumping during drain, even if a fence is late.
+    Time next_due() const noexcept;
     Time retry_at() const noexcept { return retry_; }
     const Counts &counts() const noexcept { return counts_; }
 
@@ -141,6 +145,9 @@ class Client {
     void retire(State next, Time detected, Time delay = 0) noexcept;
     void fail(hal::Status status) noexcept;
     void drain() noexcept;
+    // Earliest hard limit across the phase, live write and all cancellation
+    // paths. No prefix, crossing or cleanup step may extend that budget.
+    Time limit() const noexcept;
     void check_time() noexcept;
     void completions() noexcept;
     void receive() noexcept;
@@ -183,5 +190,6 @@ class Client {
     std::array<std::array<char, text_limit>, 2> controls_{};
     Time order_{}, fenced_turn_{}, reply_due_{};
     Kind sending_{};
+    std::uint32_t sending_turn_{};
 };
 } // namespace mikrobi::wss

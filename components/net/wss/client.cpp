@@ -11,6 +11,10 @@ namespace {
 using detail::abort_budget;
 using detail::plus;
 using detail::write_budget;
+// Leave one late wake and one asynchronous fence inside the hard limit.
+// Idle ping and admission backoff are minimum waits, not expiry timers.
+constexpr Time wake_margin = 15'000, fence_margin = 5'000;
+constexpr Time trigger(Time end) { return end == UINT64_MAX ? end : end - wake_margin; }
 bool live(State state) {
     return state == State::connecting || state == State::upgrading || state == State::hello ||
            state == State::ready || state == State::closing;
@@ -87,11 +91,12 @@ void Client::connect() noexcept {
     hello_sent_ = ending_ = reply_ = false;
     pong_due_ = reply_due_ = delay_ = fenced_turn_ = order_ = response_size_ = 0;
     sending_ = Kind::control;
+    sending_turn_ = 0;
     packet_cap_ = packet_limit;
     decoder_.reset();
     power(true);
     phase_due_ = plus(clock_.now().us, 10'000'000);
-    auto r = request(phase_due_);
+    auto r = request(trigger(phase_due_));
     auto status = net_.connect(r, endpoint_, connection_.arm(r.operation));
     if (status != Status::ok) {
         connection_ = {};
@@ -110,15 +115,17 @@ void Client::fail(Status status) noexcept {
 
 void Client::retire(State next, Time detected, Time delay) noexcept {
     MIKROBI_REQUIRE(live(state_));
+    abort_due_ = std::min(limit(), plus(detected, abort_budget));
     state_ = State::draining;
     next_ = next;
     queue_ = {};
     const hal::Generation through{generation_};
     net_.cancel(through);
-    abort_due_ = plus(detected, abort_budget);
-    hal::Request r{{{generation_ + 1}, 1}, {{abort_due_}}};
-    if (clock_.now().us >= abort_due_ ||
-        net_.abort(r, through, fence_.arm(r.operation)) != Status::ok) {
+    const auto now = clock_.now().us;
+    // A caller already inside the final margin still gets a fence attempt.
+    const auto deadline = now < abort_due_ - fence_margin ? abort_due_ - fence_margin : abort_due_;
+    hal::Request r{{{generation_ + 1}, 1}, {{deadline}}};
+    if (now >= abort_due_ || net_.abort(r, through, fence_.arm(r.operation)) != Status::ok) {
         fence_ = {};
         ++counts_.abort_failures;
     }
@@ -157,38 +164,54 @@ void Client::drain() noexcept {
     MIKROBI_ENSURE(!live(state_));
 }
 
-void Client::check_time() noexcept {
-    const auto now = clock_.now().us;
-    if (state_ == State::closing) {
-        if (now >= write_due_) {
-            retire(next_, now, delay_);
+Time Client::limit() const noexcept {
+    Time end = state_ == State::ready || state_ == State::closing ? UINT64_MAX : phase_due_;
+    if (unsent_) {
+        end = std::min(end, write_due_);
+    }
+    if (pong_due_) {
+        end = std::min(end, pong_due_);
+    }
+    if (reply_due_) {
+        end = std::min(end, reply_due_);
+    }
+    for (const auto &item : queue_) {
+        if (item.due) {
+            end = std::min(end, item.due);
         }
-        return;
+    }
+    return end;
+}
+
+Time Client::next_due() const noexcept {
+    if (state_ == State::waiting) {
+        return retry_;
+    }
+    if (state_ == State::draining) {
+        return trigger(abort_due_);
     }
     if (!live(state_)) {
-        return;
+        return UINT64_MAX;
     }
-    if (reply_due_ && now >= reply_due_) {
-        retire(State::waiting, reply_due_ - abort_budget);
-        return;
+    const auto due = trigger(limit());
+    if (state_ == State::ready && !pong_due_ && !unsent_) {
+        return std::min(due, plus(idle_, 20'000'000));
     }
-    if ((state_ != State::ready && now >= phase_due_) || (pong_due_ && now >= pong_due_) ||
-        (unsent_ && now >= write_due_)) {
-        retire(State::waiting, unsent_ && urgent(sending_) ? write_due_ - abort_budget : now);
-        return;
-    }
-    auto expired = std::find_if(queue_.begin(), queue_.end(), [now](const Item &item) {
-        return item.order && item.due && now >= item.due;
-    });
-    if (expired != queue_.end()) {
-        retire(State::waiting, expired->due - abort_budget);
+    return due;
+}
+
+void Client::check_time() noexcept {
+    const auto now = clock_.now().us;
+    if (live(state_) && now >= trigger(limit())) {
+        retire(state_ == State::closing ? next_ : State::waiting, now, delay_);
     }
 }
 
 void Client::poll() noexcept {
     check_time();
+    // The port can deliver a result before the trigger and return after it.
+    // Consume those outcomes before sampling the timers again.
     net_.poll();
-    check_time();
     if (state_ == State::draining) {
         drain();
     }
@@ -240,7 +263,7 @@ void Client::completions() noexcept {
 }
 
 void Client::receive() noexcept {
-    auto r = request(UINT64_MAX);
+    auto r = request(state_ == State::ready ? UINT64_MAX : trigger(phase_due_));
     auto buffer = rx_.buffer;
     buffer.bytes = std::min<std::uint32_t>(buffer.bytes, text_limit);
     auto status = net_.receive(r, buffer, reading_.arm(r.operation));
@@ -278,7 +301,13 @@ void Client::input() noexcept {
 }
 
 void Client::send() noexcept {
-    auto r = request(write_due_);
+    // Only the prefix already loaned to the port may finish after a fence.
+    // A truncated WebSocket frame cannot be followed by a cancel frame.
+    if (sending_turn_ && sending_turn_ <= fenced_turn_ && !urgent(sending_)) {
+        retire(State::waiting, clock_.now().us);
+        return;
+    }
+    auto r = request(trigger(limit()));
     auto status = net_.send(r, {tx_.buffer.handle, static_cast<std::uint32_t>(unsent_)},
                             writing_.arm(r.operation));
     if (status != Status::ok) {
@@ -310,6 +339,7 @@ void Client::sent() noexcept {
         close(1000, State::off);
     }
     sending_ = Kind::control;
+    sending_turn_ = 0;
 }
 
 char *Client::storage(std::size_t index) noexcept {
@@ -325,9 +355,13 @@ Status Client::cancel_turn(std::uint32_t turn, Time detected) noexcept {
     if (detected > now) {
         return Status::invalid;
     }
-    if ((unsent_ && !urgent(sending_)) || now >= plus(detected, abort_budget)) {
+    const auto end = plus(detected, abort_budget);
+    if (now >= trigger(end)) {
         abort(generation_, detected);
         return Status::cancelled;
+    }
+    if (unsent_) {
+        write_due_ = std::min(write_due_, end);
     }
     fenced_turn_ = turn;
     std::replace_if(
@@ -384,13 +418,17 @@ void Client::write_next() noexcept {
             first = i;
         }
     }
-    if (reply_ && (first == queue_.size() || !urgent(queue_[first].kind))) {
+    const bool cancel_pending = std::any_of(queue_.begin(), queue_.end(), [](const Item &item) {
+        return item.order && urgent(item.kind);
+    });
+    if (reply_ && !cancel_pending) {
         reply_ = false;
         frame(Opcode::pong, {pong_.data(), pong_size_}, plus(now, write_budget));
     } else if (first != queue_.size()) {
         const auto item = queue_[first];
         queue_[first] = {};
         sending_ = item.kind;
+        sending_turn_ = item.turn;
         frame(item.kind == Kind::media ? Opcode::binary : Opcode::text, {storage(first), item.size},
               item.due ? item.due : plus(now, write_budget));
     } else if (state_ == State::ready && !pong_due_ && now - idle_ >= 20'000'000) {

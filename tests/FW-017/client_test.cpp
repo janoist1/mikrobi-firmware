@@ -89,7 +89,8 @@ TEST_CASE("hello and TLS deadlines restore handshake power at equality") {
     r.step(2'000'000);
     r.peer.input = upgrade;
     r.pump();
-    r.step(4'999'999);
+    CHECK(r.client.next_due() == 6'985'000);
+    r.step(4'984'999);
     CHECK(r.app.power);
     r.peer.input = packet(129, ack);
     r.step(1);
@@ -129,8 +130,8 @@ TEST_CASE("media deadline survives prefix writes and expires at 250 ms") {
     REQUIRE(c.enqueue(c.generation(), Kind::media, "audio", 1) == Status::ok);
     r.pump(2);
     r.peer.blocked = true;
-    r.step(249'999);
-    CHECK(r.peer.tx.request.deadline.at.us == 250'000);
+    r.step(234'999);
+    CHECK(r.peer.tx.request.deadline.at.us == 235'000);
     CHECK(c.state() == State::ready);
     r.step(1);
     CHECK(c.state() == State::waiting);
@@ -152,7 +153,7 @@ TEST_CASE("abort fences immediately and drains late loans before reuse") {
     c.abort(id, 50'000);
     CHECK(r.peer.aborts == 1);
     CHECK(r.peer.retired == id);
-    CHECK(r.peer.closing.deadline.at.us == 100'000);
+    CHECK(r.peer.closing.deadline.at.us == 95'000);
     CHECK(r.peer.pool.loaned(old.buffer.handle));
     r.step(2'000'000);
     CHECK(c.state() == State::draining);
@@ -290,4 +291,140 @@ TEST_CASE("a simultaneous failed write cannot hide a peer denial") {
     r.pump();
     CHECK(c.state() == State::denied);
     CHECK(r.peer.aborts == 1);
+}
+
+namespace {
+// Oversleep the advertised trigger. The actual fence must still have time
+// to complete in the original window, even if it takes another poll.
+void late_wake(Robot &r, Time hard_limit) {
+    const auto &c = r.client;
+    const auto now = r.peer.clock.now().us;
+    const auto due = c.next_due();
+    REQUIRE(due >= now);
+    REQUIRE(due <= hard_limit);
+    r.peer.hold_fence = true;
+    r.step(due - now + 5'000);
+    CHECK(r.peer.clock.now().us < hard_limit);
+    CHECK(r.peer.aborts == 1);
+    CHECK(r.peer.retired == c.generation());
+    CHECK(c.state() == State::draining);
+    CHECK(r.peer.closing.deadline.at.us > r.peer.clock.now().us);
+    CHECK(r.peer.closing.deadline.at.us < hard_limit);
+    r.peer.hold_fence = false;
+    r.step(1'000);
+    CHECK(c.state() == State::waiting);
+    CHECK(c.counts().abort_failures == 0);
+    CHECK(r.peer.clock.now().us < hard_limit);
+    CHECK(c.next_due() == c.retry_at());
+}
+} // namespace
+
+TEST_CASE("late wakes retire TLS upgrade hello media and pong inside limits") {
+    Robot tls;
+    CHECK(tls.client.next_due() == UINT64_MAX);
+    tls.peer.stalled_connect = true;
+    tls.begin();
+    CHECK(tls.client.next_due() == tls.peer.opening.deadline.at.us);
+    late_wake(tls, 10'000'000);
+
+    Robot http;
+    http.begin();
+    CHECK(http.client.next_due() == http.peer.rx.request.deadline.at.us);
+    late_wake(http, 10'000'000);
+
+    Robot hello;
+    hello.begin();
+    hello.step(800'000);
+    hello.peer.input = upgrade;
+    hello.pump();
+    CHECK(hello.client.next_due() == hello.peer.rx.request.deadline.at.us);
+    late_wake(hello, 5'800'000);
+
+    Robot media;
+    media.ready();
+    media.peer.blocked = true;
+    REQUIRE(media.client.enqueue(media.client.generation(), Kind::media, "audio", 1) == Status::ok);
+    media.pump();
+    CHECK(media.client.next_due() == media.peer.tx.request.deadline.at.us);
+    late_wake(media, 250'000);
+
+    Robot pong;
+    pong.ready();
+    CHECK(pong.client.next_due() == 20'000'000);
+    pong.step(20'000'000);
+    REQUIRE(pong.peer.output.size() == 10);
+    late_wake(pong, 30'000'000);
+}
+
+TEST_CASE("urgent triggers preserve the asynchronous abort fence") {
+    Robot pending;
+    pending.ready();
+    pending.peer.input = packet(129, "cancel");
+    pending.pump();
+    late_wake(pending, 100'000);
+
+    Robot sending;
+    sending.ready();
+    sending.peer.blocked = true;
+    REQUIRE(sending.client.enqueue(sending.client.generation(), Kind::cancelled, "reply", 1, 0) ==
+            Status::ok);
+    sending.pump();
+    CHECK(sending.client.next_due() == sending.peer.tx.request.deadline.at.us);
+    late_wake(sending, 100'000);
+
+    Robot queued;
+    queued.ready();
+    auto id = queued.client.generation();
+    queued.peer.blocked = true;
+    REQUIRE(queued.client.enqueue(id, Kind::control, "session") == Status::ok);
+    REQUIRE(queued.client.enqueue(id, Kind::cancel, "cancel", 1, 0) == Status::ok);
+    queued.pump();
+    CHECK(queued.client.next_due() == queued.peer.tx.request.deadline.at.us);
+    late_wake(queued, 100'000);
+}
+
+TEST_CASE("delivery before a trigger wins when HAL poll returns late") {
+    Robot write;
+    write.ready();
+    auto id = write.client.generation();
+    REQUIRE(write.client.enqueue(id, Kind::media, "audio", 1) == Status::ok);
+    write.pump(1);
+    write.peer.after_delivery = 2'000;
+    write.step(write.client.next_due() - 1);
+    CHECK(write.client.state() == State::ready);
+    CHECK(write.take(2, "audio"));
+
+    Robot policy;
+    policy.ready();
+    REQUIRE(policy.client.enqueue(policy.client.generation(), Kind::media, "audio", 1) ==
+            Status::ok);
+    policy.pump(1);
+    policy.peer.blocked = true;
+    policy.peer.input = packet(136, "\x03\xf0");
+    policy.peer.after_delivery = 2'000;
+    policy.step(policy.client.next_due() - 1);
+    CHECK(policy.client.state() == State::denied);
+    CHECK(policy.client.next_due() == UINT64_MAX);
+
+    Robot hello;
+    hello.begin();
+    hello.peer.input = upgrade;
+    hello.pump();
+    hello.peer.input = packet(129, ack);
+    hello.peer.after_delivery = 2'000;
+    hello.step(hello.client.next_due() - 1);
+    CHECK(hello.client.state() == State::ready);
+
+    Robot pong;
+    pong.ready();
+    pong.step(20'000'000);
+    REQUIRE(pong.peer.output.size() == 10);
+    std::string challenge;
+    for (std::size_t i = 2; i < 6; ++i) {
+        challenge += static_cast<char>(pong.peer.output[i] ^ pong.peer.output[i + 4]);
+    }
+    pong.peer.input = packet(138, challenge);
+    pong.peer.after_delivery = 2'000;
+    pong.step(pong.client.next_due() - pong.peer.clock.now().us - 1);
+    CHECK(pong.client.state() == State::ready);
 }
