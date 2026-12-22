@@ -2,7 +2,7 @@
 
 Build and exercise the shared core on the Mac. Allow **12–16 working hours** over D1–2 for the first live Hungarian conversation on the sim robot. Start continuous ESP32-S3 builds and QEMU checks in W2. Run one short risk probe, finish the features on the sim, then qualify the physical T25S. Apply the [flash gate](../../mikrobi-server/docs/MIGRATION.md#flash-gate) to every session.
 
-The [joint schedule](../../mikrobi-server/docs/SCHEDULE.md) books **155 tasks** across four AI lanes, **100 h** including cleanup and **12 h 50 min** owner attention. Allow **19–22 calendar days** under the seven-day rule, **15–18 days** only with an approved 72-hour trial. Both ranges include up to three retest days. Slips in approvals, tools, recovery, measurement equipment or daily traffic extend them.
+The [joint schedule](../../mikrobi-server/docs/SCHEDULE.md) books **157 tasks** across four AI lanes, **101 h 10 min** including cleanup and **12 h 50 min** owner attention. Allow **19–22 calendar days** under the seven-day rule, **15–18 days** only with an approved 72-hour trial. Both ranges include up to three retest days. Slips in approvals, tools, recovery, measurement equipment or daily traffic extend them.
 
 The [72 firmware tasks](TASKS.md) use **47 h 5 min** of agent effort, **8 h 15 min** of operator time, **6 h** of unattended board time and **4 h** of owner attention. Across both repositories the six sessions use **20 h staffed and 15 h unattended**. Add one staffed hour per session for setup and safe return, reserving **26 h operator and 41 h board time**. Confirm longer outages with the owner, up to 14 h 45 min with 8 h 45 min of split operator duty in B4. Daily service is separate.
 
