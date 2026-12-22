@@ -201,6 +201,7 @@
     "harness::failure identifies event states and complete traces",
     "harness::server settlement closes the crossing window and repeated cancel is inert",
     "harness::live controls reject foreign streams late endpoint and duplicate media end",
+    "harness::cancel cannot name playback from an earlier turn",
     "harness::finish before a turn is a future control",
     "harness::unmarked pending boot generates resets instead of candidate confirmation",
     "harness::queued close stops capture before the socket accepts it",

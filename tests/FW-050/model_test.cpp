@@ -181,6 +181,7 @@ TEST_CASE("prefix oracle detects skipped fences stale output and late retries") 
     reject<Turn>(TurnDevice{Fault::crossed_twice});
     reject<Turn>(TurnDevice{Fault::unchecked_cancel});
     reject<Turn>(TurnDevice{Fault::keep_queue});
+    reject<Turn>(TurnDevice{Fault::upload_after_queued_close});
     reject<Turn>(TurnDevice{Fault::upload_closed});
     reject<Turn>(TurnDevice{Fault::old_token});
     reject<Turn>(TurnDevice{Fault::ignore_ids});
@@ -456,6 +457,25 @@ TEST_CASE("live controls reject foreign streams late endpoint and duplicate medi
         CHECK(play<Turn, Input>(t, {invalid}).attempts() ==
               std::vector<Attempt>{{Effect::fence, 1}, {Effect::close, 1002}});
     }
+}
+
+TEST_CASE("cancel cannot name playback from an earlier turn") {
+    using A = Action;
+    const auto cancel = [](auto device) {
+        play<decltype(device), Input>(device, {{A::greeting},
+                                               {A::reply, 1, 1, 0, 0, Kind::greeting},
+                                               {A::answer, 1, 1, 2, 0, Kind::greeting},
+                                               {A::end_media, 1, 1, 2},
+                                               {A::drain},
+                                               {A::finish, 1, 1},
+                                               {A::greeting}});
+        return play<decltype(device), Input>(device, {{A::peer_cancel, 1, 2, 2}});
+    };
+    const std::vector<Attempt> rejected{{Effect::fence, 2}, {Effect::close, 1002}};
+    CHECK(cancel(Turn{}).attempts() == rejected);
+    CHECK(cancel(TurnDevice{}).attempts() == rejected);
+    CHECK(cancel(LedgerTurn{}).attempts() == rejected);
+    CHECK(cancel(TurnDevice{Fault::older_playback}).attempts() != rejected);
 }
 
 TEST_CASE("finish before a turn is a future control") {

@@ -60,6 +60,9 @@ Input Turn::writer(Draws &random) const {
         if (pending.back().effect == Effect::upload && random.below(2)) {
             return {A::close_input};
         }
+        if (pending.back().effect == Effect::listen_close && random.below(2)) {
+            return {A::callback, s.sid, s.turn, current_up, s.token};
+        }
         switch (random.below(4)) {
         case 0:
             return {A::peer_cancel, s.sid, s.turn};

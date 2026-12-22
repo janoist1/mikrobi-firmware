@@ -28,7 +28,9 @@ enum class Fault {
     crossed_role,
     crossed_twice,
     unchecked_cancel,
-    keep_queue
+    keep_queue,
+    upload_after_queued_close,
+    older_playback
 };
 
 struct TurnDevice {

@@ -8,7 +8,8 @@ using K = Kind;
 using R = Turn::Result;
 void TurnDevice::write(Attempt a, Port &port) {
     if (!queue.empty() && queue.back().effect == Effect::listen_close &&
-        (a.effect == Effect::upload || a.effect == Effect::listen_close)) {
+        (a.effect == Effect::listen_close ||
+         (a.effect == Effect::upload && fault != Fault::upload_after_queued_close))) {
         return;
     }
     if (blocked) {
@@ -158,7 +159,9 @@ void TurnDevice::control(const Input &e, Port &port) {
             return;
         }
         const bool invalid =
-            e.stream && (e.stream % 2 ? e.stream != up : e.stream <= base || e.stream > s.playback);
+            e.stream && (e.stream % 2 ? e.stream != up
+                                      : (e.stream <= base && fault != Fault::older_playback) ||
+                                            e.stream > s.playback);
         if (settled || (fault != Fault::unchecked_cancel && invalid)) {
             fail(port);
         } else {

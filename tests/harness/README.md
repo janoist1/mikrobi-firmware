@@ -15,8 +15,13 @@ ownership. Neither counter measures actual I2S loss.
 
 ## Run a device adapter
 
-Use `run_model<Turn, SessionAdapter>(seed, steps)` in a doctest case. The other machines
-are `Resume` and `Release`. Implement one synchronous `step(input, Port&)` returning the
+Turn and Resume adapters must pass both `run_model<Machine, Adapter>(seed, steps)`
+and the frozen vector replay in doctest.
+Include [model/replay.hpp](model/replay.hpp) and call
+`harness::replay_turns<Adapter>(TURN_VECTORS)` or
+`harness::replay_resume<Adapter>(RESUME_VECTORS)` with the projected file path.
+
+Implement one synchronous `step(input, Port&)` returning the
 machine's observable state. Bind the real outbound ports to the supplied observer during
 each step. Report every attempted handoff in order, even a failed or repeated handoff.
 Drain ready callbacks before returning. Keep no references to the observer. The adapter
@@ -42,8 +47,7 @@ after a cancel belong to the triggering step.
 The [coverage table](../FW-050/coverage.json) gives the source, ID and machine or
 exclusion reason for each S→D vector. The digest test checks the table against all
 eight files. The [lock](contract/lock.json) pins each file and the two FW-002
-registries. Only playback is a subset. Its single device case is unchanged and
-`device_subset` records the SHA-256 of the full server file.
+registries.
 
 The build projects the inputs and expected results separately into the preset
 directory. Both subjects and the oracle see the same inputs. Turn replay checks

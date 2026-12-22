@@ -30,9 +30,6 @@
     "tests/harness/contract/v1/vectors/hello.json": "d624456d295dcc4f4b96493d5c5098709936bdada6acaaffb4cc928918898883",
     "tests/harness/contract/v1/vectors/lifecycle.json": "7403de7e297a9f8c19f85b547edd04e4bbbe4762f4693bc934d90dc148293af7",
     "tests/harness/contract/v1/vectors/media_down.json": "30d343b3f9a87821fce2fcca828c131eb9d9818a227512ef2b87fc69f68fcf13",
-    "tests/harness/contract/v1/vectors/playback.json": "fd738fdc9f981d8e6e58d54e93f3fc6bf7b1db606028ec7d8479b51d7e03ff93"
-  },
-  "device_subset": {
     "tests/harness/contract/v1/vectors/playback.json": "730c6cff6150f90f0f63c94630978ea0bc962d7034f4ad4a8560e4a7355da816"
   }
 }
