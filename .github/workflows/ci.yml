@@ -2,7 +2,7 @@ name: Firmware quality gates
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'gate/**']
   pull_request:
   merge_group:
 
@@ -11,11 +11,13 @@ permissions:
 
 jobs:
   host:
-    name: Host gates (${{ matrix.os }})
+    name: Host gates (${{ matrix.os }}, ${{ matrix.preset }})
     strategy:
       fail-fast: false
       matrix:
         os: [macos-15, ubuntu-24.04]
+        # Every job runs all common gates plus one preset. Together they are tools/ci.sh.
+        preset: [host-debug, host-release, host-tsan]
     timeout-minutes: 20
     runs-on: ${{ matrix.os }}
     steps:
@@ -39,12 +41,26 @@ jobs:
       - name: Select the reviewed Xcode toolchain
         if: runner.os == 'macOS'
         run: printf '%s\n' 'DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer' >> "$GITHUB_ENV"
-      - name: Build and install pinned cppcheck in the runner
+      - name: Read the pinned cppcheck source
+        id: cppcheck
         run: |
           tools/ci.sh --fast
+          read -r archive digest < <(.venv/bin/python tools/gates/toolchain.py --cppcheck-source)
+          printf 'archive=%s\ndigest=%s\n' "$archive" "$digest" >> "$GITHUB_OUTPUT"
+      - name: Reuse the cppcheck built from this digest
+        id: cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/cppcheck
+          key: cppcheck-${{ matrix.os }}-${{ steps.cppcheck.outputs.digest }}
+      - name: Build and install pinned cppcheck in the runner
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          archive: ${{ steps.cppcheck.outputs.archive }}
+          digest: ${{ steps.cppcheck.outputs.digest }}
+        run: |
           export PATH="$PWD/.venv/bin:$PATH"
           mkdir -p build/cppcheck-src
-          read -r archive digest < <(.venv/bin/python tools/gates/toolchain.py --cppcheck-source)
           curl --fail --silent --show-error --location "$archive" --output build/cppcheck.tar.gz
           .venv/bin/python -c 'from hashlib import file_digest; import sys
           with open(sys.argv[1], "rb") as f:
@@ -57,19 +73,18 @@ jobs:
             -DUSE_BUNDLED_TINYXML2=ON
           cmake --build build/cppcheck-tool --parallel 2
           cmake --install build/cppcheck-tool
-          printf '%s\n' "$RUNNER_TEMP/cppcheck/bin" >> "$GITHUB_PATH"
+      - name: Put cppcheck on the path
+        run: printf '%s\n' "$RUNNER_TEMP/cppcheck/bin" >> "$GITHUB_PATH"
       - name: Run repository gates
-        run: tools/ci.sh
+        run: tools/ci.sh --preset ${{ matrix.preset }}
       - name: Archive gate evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: firmware-gates-${{ matrix.os }}
+          name: firmware-gates-${{ matrix.os }}-${{ matrix.preset }}
           path: |
             build/gate-evidence/run.json
             build/gate-evidence/toolchain.json
-            build/gate-evidence/host-debug.json
-            build/gate-evidence/host-release.json
-            build/gate-evidence/host-tsan.json
+            build/gate-evidence/${{ matrix.preset }}.json
             build/gate-evidence/map.json
           if-no-files-found: warn

@@ -2,11 +2,24 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-mode=${1:-}
-if [[ $# -gt 1 || ( "$mode" != "" && "$mode" != "--fast" ) ]]; then
-    printf 'Usage: %s [--fast]\n' "$0" >&2
+# --preset runs every common gate and one preset. Hosted CI runs all three side by side.
+presets=(host-debug host-release host-tsan)
+mode='' scope=full
+case "$#:${1:-}" in
+0:) ;;
+1:--fast) mode=--fast ;;
+2:--preset)
+    [[ " ${presets[*]} " == *" $2 "* && "$2" != *' '* ]] || {
+        printf 'Unknown preset: %s\n' "$2" >&2
+        exit 2
+    }
+    presets=("$2") scope=$2
+    ;;
+*)
+    printf 'Usage: %s [--fast | --preset <host preset>]\n' "$0" >&2
     exit 2
-fi
+    ;;
+esac
 
 export UV_CACHE_DIR="$PWD/.uv-cache"
 export UV_PROJECT_ENVIRONMENT="$PWD/.venv"
@@ -33,7 +46,7 @@ if ! mkdir build/.quality-gates-lock; then
 fi
 trap 'rmdir build/.quality-gates-lock' EXIT
 if [[ "$mode" != "--fast" ]]; then
-    python3.12 -I tools/gates/evidence.py start 0 full
+    python3.12 -I tools/gates/evidence.py start 0 "$scope"
 fi
 
 gate() {
@@ -42,7 +55,7 @@ gate() {
     printf '\n== %s ==\n' "$label"
     "$@" || status=$?
     if [[ "$mode" != "--fast" ]]; then
-        python3.12 -I tools/gates/evidence.py "$label" "$status" full
+        python3.12 -I tools/gates/evidence.py "$label" "$status" "$scope"
     fi
     if [[ "$status" -ne 0 ]]; then
         printf 'FAIL %s (exit %s)\n' "$label" "$status" >&2
@@ -69,7 +82,7 @@ if [[ "$mode" != "--fast" ]]; then
     host_cmake() { (cd host && "$cmake" "$@"); }
 
     gate 'Quality gate regression tests' "$py" tools/gates/regressions.py
-    for preset in host-debug host-release host-tsan; do
+    for preset in "${presets[@]}"; do
         gate "Configure $preset" host_cmake --fresh --preset "$preset"
         db="build/$preset/compile_commands.json"
         gate "Compile inventory, portable dependencies and clang-tidy ($preset)" \
@@ -84,4 +97,5 @@ if [[ "$mode" != "--fast" ]]; then
         --evidence build/gate-evidence/map.json
 fi
 
+[[ "$scope" == full ]] || mode="--preset $scope"
 printf '\nPASS firmware CI%s\n' "${mode:+ ($mode)}"
