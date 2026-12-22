@@ -51,10 +51,15 @@ struct EyesFeedback {
 // new activity is retried once at the next poll, then on the tick.
 //
 // Poll cadence: one poll sends one strip of up to 4 KiB, so the poll interval bounds the speed.
-// At 296 x 240 a new activity takes about 10 strips, eyes first, and about 7 more when a caption
-// changes with it. A full repaint takes 40. Poll at least every 10 ms for 10 to 15 frames per
-// second while speaking, and every 4 ms or faster to complete a new activity without a caption
-// change within 50 ms.
+// After show() with a new activity poll every 2 ms until its frame is complete, otherwise at
+// least every 5 ms. With a sink that finishes each strip before the next poll, this gives at
+// 296 x 240:
+// - A new activity completes within 50 ms, also when caption and badge change with it. It takes
+//   one poll more than its strips: 14 strips at most for the eyes, 22 with caption and badge.
+//   A transit line that changes in the same frame makes it 26 and needs a poll every 1 ms.
+// - Speech draws 12 or 13 frames in every second.
+// The first frame and the one after resume() take 40 strips. An activity that arrives during the
+// frame of another new activity waits for that frame.
 class EyesDisplay {
   public:
     EyesDisplay(hal::Display &port, const hal::MonotonicClock &clock, StripPool &pool,

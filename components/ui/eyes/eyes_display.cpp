@@ -234,7 +234,9 @@ void EyesDisplay::pause() noexcept {
     paused_ = true;
     if (active()) {
         port_.cancel(current_.generation);
+        const auto retried = retried_;
         drop(Status::cancelled);
+        retried_ = retried; // A pause is no failure, so the early retry stays available.
     }
     check();
 }

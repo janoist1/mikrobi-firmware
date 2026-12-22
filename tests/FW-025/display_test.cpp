@@ -314,6 +314,30 @@ TEST_CASE("pause fences the frame and resume repaints the whole screen") {
     CHECK(rig.panel.submitted.size() == sent);
 }
 
+TEST_CASE("a pause leaves the early retry of the new activity untouched") {
+    HeldRig rig;
+    rig.display.poll();
+    rig.drain();
+    rig.at(10'000);
+    rig.show({Activity::attention});
+    rig.display.poll();
+    REQUIRE(rig.panel.busy == 1);
+    rig.display.pause();
+    rig.release(Status::cancelled);
+    rig.at(500'000);
+    rig.display.resume();
+    rig.panel.refuse = Status::busy;
+    rig.display.poll();
+    CHECK(rig.display.feedback().refused == 1);
+    rig.panel.refuse = Status::ok;
+    rig.at(501'000);
+    rig.display.poll();
+    CHECK(rig.panel.busy == 1); // The retry, not the tick at 580 ms.
+    rig.drain();
+    CHECK(rig.display.feedback().activity_age_us == 1'000);
+    CHECK(rig.panel.pixels == rig.expected(501'000));
+}
+
 TEST_CASE("foreign and repeated completions change nothing") {
     HeldRig rig;
     rig.show({Activity::neutral});
