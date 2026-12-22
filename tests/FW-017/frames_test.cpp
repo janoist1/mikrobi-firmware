@@ -173,10 +173,10 @@ TEST_CASE("peer cancel fences before the writer selects another frame") {
     CHECK(r.peer.output.empty());
     CHECK(c.enqueue(id, Kind::control, "late", 1) == Status::stale);
     r.peer.blocked = true;
-    r.step(70'000);
+    r.step(60'000);
     REQUIRE(c.enqueue(id, Kind::cancelled, "reply", 1, 0) == Status::ok);
     r.pump();
-    CHECK(r.peer.tx.request.deadline.at.us == 75'000);
+    CHECK(r.peer.tx.request.deadline.at.us == 65'000);
     r.step(4'999);
     CHECK(c.state() == State::ready);
     r.step(1);
@@ -214,7 +214,7 @@ TEST_CASE("cancel preserves a healthy committed write and purges the queue") {
     r.pump(2);
     REQUIRE(r.peer.output.size() == 1);
     REQUIRE(c.enqueue(id, Kind::cancel, "cancel", 1, 0) == Status::ok);
-    CHECK(c.next_due() == 75'000);
+    CHECK(c.next_due() == 65'000);
     r.pump(1);
     CHECK(r.peer.output.size() == 2);
     r.peer.chunk = send_capacity;
@@ -289,8 +289,8 @@ TEST_CASE("a committed prefix still respects the original abort tier") {
     r.peer.blocked = true;
     r.step(50'000);
     REQUIRE(c.enqueue(id, Kind::cancel, "cancel", 1, 0) == Status::ok);
-    CHECK(c.next_due() == 75'000);
-    r.step(24'999);
+    CHECK(c.next_due() == 65'000);
+    r.step(14'999);
     CHECK(c.state() == State::ready);
     r.step(1);
     CHECK(r.peer.retired == id);

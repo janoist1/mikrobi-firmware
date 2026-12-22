@@ -58,8 +58,10 @@ struct Session {
     // byte or withdrawal, independently of any preceding turn reservation.
     virtual void stream_open(Time socket_id, std::uint32_t turn, std::uint32_t stream,
                              OpenResult result) noexcept = 0;
-    // No application message observed at or beyond the FEN-8 cutoff is delivered.
-    virtual Decision message(bool binary, Bytes bytes) noexcept = 0;
+    // At receive delivery, written_cancel is the turn whose complete cancel
+    // was already written and still awaits an answer, or zero. Only a matching
+    // cancelled may settle that turn. Never deliver input past the FEN-8 cutoff.
+    virtual Decision message(bool binary, Bytes bytes, std::uint32_t written_cancel) noexcept = 0;
 };
 
 // Two distinct, stable HAL pool mappings dedicated to this owner. Receive
@@ -144,9 +146,8 @@ class Client {
     // A turn frame is withdrawable until submission. Only confirmed byte
     // progress commits it. Finish committed frames before sending a cancel.
     // An unresolved loan cannot be withdrawn separately under hal-v1.0.
-    // The local abort budget includes wake lag, dispatch and teardown.
-    // It starts at detection. The peer's one-second
-    // acknowledgement window starts when the complete cancel is written.
+    // From detection reserve wake lag, dispatch and a full HAL pass for teardown.
+    // The peer's one-second window starts at the final cancel write callback.
     // Tag a new turn as turn_open. For listen_open supply the odd stream ID
     // and use stream_open instead if wake_event already reserved the turn.
     // Cancelling an unseen opener releases only the IDs it would consume.
@@ -182,6 +183,8 @@ class Client {
     Time abort_limit() const noexcept;
     Time timeout() const noexcept;
     bool staged() const noexcept;
+    // On hello expiry allow the full peer window, then flush 1002 on a
+    // writable stream before retrying. Never accept a late hello_ack.
     void check_time() noexcept;
     void completions() noexcept;
     void receive() noexcept;
@@ -224,7 +227,7 @@ class Client {
     std::uint32_t awaiting_turn_{};
     bool committed_{}, ping_writing_{};
     bool power_held_{}, ending_{};
-    Time deliveries_{}, hello_delivery_{};
+    Time deliveries_{}, hello_delivery_{}, cancel_delivery_{};
     std::array<char, 28> accept_{};
     detail::Decoder decoder_;
     std::array<char, text_limit> response_{};

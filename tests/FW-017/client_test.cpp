@@ -308,7 +308,7 @@ void expire_window(Robot &r, Time end) {
     CHECK(c.state() == State::draining);
     CHECK(r.peer.aborts == 1);
     CHECK(r.peer.closing.deadline.at.us == end + 105'000);
-    CHECK(c.next_due() == end + 80'000);
+    CHECK(c.next_due() == end + 70'000);
     r.peer.hold_fence = false;
     r.step(94'000);
     CHECK(c.counts().abort_failures == 0);
@@ -319,10 +319,14 @@ void expire_window(Robot &r, Time end) {
 void late_wake(Robot &r, Time hard_limit) {
     const auto &c = r.client;
     const auto due = c.next_due();
-    CHECK(due == hard_limit - 25'000);
+    CHECK(due == hard_limit - 35'000);
     r.peer.hold_fence = true;
     r.peer.cancel_cost = 1'000;
+    r.peer.before_delivery = 10'000;
+    const auto loan = r.peer.rx.buffer.handle;
+    REQUIRE(r.peer.pool.loaned(loan));
     r.step(due - r.peer.clock.now().us + 20'000);
+    CHECK_FALSE(r.peer.pool.loaned(loan));
     CHECK(r.peer.aborts == 1);
     CHECK(r.peer.retired == c.generation());
     CHECK(c.state() == State::draining);

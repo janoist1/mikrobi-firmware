@@ -11,9 +11,9 @@ namespace {
 using detail::abort_budget;
 using detail::plus;
 using detail::write_budget;
-// Local aborts need time for HAL dispatch and fence completion after wakeup.
-constexpr Time wake_lag = 20'000, teardown_reserve = 5'000;
-constexpr Time abort_margin = wake_lag + teardown_reserve;
+// Returning outstanding loans can take a full HAL pass after dispatch.
+constexpr Time wake_lag = 20'000, dispatch_reserve = 5'000, hal_pass = 10'000;
+constexpr Time abort_margin = wake_lag + dispatch_reserve + hal_pass;
 constexpr Time abort_trigger(Time end) { return end == UINT64_MAX ? end : end - abort_margin; }
 bool live(State state) {
     return state == State::connecting || state == State::upgrading || state == State::hello ||
@@ -95,7 +95,7 @@ void Client::connect() noexcept {
     generation_ = generation_ ? generation_ + 2 : 1;
     sequence_ = 0;
     state_ = State::connecting;
-    deliveries_ = hello_delivery_ = 0;
+    deliveries_ = hello_delivery_ = cancel_delivery_ = 0;
     ending_ = reply_ = committed_ = ping_writing_ = false;
     pending_close_.reset();
     pending_open_ = 0;
@@ -229,7 +229,10 @@ Time Client::next_due() const noexcept {
 
 void Client::check_time() noexcept {
     const auto now = clock_.now().us;
-    if (live(state_) && now >= timeout()) {
+    if (state_ == State::hello && now >= phase_due_) {
+        power(false);
+        close(1002, State::waiting);
+    } else if (live(state_) && now >= timeout()) {
         retire(state_ == State::closing ? next_ : State::waiting, now, delay_);
     }
 }
@@ -307,6 +310,10 @@ void Client::receive() noexcept {
 }
 
 void Client::input() noexcept {
+    if (state_ == State::hello && reading_.observed >= phase_due_) {
+        check_time();
+        return;
+    }
     const auto &event = reading_.value;
     if (event.result.status != Status::ok || !(event.buffer == rx_.buffer.handle) ||
         event.bytes == 0 || event.bytes > rx_.buffer.bytes || event.bytes > text_limit) {
@@ -387,6 +394,7 @@ void Client::frame_sent() noexcept {
         ping_writing_ = false;
         pong_due_ = plus(idle_, 10'000'000);
     } else if (sending_ == Kind::cancel) {
+        cancel_delivery_ = writing_.delivery;
         awaiting_turn_ = sending_turn_;
         ack_due_ = plus(idle_, 1'000'000);
     } else if (sending_ == Kind::goodbye) {

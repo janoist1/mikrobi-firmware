@@ -86,7 +86,7 @@ struct App final : Session {
         ++(result == OpenResult::committed ? streams_committed : streams_withdrawn);
     }
     Decision before_hello(Bytes bytes) noexcept override { return negotiate(false, bytes, true); }
-    Decision message(bool binary, Bytes bytes) noexcept override {
+    Decision message(bool binary, Bytes bytes, std::uint32_t written_cancel) noexcept override {
         if (negotiated) {
             if (!binary && (bytes == "endpoint" || bytes == "timeout")) {
                 return {Action::accept, 0, 0, 0, 0, 0, 1};
@@ -95,8 +95,12 @@ struct App final : Session {
                 return {Action::accept, 0, 0, 0, 1};
             }
             if (!binary && (bytes == "cancelled" || bytes == "other")) {
-                ++acknowledgements;
-                return {Action::accept, 0, 0, 0, 0, bytes == "cancelled" ? 1U : 2U};
+                const auto turn = bytes == "cancelled" ? 1U : 2U;
+                if (turn == written_cancel) {
+                    ++acknowledgements;
+                }
+                // Return the decoded ID so the writer also checks eligibility.
+                return {Action::accept, 0, 0, 0, 0, turn};
             }
             messages.emplace_back(bytes);
             return {};
@@ -151,8 +155,8 @@ struct Peer final : hal::Network {
     hal::Receiver<hal::Completion> fence{};
     hal::Request opening{}, closing{};
     hal::TlsResumption type{};
-    Status write_status{Status::ok}, validation{Status::ok}, admission{Status::ok},
-        abort_result{Status::ok};
+    Status write_status{Status::ok}, read_status{Status::ok}, validation{Status::ok},
+        admission{Status::ok}, abort_result{Status::ok};
     std::string output, input;
     bool blocked{}, delay{}, invalid{}, stalled_connect{};
     Time retired{}, connects{}, aborts{}, after_delivery{};
@@ -242,7 +246,7 @@ struct Peer final : hal::Network {
             input.erase(0, n);
         }
         pool.release(t.buffer.handle);
-        auto status = sending ? write_status : Status::ok;
+        auto status = sending ? write_status : read_status;
         t.receiver.notify(t.receiver.context,
                           {{op, cancelled ? Status::cancelled : status}, t.buffer.handle, n});
         t = {};

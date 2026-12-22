@@ -218,18 +218,21 @@ void Client::message(bool binary, Bytes bytes) noexcept {
         close(1002, State::denied);
         return;
     }
-    // Buffer bookkeeping runs write-first. Negotiation follows HAL delivery
-    // order even when both callbacks have the same monotonic timestamp.
+    // Both acknowledgements depend on callback order, even when timestamps
+    // tie and write bookkeeping has already consumed the later completion.
     const bool early =
         state_ == State::hello && (!hello_delivery_ || reading_.delivery < hello_delivery_);
-    const auto decision = early ? session_.before_hello(bytes) : session_.message(binary, bytes);
+    const auto written_cancel =
+        ack_due_ && cancel_delivery_ < reading_.delivery ? awaiting_turn_ : 0U;
+    const auto decision =
+        early ? session_.before_hello(bytes) : session_.message(binary, bytes, awaiting_turn_);
     if (decision.action == Action::deny || decision.action == Action::retry) {
         close(decision.close_code, decision.action == Action::deny ? State::denied : State::waiting,
               Time{decision.retry_ms} * 1000);
         return;
     }
     if (state_ == State::ready && decision.action == Action::accept) {
-        if (ack_due_ && decision.acknowledged_turn == awaiting_turn_) {
+        if (written_cancel && decision.acknowledged_turn == written_cancel) {
             ack_due_ = awaiting_turn_ = 0;
         }
         if (decision.fence_turn && cancel_turn(decision.fence_turn, received) == hal::Status::ok &&

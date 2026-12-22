@@ -323,7 +323,11 @@
     "wss::endpoint withdraws only upload work before reply selection",
     "wss::endpoint respects committed prefixes and fences an unresolved upload",
     "wss::reserved listen resolves the stream separately from the turn",
-    "wss::sixty millisecond upload cap includes staged blocked and partial frames"
+    "wss::sixty millisecond upload cap includes staged blocked and partial frames",
+    "wss::same poll cancelled must follow the final cancel byte",
+    "wss::premature cancelled leaves a later acknowledgement eligible",
+    "wss::hello expiry sends 1002 after the full window before retry",
+    "wss::unanswered hello has a bounded close flush"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",
