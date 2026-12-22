@@ -57,6 +57,14 @@ class Playout {
                        const opus::Packet &data) noexcept;
     hal::Status end(PlaybackStream stream, wire::MediaEnd boundary) noexcept;
 
+    // For independently paced TX, deliver each device advance in owner order
+    // before poll. Timestamp at consumption on the shared clock, never at delivery.
+    // through is the exclusive 24 kHz media position, including partial blocks
+    // and excluding underrun silence. Only HAL callbacks return loan ownership.
+    // Stale notifications have no effect. A late advance fences the stream.
+    hal::Status rendered(PlaybackStream stream, wire::Count through,
+                         hal::MonotonicTime at) noexcept;
+
     // Pump independently of the writer, including while reclaiming cancelled
     // loans. Errors fence locally and require turn cancellation. Take reports
     // only with writer capacity, discarding uncommitted reports on a fence.

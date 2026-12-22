@@ -279,6 +279,10 @@ void Playout::observe_gaps() noexcept {
     gaps_ = count;
 }
 
+Status Playout::rendered(PlaybackStream, wire::Count, hal::MonotonicTime) noexcept {
+    return Status::ok;
+}
+
 Status Playout::poll() noexcept {
     if (phase_ == Phase::stopping) {
         port_.poll();
