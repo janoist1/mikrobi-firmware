@@ -92,6 +92,8 @@ void Client::connect() noexcept {
     sequence_ = 0;
     state_ = State::connecting;
     hello_sent_ = ending_ = reply_ = committed_ = ping_writing_ = false;
+    pending_close_.reset();
+    pending_open_ = 0;
     ack_due_ = awaiting_turn_ = 0;
     pong_due_ = reply_due_ = delay_ = fenced_turn_ = order_ = response_size_ = 0;
     sending_ = Kind::control;
@@ -345,6 +347,11 @@ void Client::sent() noexcept {
         return;
     }
     idle_ = writing_.observed;
+    if (sending_ == Kind::turn_open && !committed_) {
+        MIKROBI_INVARIANT(pending_open_ == sending_turn_);
+        pending_open_ = 0;
+        session_.turn_open(generation_, sending_turn_, OpenResult::committed);
+    }
     unsent_ -= event.bytes;
     if (unsent_) {
         committed_ = true;
@@ -357,7 +364,11 @@ void Client::sent() noexcept {
     } else if (state_ == State::hello) {
         hello_sent_ = true;
     } else if (state_ == State::closing) {
-        retire(next_, idle_, delay_);
+        if (pending_close_) {
+            write_close(*pending_close_);
+        } else {
+            retire(next_, idle_, delay_);
+        }
     } else if (ping_writing_) {
         ping_writing_ = false;
         pong_due_ = plus(idle_, 10'000'000);
@@ -376,7 +387,18 @@ char *Client::storage(std::size_t index) noexcept {
     return index < media_.size() ? media_[index].data() : controls_[index - media_.size()].data();
 }
 
-Status Client::cancel_turn(std::uint32_t turn, Time detected) noexcept {
+void Client::purge(std::uint32_t turn) noexcept {
+    if (unsent_ && sending_turn_ == turn && !urgent(sending_) && !committed_) {
+        clear_tx();
+        sending_turn_ = 0;
+        sending_ = Kind::control;
+    }
+    std::replace_if(
+        queue_.begin(), queue_.end(),
+        [turn](const Item &item) { return item.turn == turn && !urgent(item.kind); }, Item{});
+}
+
+Status Client::cancel_turn(std::uint32_t turn, Time detected, bool withdraw) noexcept {
     if (turn < fenced_turn_) {
         return Status::stale;
     }
@@ -384,26 +406,20 @@ Status Client::cancel_turn(std::uint32_t turn, Time detected) noexcept {
     if (detected > now) {
         return Status::invalid;
     }
-    const auto end = plus(detected, abort_budget);
-    if (now >= abort_trigger(end)) {
+    // hal-v1.0 cannot separately recall a loan with unknown byte progress.
+    const bool unresolved =
+        writing_.busy && sending_turn_ == turn && !urgent(sending_) && !committed_;
+    if (unresolved || (!withdraw && now >= abort_trigger(plus(detected, abort_budget)))) {
         abort(generation_, detected);
         return Status::cancelled;
     }
-    if (unsent_ && sending_turn_ == turn && !urgent(sending_) && !committed_) {
-        // hal-v1.0 can only withdraw an unresolved loan by retiring its
-        // stream. Never poll that loan again before fencing the generation.
-        if (writing_.busy) {
-            abort(generation_, detected);
-            return Status::cancelled;
-        }
-        clear_tx();
-        sending_turn_ = 0;
-        sending_ = Kind::control;
+    purge(turn);
+    if (withdraw) {
+        pending_open_ = 0;
+        session_.turn_open(generation_, turn, OpenResult::withdrawn);
+    } else {
+        fenced_turn_ = turn;
     }
-    fenced_turn_ = turn;
-    std::replace_if(
-        queue_.begin(), queue_.end(),
-        [turn](const Item &item) { return item.turn == turn && !urgent(item.kind); }, Item{});
     return Status::ok;
 }
 
@@ -414,13 +430,15 @@ Status Client::enqueue(Time socket_id, Kind kind, Bytes data, std::uint32_t turn
     }
     const bool media = kind == Kind::media;
     if (data.empty() || data.size() > (media ? packet_cap_ : text_limit) ||
-        (!turn && (media || urgent(kind)))) {
+        (!turn && (media || urgent(kind) || kind == Kind::turn_open)) ||
+        (kind == Kind::turn_open && pending_open_)) {
         return Status::invalid;
     }
     Time due = 0;
     if (urgent(kind)) {
-        const auto status = cancel_turn(turn, detected);
-        if (status != Status::ok) {
+        const bool withdraw = kind == Kind::cancel && pending_open_ == turn;
+        const auto status = cancel_turn(turn, detected, withdraw);
+        if (status != Status::ok || withdraw) {
             return status;
         }
         due = plus(detected, abort_budget);
@@ -435,6 +453,9 @@ Status Client::enqueue(Time socket_id, Kind kind, Bytes data, std::uint32_t turn
         if (media == (i < media_.size()) && !queue_[i].order) {
             std::memcpy(storage(i), data.data(), data.size());
             queue_[i] = {++order_, due, kind, turn, data.size()};
+            if (kind == Kind::turn_open) {
+                pending_open_ = turn;
+            }
             ending_ = kind == Kind::goodbye;
             return Status::ok;
         }

@@ -296,3 +296,172 @@ TEST_CASE("a committed prefix still respects the original abort tier") {
     CHECK(r.peer.retired == id);
     CHECK(r.peer.closing.deadline.at.us == 100'000);
 }
+
+TEST_CASE("withdrawn turn opener returns its IDs without a future cancel") {
+    for (unsigned polls : {0U, 1U}) {
+        Robot r;
+        r.ready();
+        auto &c = r.client;
+        auto id = c.generation();
+        constexpr Bytes open = "listen_open 1 1";
+        REQUIRE(c.enqueue(id, Kind::turn_open, open, 1) == Status::ok);
+        REQUIRE(c.enqueue(id, Kind::media, "old", 1) == Status::ok);
+        r.pump(polls);
+        CHECK(r.app.committed == 0);
+        REQUIRE(c.enqueue(id, Kind::cancel, "cancel", 1) == Status::ok);
+        CHECK(r.app.withdrawn == 1);
+        CHECK(r.app.opened_on == id);
+        CHECK(r.app.opened_turn == 1);
+        r.pump();
+        CHECK(r.peer.output.empty());
+        CHECK(c.next_due() == 20'000'000);
+        REQUIRE(c.enqueue(id, Kind::turn_open, open, 1) == Status::ok);
+        r.pump();
+        CHECK(r.take(1, open));
+        CHECK(r.app.committed == 1);
+        CHECK(r.app.withdrawn == 1);
+        CHECK(r.peer.output.empty());
+    }
+}
+
+TEST_CASE("one committed opener byte consumes the turn even before a reserved listen") {
+    Robot r;
+    r.ready();
+    auto &c = r.client;
+    auto id = c.generation();
+    CHECK(c.enqueue(id, Kind::turn_open, "wake_event") == Status::invalid);
+    REQUIRE(c.enqueue(id, Kind::turn_open, "wake_event", 1) == Status::ok);
+    REQUIRE(c.enqueue(id, Kind::control, "listen_open", 1) == Status::ok);
+    r.peer.chunk = 1;
+    r.pump(2);
+    REQUIRE(r.peer.output.size() == 1);
+    CHECK(r.app.committed == 1);
+    CHECK(r.app.opened_on == id);
+    CHECK(r.app.opened_turn == 1);
+    REQUIRE(c.enqueue(id, Kind::cancel, "cancel", 1) == Status::ok);
+    r.pump(40);
+    CHECK(r.take(1, "wake_event"));
+    CHECK(r.take(1, "cancel"));
+    CHECK(r.peer.output.empty());
+    CHECK(r.app.withdrawn == 0);
+    CHECK(r.app.committed == 1);
+    CHECK(c.enqueue(id, Kind::turn_open, "reuse", 1) == Status::stale);
+}
+
+TEST_CASE("late acknowledgement never settles the turn inside HAL poll") {
+    for (Time lag : {1U, 2U}) {
+        Robot r;
+        r.ready();
+        auto &c = r.client;
+        REQUIRE(c.enqueue(c.generation(), Kind::cancel, "cancel", 1) == Status::ok);
+        r.pump();
+        r.peer.input = packet(129, "cancelled") + packet(129, "late");
+        r.peer.before_delivery = lag;
+        r.step(999'999);
+        CHECK(r.app.acknowledgements == 0);
+        CHECK(r.app.messages.empty());
+        CHECK(c.state() == State::waiting);
+        CHECK(r.peer.aborts == 1);
+    }
+}
+
+TEST_CASE("fatal overload alongside upgrade defers without sending hello") {
+    Robot r;
+    r.begin();
+    r.peer.output.clear();
+    r.peer.input =
+        std::string(upgrade) +
+        packet(129, R"({"v":1,"type":"error","fatal":true,"retry_ms":45000,"code":"overload"})");
+    r.pump();
+    CHECK(r.take(8, "\x03\xf5"));
+    CHECK(r.peer.output.empty());
+    CHECK(r.client.state() == State::waiting);
+    CHECK(r.client.retry_at() == 45'000'000);
+    r.step(44'999'999);
+    CHECK(r.peer.connects == 1);
+    r.step(1);
+    CHECK(r.peer.connects == 2);
+}
+
+TEST_CASE("early acknowledgement or nonfatal error never confirms hello") {
+    for (Bytes text : {ack, Bytes{R"({"v":1,"type":"error","fatal":false,"code":"busy"})"}}) {
+        Robot r;
+        r.begin();
+        r.peer.output.clear();
+        r.peer.input = std::string(upgrade) + packet(129, text);
+        r.pump();
+        CHECK_FALSE(r.app.negotiated);
+        CHECK(r.take(8, "\x03\xea"));
+        CHECK(r.peer.output.empty());
+        CHECK(r.client.state() == State::denied);
+    }
+}
+
+TEST_CASE("protocol close follows a progressing prefix and drops queued media") {
+    Robot r;
+    r.ready();
+    auto &c = r.client;
+    REQUIRE(c.enqueue(c.generation(), Kind::media, "audio", 1) == Status::ok);
+    REQUIRE(c.enqueue(c.generation(), Kind::media, "drop", 1) == Status::ok);
+    r.peer.chunk = 1;
+    r.pump(2);
+    REQUIRE(r.peer.output.size() == 1);
+    r.peer.input = packet(131, "");
+    r.pump(40);
+    CHECK(r.take(2, "audio"));
+    CHECK(r.take(8, "\x03\xea"));
+    CHECK(r.peer.output.empty());
+    CHECK(c.state() == State::denied);
+}
+
+TEST_CASE("a stalled prefix cannot extend a protocol close flush") {
+    Robot r;
+    r.ready();
+    auto &c = r.client;
+    REQUIRE(c.enqueue(c.generation(), Kind::media, "audio", 1) == Status::ok);
+    r.peer.chunk = 1;
+    r.pump(2);
+    r.peer.blocked = true;
+    r.peer.input = packet(131, "");
+    r.step(200'000);
+    CHECK(c.state() == State::closing);
+    CHECK(c.next_due() == 250'000);
+    r.step(49'999);
+    CHECK(r.peer.aborts == 0);
+    r.step(1);
+    CHECK(c.state() == State::denied);
+    CHECK(r.peer.aborts == 1);
+    CHECK(r.peer.output.size() == 1);
+}
+
+TEST_CASE("a stale opener callback cannot commit a reused turn after reconnect") {
+    Robot r;
+    r.ready();
+    auto &c = r.client;
+    auto id = c.generation();
+    r.peer.blocked = true;
+    REQUIRE(c.enqueue(id, Kind::turn_open, "old", 1) == Status::ok);
+    r.pump();
+    auto old = r.peer.tx;
+    REQUIRE(old.receiver.notify != nullptr);
+    CHECK(c.enqueue(id, Kind::cancel, "cancel", 1) == Status::cancelled);
+    r.peer.blocked = false;
+    r.pump();
+    CHECK(r.peer.output.empty());
+    CHECK(r.app.withdrawn == 0);
+    r.step(c.retry_at());
+    r.ready();
+    REQUIRE(c.generation() != id);
+    REQUIRE(c.enqueue(c.generation(), Kind::turn_open, "new", 1) == Status::ok);
+    r.peer.blocked = true;
+    r.pump();
+    old.receiver.notify(old.receiver.context,
+                        {{old.request.operation, Status::ok}, old.buffer.handle, 1});
+    r.pump(1);
+    CHECK(r.app.committed == 0);
+    r.peer.blocked = false;
+    r.pump();
+    CHECK(r.take(1, "new"));
+    CHECK(r.app.committed == 1);
+    CHECK(r.app.opened_on == c.generation());
+}

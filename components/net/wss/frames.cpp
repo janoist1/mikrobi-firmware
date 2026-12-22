@@ -209,19 +209,24 @@ void Client::dispatch(detail::Frame event) noexcept {
 }
 
 void Client::message(bool binary, Bytes bytes) noexcept {
-    if (state_ == State::hello && (binary || !hello_sent_)) {
+    const auto received = reading_.observed;
+    if (ack_due_ && received >= ack_due_) {
+        retire(State::waiting, clock_.now().us);
+        return;
+    }
+    if (state_ == State::hello && binary) {
         close(1002, State::denied);
         return;
     }
-    const auto received = reading_.observed;
-    const auto decision = session_.message(binary, bytes);
+    const bool early = state_ == State::hello && !hello_sent_;
+    const auto decision = early ? session_.before_hello(bytes) : session_.message(binary, bytes);
     if (decision.action == Action::deny || decision.action == Action::retry) {
         close(decision.close_code, decision.action == Action::deny ? State::denied : State::waiting,
               Time{decision.retry_ms} * 1000);
         return;
     }
     if (state_ == State::ready && decision.action == Action::accept) {
-        if (received < ack_due_ && decision.acknowledged_turn == awaiting_turn_) {
+        if (ack_due_ && decision.acknowledged_turn == awaiting_turn_) {
             ack_due_ = awaiting_turn_ = 0;
         }
         if (decision.fence_turn && cancel_turn(decision.fence_turn, received) == hal::Status::ok &&
@@ -230,7 +235,7 @@ void Client::message(bool binary, Bytes bytes) noexcept {
         }
         return;
     }
-    if (state_ != State::hello || decision.action != Action::confirmed ||
+    if (early || state_ != State::hello || decision.action != Action::confirmed ||
         decision.payload_cap < 512 || decision.payload_cap > 1275) {
         close(1002, State::denied);
         return;
@@ -243,14 +248,29 @@ void Client::message(bool binary, Bytes bytes) noexcept {
 
 void Client::close(std::uint16_t code, State after, Time delay) noexcept {
     const auto now = clock_.now().us;
-    if (unsent_) {
+    if (writing_.done || (writing_.busy && !committed_)) {
+        // A failed send or an unresolved loan leaves no usable frame boundary.
         retire(after, now, delay);
         return;
     }
     state_ = State::closing;
     next_ = after;
     delay_ = delay;
+    phase_due_ = detail::plus(now, detail::write_budget);
+    if (committed_) {
+        pending_close_ = code;
+        write_due_ = std::min(write_due_, phase_due_);
+        return;
+    }
+    if (unsent_) {
+        clear_tx();
+    }
+    write_close(code);
+}
+
+void Client::write_close(std::uint16_t code) noexcept {
+    pending_close_.reset();
     const char body[] = {static_cast<char>(code >> 8), static_cast<char>(code)};
-    frame(Opcode::close, {body, code ? 2U : 0U}, detail::plus(now, detail::write_budget));
+    frame(Opcode::close, {body, code ? 2U : 0U}, phase_due_);
 }
 } // namespace mikrobi::wss

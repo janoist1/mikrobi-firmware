@@ -36,6 +36,9 @@ inline std::string packet(unsigned first, Bytes body) {
 struct App final : Session {
     bool power{}, entropy{true}, negotiated{}, bad_token{};
     unsigned holds{}, releases{}, tokens{};
+    unsigned acknowledgements{}, committed{}, withdrawn{};
+    Time opened_on{};
+    std::uint32_t opened_turn{};
     std::uint8_t seed{};
     wire::Codec codec;
     wire::Hello offer{};
@@ -67,27 +70,44 @@ struct App final : Session {
                      offer_text.size(), n);
         return {offer_text.data(), n};
     }
+    void turn_open(Time socket, std::uint32_t turn, OpenResult result) noexcept override {
+        opened_on = socket;
+        opened_turn = turn;
+        ++(result == OpenResult::committed ? committed : withdrawn);
+    }
+    Decision before_hello(Bytes bytes) noexcept override { return negotiate(false, bytes, true); }
     Decision message(bool binary, Bytes bytes) noexcept override {
         if (negotiated) {
             if (!binary && bytes == "cancel") {
                 return {Action::accept, 0, 0, 0, 1};
             }
             if (!binary && (bytes == "cancelled" || bytes == "other")) {
+                ++acknowledgements;
                 return {Action::accept, 0, 0, 0, 0, bytes == "cancelled" ? 1U : 2U};
             }
             messages.emplace_back(bytes);
             return {};
         }
+        return negotiate(binary, bytes, false);
+    }
+    Decision negotiate(bool binary, Bytes bytes, bool terminal_only) noexcept {
         wire::Event event;
         if (binary ||
             codec.decode(wire::Sender::server, {}, bytes, event) != wire::Status::accept) {
             return {Action::deny, 1002};
         }
         if (auto *error = std::get_if<wire::Error>(&event.body)) {
+            if (!error->fatal) {
+                return {Action::deny, 1002};
+            }
             if (error->code == "overload") {
                 return {Action::retry, 1013, error->retry_ms.value_or(0)};
             }
-            return {Action::deny, 1008};
+            return {Action::deny,
+                    static_cast<std::uint16_t>(error->code == "policy" ? 1008 : 1002)};
+        }
+        if (terminal_only) {
+            return {Action::deny, 1002};
         }
         auto *profile = std::get_if<wire::Ack>(&event.body);
         negotiated = profile && wire::confirm(offer, event.sid, *profile) == wire::Status::accept;
@@ -124,7 +144,7 @@ struct Peer final : hal::Network {
     bool blocked{}, delay{}, invalid{}, stalled_connect{};
     Time retired{}, connects{}, aborts{}, after_delivery{};
     bool hold_fence{};
-    Time after_fence{};
+    Time after_fence{}, before_delivery{};
     hal::Operation last{};
     std::uint32_t chunk = send_capacity;
 
@@ -219,6 +239,8 @@ struct Peer final : hal::Network {
             tls.notify(tls.context, {{opening.operation, validation}, type});
             tls = {};
         }
+        clock.advance(before_delivery);
+        before_delivery = 0;
         advance(rx, false);
         advance(tx, true);
         clock.advance(after_delivery);

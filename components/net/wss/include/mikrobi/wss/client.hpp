@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <optional>
 #include <string_view>
 
 #include "mikrobi/hal/monotonic_clock.hpp"
@@ -14,6 +15,7 @@ inline constexpr std::size_t send_capacity = text_limit + 8;
 
 enum class State { off, waiting, connecting, upgrading, hello, ready, closing, draining, denied };
 enum class Action { accept, confirmed, retry, deny };
+enum class OpenResult { committed, withdrawn };
 struct Decision {
     Action action{};
     std::uint16_t close_code{};
@@ -42,6 +44,13 @@ struct Session {
     virtual Bytes bearer() noexcept = 0;
     virtual void handshake_power(bool hold) noexcept = 0;
     virtual Bytes hello() noexcept = 0;
+    // Validate text received before hello is written without installing an
+    // acknowledgement. Only a fatal error may select a terminal outcome.
+    virtual Decision before_hello(Bytes bytes) noexcept = 0;
+    // For this generation's new turn, consume its IDs on the first socket
+    // byte or release them on local withdrawal. Transport loss ends all IDs.
+    virtual void turn_open(Time socket_id, std::uint32_t turn, OpenResult result) noexcept = 0;
+    // No application message observed at or beyond the FEN-8 cutoff is delivered.
     virtual Decision message(bool binary, Bytes bytes) noexcept = 0;
 };
 
@@ -85,7 +94,7 @@ class Decoder {
 };
 } // namespace detail
 
-enum class Kind { control, media, cancel, cancelled, goodbye };
+enum class Kind { control, media, cancel, cancelled, goodbye, turn_open };
 
 // One serialized I/O owner, fresh exclusive Network, provision off stack.
 // start -> waiting -> connecting -> upgrading -> hello -> ready. Every exit
@@ -128,6 +137,9 @@ class Client {
     // An unresolved loan cannot be withdrawn separately under hal-v1.0.
     // The local abort budget starts at detection. The peer's one-second
     // acknowledgement window starts when the complete cancel is written.
+    // Tag only an opener of a new turn as turn_open. A listen_open after
+    // a committed reservation is control. Cancelling an unseen opener
+    // succeeds locally, reports withdrawal and leaves its IDs reusable.
     hal::Status enqueue(Time socket_id, Kind kind, Bytes data, std::uint32_t turn = 0,
                         Time detected = 0) noexcept;
 
@@ -167,8 +179,12 @@ class Client {
     void upgrade() noexcept;
     void dispatch(detail::Frame frame) noexcept;
     void message(bool binary, Bytes bytes) noexcept;
+    // Drop unsubmitted work. For a committed frame finish its suffix before
+    // the close, bounded by the original write deadline and one flush budget.
     void close(std::uint16_t code, State after, Time delay = 0) noexcept;
-    hal::Status cancel_turn(std::uint32_t turn, Time detected) noexcept;
+    void write_close(std::uint16_t code) noexcept;
+    void purge(std::uint32_t turn) noexcept;
+    hal::Status cancel_turn(std::uint32_t turn, Time detected, bool withdraw = false) noexcept;
     void write_next() noexcept;
     void send() noexcept;
     void sent() noexcept;
@@ -189,6 +205,8 @@ class Client {
     Pending<hal::BufferCompletion> reading_, writing_;
     Pending<hal::Completion> fence_;
     Time ack_due_{};
+    std::optional<std::uint16_t> pending_close_;
+    std::uint32_t pending_open_{};
     std::uint32_t awaiting_turn_{};
     bool committed_{}, ping_writing_{};
     bool power_held_{}, hello_sent_{}, ending_{};

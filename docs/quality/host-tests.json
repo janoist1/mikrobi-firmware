@@ -309,7 +309,15 @@
     "wss::an unresolved turn loan is fenced before it can transmit",
     "wss::a committed prefix still respects the original abort tier",
     "wss::TLS and upgrade each grant the last microsecond",
-    "wss::pong window starts when the complete ping is written"
+    "wss::pong window starts when the complete ping is written",
+    "wss::withdrawn turn opener returns its IDs without a future cancel",
+    "wss::one committed opener byte consumes the turn even before a reserved listen",
+    "wss::late acknowledgement never settles the turn inside HAL poll",
+    "wss::fatal overload alongside upgrade defers without sending hello",
+    "wss::early acknowledgement or nonfatal error never confirms hello",
+    "wss::protocol close follows a progressing prefix and drops queued media",
+    "wss::a stalled prefix cannot extend a protocol close flush",
+    "wss::a stale opener callback cannot commit a reused turn after reconnect"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",
