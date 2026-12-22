@@ -199,13 +199,18 @@
     "harness::cancel deadline charges only excess time to resume",
     "harness::reset between selected record and slot request cannot retry",
     "harness::failure identifies event states and complete traces",
+    "harness::server settlement closes the crossing window and repeated cancel is inert",
+    "harness::live controls reject foreign streams late endpoint and duplicate media end",
+    "harness::finish before a turn is a future control",
+    "harness::unmarked pending boot generates resets instead of candidate confirmation",
+    "harness::queued close stops capture before the socket accepts it",
     "harness::capture unwraps counters and reports missing blocks per boot",
     "harness::radio deadline wins at equality and late writes have no effect",
     "harness::peer loss distinguishes request and response loss",
     "harness::power interruption persists only a torn prefix across reset",
-    "harness::both audio fakes accept the shared monotonic clock",
     "harness::release follows every pinned server crash boundary",
-    "harness::device fencing vectors check disposition close code and committed output"
+    "harness::device vectors check Turn verdicts close numbers and effects on all three implementations",
+    "harness::device vectors check Resume confirmation on all three implementations"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",

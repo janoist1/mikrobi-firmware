@@ -32,6 +32,14 @@ enum class Link {
 };
 enum class Connection { closed, negotiating, ready, active, cancelling };
 enum class Context { fresh, resumed, expired };
+// NEG-5 at the lifecycle boundary, after profile negotiation. Never
+// accept the offered sid. Fresh iff no resume record was offered and
+// selected together. Failure closes 1002 with no session established.
+struct HelloAck {
+    unsigned offered = 0, sid = 0;
+    bool selected = false;
+    Context context = Context::fresh;
+};
 struct ResumeState {
     Connection phase = Connection::closed;
     Context context = Context::fresh;
@@ -53,6 +61,7 @@ struct Resume {
     unsigned issued = 0, wait_ms = 0;
     std::uint64_t age_ms = 0;
     Link generate(Draws &random) const;
+    ResumeState step(HelloAck ack, Port &port);
     ResumeState step(Link event, Port &port);
 };
 

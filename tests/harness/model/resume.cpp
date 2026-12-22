@@ -54,6 +54,18 @@ Link Resume::generate(Draws &random) const {
     return static_cast<Link>(random.below(static_cast<unsigned>(Link::count)));
 }
 
+ResumeState Resume::step(HelloAck ack, Port &port) {
+    const bool resume = ack.offered && ack.selected;
+    if (ack.sid == ack.offered || resume == (ack.context == Context::fresh)) {
+        port({Effect::close, 1002});
+        state.phase = Connection::closed;
+    } else {
+        issued = ack.sid;
+        state = {Connection::ready, ack.context, issued, 0};
+    }
+    return state;
+}
+
 ResumeState Resume::step(Link event, Port &port) {
     using C = Connection;
     using L = Link;
@@ -92,7 +104,8 @@ ResumeState Resume::step(Link event, Port &port) {
         port({Effect::cancel, s.settled + 1});
         p = C::cancelling;
         wait_ms = 0;
-    } else if (event == L::ack && (p == C::active || (p == C::ready && !s.settled))) {
+    } else if ((event == L::ack && p == C::active) ||
+               ((event == L::ack || event == L::finish) && p == C::ready && !s.settled)) {
         if (p == C::active) {
             port({Effect::fence, s.settled + 1});
         }

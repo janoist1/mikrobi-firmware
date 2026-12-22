@@ -1,0 +1,55 @@
+{
+  "theme": "playback",
+  "kind": "messages",
+  "vectors": [
+    {
+      "id": "report-from-server",
+      "topic": "playback-report",
+      "direction": "S->D",
+      "description": "S has no playback to report.",
+      "rules": [
+        "FEN-3"
+      ],
+      "preconditions": {
+        "session": "open",
+        "negotiated": {
+          "up": 20,
+          "down": 20,
+          "max_payload": 512,
+          "caps": [
+            "half_duplex",
+            "cancel",
+            "playout"
+          ]
+        }
+      },
+      "input": [
+        {
+          "from": "D",
+          "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"
+        },
+        {
+          "from": "D",
+          "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"button\"}"
+        },
+        {
+          "from": "S",
+          "text": "{\"type\":\"cancelled\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"playback_stream\":2,\"played\":0}"
+        }
+      ],
+      "expected": [
+        {
+          "result": "sent"
+        },
+        {
+          "result": "sent"
+        },
+        {
+          "result": "close",
+          "code": "invalid_control",
+          "close": 1002
+        }
+      ]
+    }
+  ]
+}

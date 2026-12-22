@@ -26,6 +26,7 @@ Port play(Machine &machine, std::initializer_list<Event> script) {
 }
 
 template <class Machine, class Subject> void reject(Subject mutant) {
+    CAPTURE(static_cast<unsigned>(mutant.fault));
     for (unsigned seed = 0; seed < 200; ++seed) {
         auto trial = mutant;
         const auto prefix = first_failure<Machine>(seed, 200, trial);
@@ -176,6 +177,10 @@ TEST_CASE("trial death and reset after validity choose opposite slots") {
 }
 
 TEST_CASE("prefix oracle detects skipped fences stale output and late retries") {
+    reject<Turn>(TurnDevice{Fault::crossed_role});
+    reject<Turn>(TurnDevice{Fault::crossed_twice});
+    reject<Turn>(TurnDevice{Fault::unchecked_cancel});
+    reject<Turn>(TurnDevice{Fault::keep_queue});
     reject<Turn>(TurnDevice{Fault::upload_closed});
     reject<Turn>(TurnDevice{Fault::old_token});
     reject<Turn>(TurnDevice{Fault::ignore_ids});
@@ -288,8 +293,9 @@ TEST_CASE("retired peer controls cannot settle a new turn") {
     const auto rejected = play<Turn, Input>(wrong, {{A::peer_close, 1, 2, 1}});
     CHECK(rejected.attempts() == std::vector<Attempt>{{Effect::fence, 2}, {Effect::close, 1002}});
     auto reopened = play<Turn, Input>(wrong, {{A::reconnect}, {A::greeting}, {A::finish, 1, 1}});
-    CHECK(reopened.attempts() == std::vector<Attempt>{{Effect::greeting, 1}});
-    CHECK(wrong.state.phase == Phase::thinking);
+    CHECK(reopened.attempts() ==
+          std::vector<Attempt>{{Effect::greeting, 1}, {Effect::fence, 1}, {Effect::close, 1002}});
+    CHECK(wrong.state.phase == Phase::closed);
     play<Turn, Input>(turn, {{A::reply, 1, 2}, {A::answer, 1, 2, 4}});
     CHECK(turn.state.phase == Phase::closed);
 }
@@ -415,4 +421,80 @@ TEST_CASE("failure identifies event states and complete traces") {
                               "expected state=", "actual state=", "trace=[", "cancelled("}) {
         CHECK(text.find(label) != std::string::npos);
     }
+}
+
+TEST_CASE("server settlement closes the crossing window and repeated cancel is inert") {
+    using A = Action;
+    for (auto last : {A::finish, A::ack, A::peer_cancel}) {
+        Turn t;
+        play<Turn, Input>(
+            t, {{A::greeting}, {A::reply, 1, 1, 0, 0, Kind::greeting}, {A::abort}, {last, 1, 1}});
+        if (last != A::peer_cancel) {
+            Turn ended = t;
+            CHECK(play<Turn, Input>(ended, {{A::peer_cancel, 1, 1}}).attempts() ==
+                  std::vector<Attempt>{{Effect::close, 1002}});
+        }
+        CHECK(play<Turn, Input>(t, {{A::answer, 1, 1, 2, 0, Kind::greeting}}).attempts() ==
+              std::vector<Attempt>{{Effect::close, 1002}});
+    }
+    Turn t;
+    play<Turn, Input>(t, {{A::greeting}, {A::peer_cancel, 1, 1}});
+    CHECK(play<Turn, Input>(t, {{A::peer_cancel, 1, 1, 8}}).attempts().empty());
+    CHECK(t.result == Turn::Result::discard);
+}
+
+TEST_CASE("live controls reject foreign streams late endpoint and duplicate media end") {
+    using A = Action;
+    Turn reply;
+    play<Turn, Input>(reply, {{A::start}, {A::commit}, {A::close_input}, {A::reply, 1, 1}});
+    for (auto invalid : {Input{A::peer_cancel, 1, 1, 2}, Input{A::peer_close, 1, 1, 1},
+                         Input{A::end_media, 1, 1, 2}}) {
+        auto t = reply;
+        if (invalid.action == A::end_media) {
+            play<Turn, Input>(t, {{A::answer, 1, 1, 2}, {A::end_media, 1, 1, 2}});
+        }
+        CHECK(play<Turn, Input>(t, {invalid}).attempts() ==
+              std::vector<Attempt>{{Effect::fence, 1}, {Effect::close, 1002}});
+    }
+}
+
+TEST_CASE("finish before a turn is a future control") {
+    Resume r;
+    CHECK(play(r, {Link::connect, Link::accept, Link::finish}).attempts() ==
+          std::vector<Attempt>{{Effect::hello}, {Effect::close, 1002}});
+    CHECK(r.state.phase == Connection::closed);
+}
+
+TEST_CASE("unmarked pending boot generates resets instead of candidate confirmation") {
+    Release ota;
+    play<Release, Request>(ota, {{Update::offer, 1},
+                                 {Update::download},
+                                 {Update::finish},
+                                 {Update::select},
+                                 {Update::reset}});
+    REQUIRE(ota.state.phase == Stage::pending_boot);
+    Draws random{std::mt19937(1)};
+    for (unsigned i = 0; i < 200; ++i) {
+        REQUIRE(ota.generate(random).action != Update::boot_candidate);
+    }
+}
+
+TEST_CASE("queued close stops capture before the socket accepts it") {
+    using A = Action;
+    const auto probe = [](auto device) {
+        const auto trace = play<decltype(device), Input>(device, {{A::start},
+                                                                  {A::commit},
+                                                                  {A::block},
+                                                                  {A::callback, 1, 1, 1, 1},
+                                                                  {A::close_input},
+                                                                  {A::callback, 1, 1, 1, 1},
+                                                                  {A::close_input},
+                                                                  {A::unblock}});
+        CHECK(trace.attempts() == std::vector<Attempt>{{Effect::open, 1, 1},
+                                                       {Effect::upload, 1, 1},
+                                                       {Effect::listen_close, 1, 1}});
+    };
+    probe(Turn{});
+    probe(TurnDevice{});
+    probe(LedgerTurn{});
 }

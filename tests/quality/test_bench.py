@@ -22,7 +22,7 @@ TARGET = dict(target="host_sim", previous=1, recovery=True, exclusive=True, appr
 class BenchTest(unittest.TestCase):
     def test_contract_digests(self):
         lock = FIXTURES / "lock.json"
-        self.assertEqual(sha256(lock.read_bytes()).hexdigest(), "f50a74d1c9bbb59b6c683cafe29dc478f0bfb75afbc376926c5f63f6f50da5f8")
+        self.assertEqual(sha256(lock.read_bytes()).hexdigest(), "8464ddb5414e9e2d6721e8f075c4160f71fc6b36877c36ac8774a6694ebbfe01")
         metadata = json.loads(lock.read_bytes())
         self.assertIn("v1_manifest_digest", metadata.keys())
         self.assertNotIn("voice_digest", metadata.keys())
@@ -34,6 +34,16 @@ class BenchTest(unittest.TestCase):
         self.assertEqual(inventory, set(metadata["files"]))
         for name, digest in metadata["files"].items():
             self.assertEqual(sha256((ROOT / name).read_bytes()).hexdigest(), digest, name)
+
+        # Each device vector belongs to one machine or has an explicit exclusion.
+        table = json.loads((ROOT / "tests/FW-050/coverage.json").read_bytes())
+        actual = []
+        for file, name, route in table:
+            self.assertTrue(route in ("Turn", "Resume") or " needs " in route, name)
+            actual.append((file, name))
+        expected = [(p.stem, v["id"]) for p in (FIXTURES / "v1/vectors").glob("*.json")
+                    for v in json.loads(p.read_bytes())["vectors"] if v["direction"] == "S->D"]
+        self.assertCountEqual(actual, expected)
 
     def cli(self, *args, status=0):
         with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:

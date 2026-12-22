@@ -20,8 +20,8 @@ are `Resume` and `Release`. Implement one synchronous `step(input, Port&)` retur
 machine's observable state. Bind the real outbound ports to the supplied observer during
 each step. Report every attempted handoff in order, even a failed or repeated handoff.
 Drain ready callbacks before returning. Keep no references to the observer. The adapter
-owns its clock and any deferred work. See the [turn subjects](../FW-050/turn_devices.cpp)
-and the [reconnect and release subjects](../FW-050/subjects.cpp).
+owns its clock and any deferred work. See [TurnDevice](../FW-050/turn_devices.cpp),
+[LedgerTurn](../FW-050/ledger.cpp) and the [reconnect and release subjects](../FW-050/subjects.cpp).
 
 The attempt fields following the effect are turn and stream for media, turn for a fence
 or cancel, turn and latest accepted playout stream for an acknowledgement, previous
@@ -36,11 +36,25 @@ Codec bytes, authentication and manifest validation belong to their respective c
 A failure prints the seed, first failing one-based step, input, both states and both
 attempt traces. Replay with that step as the length. Extra pump and callback probes
 after a cancel belong to the triggering step.
-The register of [first-party fixtures](contract/lock.json) pins the two unchanged FW-002
-registry files in place. The build projects the device-side fencing and release
-cases into the preset directory. Fencing replay checks dispositions, close codes,
-withdrawals and committed output. Release replay preserves the server actions and
-passes local image and compatibility checks separately.
+
+## Frozen vectors
+
+The [coverage table](../FW-050/coverage.json) gives the source, ID and machine or
+exclusion reason for each S→D vector. The digest test checks the table against all
+eight files. The [lock](contract/lock.json) pins each file and the two FW-002
+registries. Only playback is a subset. Its single device case is unchanged and
+`device_subset` records the SHA-256 of the full server file.
+
+The build projects the inputs and expected results separately into the preset
+directory. Both subjects and the oracle see the same inputs. Turn replay checks
+the disposition, close number and ordered effects, including cancellations and
+withdrawals. A local `start` precedes each committed open. Setup reaches the
+specified phase and ID marks through ordinary actions. Packet replay observes
+stream ownership and delivery, without decoding payloads or counting samples.
+Resume replay uses the `hello_ack` cases from `hello.json` after profile selection.
+The resume record lookup vectors run in the opposite direction on the server.
+Release replay preserves server actions and passes local image and compatibility
+checks separately.
 
 ## Offline diagnostics
 

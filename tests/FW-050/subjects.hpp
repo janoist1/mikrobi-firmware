@@ -24,7 +24,11 @@ enum class Fault {
     ignore_ack,
     late_deadline,
     select_first,
-    free_timeout
+    free_timeout,
+    crossed_role,
+    crossed_twice,
+    unchecked_cancel,
+    keep_queue
 };
 
 struct TurnDevice {
@@ -33,7 +37,12 @@ struct TurnDevice {
     Phase retired = Phase::idle;
     Kind kind = Kind::answer;
     bool answered = false, acknowledged = false;
-    unsigned latest = 0, delay = 0, up = 0, base = 0;
+    unsigned latest = 0, delay = 0, up = 0, base = 0, played = 0;
+    bool settled = false, endpoint = false, blocked = false;
+    Turn::Result result = Turn::Result::accept;
+    std::vector<Attempt> queue{};
+    void write(Attempt a, Port &port);
+    void flush(Port &port);
     TurnState step(const Input &e, Port &port);
     void dispatch(const Input &e, Port &port);
     void stop(bool local, Port &port);
@@ -49,11 +58,16 @@ struct LedgerTurn {
         Phase phase = Phase::idle;
         Kind role = Kind::answer;
         unsigned up = 0, first = 0, last = 0;
-        bool final = false;
+        bool final = false, ended = false, endpoint = false;
+        unsigned played = 0;
     } tx;
     unsigned session = 1, turn = 0, uploads = 0, down = 0, cookie = 0;
     bool closed = false, queued = false, waiting = false, replied = false;
     TurnState step(const Input &e, Port &port);
+    Turn::Result result = Turn::Result::accept;
+    bool paused = false;
+    std::vector<Attempt> outbox;
+    void emit(Attempt item, Port &port);
     TurnState snapshot() const;
     bool peer(const Input &e, Port &port);
     bool transition(const Input &e);
@@ -66,6 +80,7 @@ struct ResumeDevice {
     unsigned socket = 0;
     std::uint64_t deadline = 0;
     std::uint64_t clock = 0, ended = 0;
+    ResumeState step(HelloAck ack, Port &port);
     ResumeState step(Link event, Port &port);
 };
 
@@ -76,6 +91,7 @@ struct ComposedDevice {
     unsigned sid = 0, issued = 0, elapsed = 0, remaining = 0;
     bool online = false, connecting = false;
     Context context = Context::fresh;
+    ResumeState step(HelloAck ack, Port &port);
     ResumeState step(Link event, Port &port);
     void route(Link event, Port &port);
     ResumeState snapshot() const;

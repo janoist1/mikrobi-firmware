@@ -74,20 +74,23 @@ if(BUILD_TESTING)
 
     set(harness "${repo}/tests/harness")
     set(release_cases "${harness}/contract/services/vectors/release.json")
-    set(fencing_cases "${harness}/contract/v1/vectors/fencing.json")
-    set(fencing_vectors "${CMAKE_CURRENT_BINARY_DIR}/fencing-vectors.txt")
+    set(wire "${harness}/contract/v1/vectors")
+    file(GLOB device_cases CONFIGURE_DEPENDS "${wire}/*.json")
+    set(resume_vectors "${CMAKE_CURRENT_BINARY_DIR}/resume-vectors.txt")
+    set(turn_vectors "${CMAKE_CURRENT_BINARY_DIR}/turn-vectors.txt")
     set(projection "${repo}/tests/FW-050/vectors.py")
     set(release_vectors "${CMAKE_CURRENT_BINARY_DIR}/release-vectors.txt")
-    add_custom_command(OUTPUT "${release_vectors}" "${fencing_vectors}"
+    add_custom_command(OUTPUT "${release_vectors}" "${turn_vectors}" "${resume_vectors}"
         COMMAND "${repo}/.venv/bin/python" -I "${projection}" "${release_cases}" "${release_vectors}"
-            "${fencing_cases}" "${fencing_vectors}"
-        DEPENDS "${projection}" "${release_cases}" "${fencing_cases}" VERBATIM)
-    add_executable(harness_test "${release_vectors}" "${fencing_vectors}" "${repo}/tests/FW-050/vector_test.cpp"
+            "${wire}" "${turn_vectors}" "${resume_vectors}"
+        DEPENDS "${projection}" "${release_cases}" ${device_cases} "${repo}/tests/FW-050/coverage.json" VERBATIM)
+    add_executable(harness_test "${release_vectors}" "${turn_vectors}" "${resume_vectors}" "${repo}/tests/FW-050/vector_test.cpp"
         "${repo}/tests/FW-050/model_test.cpp" "${repo}/tests/FW-050/turn_devices.cpp"
+        "${repo}/tests/FW-050/ledger.cpp"
         "${repo}/tests/FW-050/scenario_test.cpp" "${repo}/tests/FW-050/subjects.cpp"
         "${harness}/scenario.cpp" "${harness}/model/turn.cpp"
         "${harness}/model/resume.cpp" "${harness}/model/release.cpp")
-    target_compile_definitions(harness_test PRIVATE FENCING_VECTORS="${fencing_vectors}"
+    target_compile_definitions(harness_test PRIVATE TURN_VECTORS="${turn_vectors}" RESUME_VECTORS="${resume_vectors}"
         RELEASE_VECTORS="${release_vectors}")
     target_include_directories(harness_test PRIVATE "${repo}/tests" "${harness}")
     target_include_directories(harness_test SYSTEM PRIVATE "${repo}/third_party/doctest")

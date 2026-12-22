@@ -2,6 +2,18 @@
 namespace harness {
 using A = Action;
 using P = Phase;
+ResumeState ResumeDevice::step(HelloAck ack, Port &port) {
+    const bool fresh = !ack.offered || !ack.selected;
+    if (ack.sid != ack.offered && (ack.context == Context::fresh) == fresh) {
+        socket = ack.sid;
+        view = {Connection::ready, ack.context, socket, 0};
+    } else {
+        view.phase = Connection::closed;
+        port({Effect::close, 1002});
+    }
+    return view;
+}
+
 ResumeState ResumeDevice::step(Link event, Port &port) {
     using C = Connection;
     using L = Link;
@@ -12,7 +24,8 @@ ResumeState ResumeDevice::step(Link event, Port &port) {
         s.phase = C::closed;
         port({Effect::close});
     }
-    if (event == L::ack && (s.phase == C::active || (s.phase == C::ready && !s.settled))) {
+    if ((event == L::ack && s.phase == C::active) ||
+        (s.phase == C::ready && !s.settled && (event == L::ack || event == L::finish))) {
         if (s.phase == C::active) {
             if (fault == Fault::ignore_ack) {
                 return s;
@@ -112,11 +125,10 @@ void ComposedDevice::route(Link event, Port &port) {
     case Link::finish:
         if (owner.view.phase == P::capture) {
             owner.step({A::peer_close, sid, owner.view.turn, owner.view.upload}, port);
-            owner.step({A::finish, sid, owner.view.turn}, port);
         }
-        break;
+        [[fallthrough]];
     case Link::ack:
-        owner.step({A::ack, sid, owner.view.turn}, port);
+        owner.step({event == Link::finish ? A::finish : A::ack, sid, owner.view.turn}, port);
         if (owner.view.phase == P::closed) {
             online = false;
             elapsed = 0;
@@ -138,6 +150,20 @@ void ComposedDevice::route(Link event, Port &port) {
     default:
         break;
     }
+}
+
+ResumeState ComposedDevice::step(HelloAck ack, Port &port) {
+    connecting = false;
+    const bool allowed =
+        ack.context == Context::fresh ? !ack.selected || !ack.offered : ack.selected && ack.offered;
+    if (!allowed || ack.offered == ack.sid) {
+        port({Effect::close, 1002});
+    } else {
+        context = ack.context;
+        issued = sid = owner.view.sid = ack.sid;
+        online = true;
+    }
+    return snapshot();
 }
 
 ResumeState ComposedDevice::step(Link event, Port &port) {

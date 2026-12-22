@@ -9,10 +9,11 @@ using K = Kind;
 
 std::ostream &operator<<(std::ostream &out, const Input &e) {
     constexpr const char *names[] = {
-        "start", "commit",        "reserve", "greeting",  "notify",   "close_input", "drain",
-        "abort", "blocked_abort", "timeout", "callback",  "pump",     "reconnect",   "peer_close",
-        "reply", "filler",        "answer",  "end_media", "finish",   "peer_cancel", "ack",
-        "count", "block",         "unblock", "packet",    "progress", "call"};
+        "start",     "commit",      "reserve",       "greeting", "notify",   "close_input",
+        "drain",     "abort",       "blocked_abort", "timeout",  "callback", "pump",
+        "reconnect", "peer_close",  "reply",         "filler",   "answer",   "end_media",
+        "finish",    "peer_cancel", "ack",           "count",    "block",    "unblock",
+        "packet",    "progress",    "call",          "cue",      "goodbye"};
     return out << names[static_cast<unsigned>(e.action)] << "(sid=" << e.sid << " turn=" << e.turn
                << " stream=" << e.stream << " token=" << e.token
                << " kind=" << static_cast<unsigned>(e.kind) << " played=" << e.played << ")";
@@ -34,8 +35,65 @@ bool TurnState::invariant() const {
            ((phase != P::playing && phase != P::draining) || playback);
 }
 
+Input Turn::crossing(Draws &random) const {
+    // Walk the peer's committed phase up to a crossing, then try another.
+    const auto &s = state;
+    if (crossed == P::capture) {
+        return {A::peer_close, s.sid, s.turn, current_up};
+    }
+    if (crossed == P::thinking) {
+        return {A::reply, s.sid, s.turn, 0, 0, kind};
+    }
+    const auto role = random.below(4) ? kind : kind == K::answer ? K::notice : K::answer;
+    return {A::answer, s.sid, s.turn, s.playback + 2, 0, role};
+}
+
+Input Turn::writer(Draws &random) const {
+    const auto &s = state;
+    if (s.phase == P::capture || s.phase == P::draining) {
+        if (pending.empty()) {
+            if (s.phase == P::draining) {
+                return {A::drain};
+            }
+            return {A::callback, s.sid, s.turn, current_up, s.token};
+        }
+        if (pending.back().effect == Effect::upload && random.below(2)) {
+            return {A::close_input};
+        }
+        switch (random.below(4)) {
+        case 0:
+            return {A::peer_cancel, s.sid, s.turn};
+        case 1:
+            return {A::abort, s.sid, s.turn};
+        case 2:
+            if (current_up && s.phase == P::capture) {
+                return {A::peer_close, s.sid, s.turn, current_up};
+            }
+            break;
+        default:
+            break;
+        }
+    }
+    return {A::unblock};
+}
+
 Input Turn::generate(Draws &random) const {
     const auto &s = state;
+    if (blocked) {
+        return writer(random);
+    }
+    if ((s.phase == P::capture || s.phase == P::draining) && !random.below(10)) {
+        return {A::block};
+    }
+    if (s.phase == P::waiting && random.below(2)) {
+        return crossing(random);
+    }
+    if ((s.phase == P::reply || s.phase == P::thinking) && !random.below(7)) {
+        return {A::abort, s.sid, s.turn, latest, s.token};
+    }
+    if ((s.phase == P::playing || s.phase == P::draining) && latest > 2 && !random.below(3)) {
+        return {A::callback, s.sid, s.turn, latest - 2, s.token};
+    }
     const A forward[] = {A::start,       A::commit, A::commit,
                          A::close_input, A::reply,  answered ? A::finish : A::answer,
                          A::end_media,   A::drain,  A::ack,
@@ -62,13 +120,17 @@ Input Turn::generate(Draws &random) const {
     if (action == A::peer_close) {
         stream = current_up;
     }
+    if (action == A::peer_cancel) {
+        const unsigned streams[] = {0, 0, current_up, latest, s.playback + 2};
+        stream = streams[random.below(5)];
+    }
     if (action == A::callback || action == A::abort) {
         stream = s.phase == P::capture ? current_up : latest;
     }
     Input event{action, s.sid, s.turn, stream, s.token, kind};
     switch (random.below(12)) {
     case 0:
-        --event.sid;
+        event.sid = s.sid > 1 ? s.sid - 1 : s.sid + 1;
         break;
     case 1:
         if (event.turn) {
@@ -103,6 +165,10 @@ Input Turn::generate(Draws &random) const {
 }
 
 void Turn::send(Attempt attempt, Port &port) {
+    if (!pending.empty() && pending.back().effect == Effect::listen_close &&
+        (attempt.effect == Effect::upload || attempt.effect == Effect::listen_close)) {
+        return;
+    }
     if (blocked) {
         pending.push_back(attempt);
         result = Result::queued;
@@ -120,6 +186,7 @@ void Turn::fatal(Port &port) {
     if (state.phase >= P::reserved && state.phase <= P::draining) {
         fence(port);
     }
+    pending.clear();
     state.phase = P::closed;
     port({Effect::close, 1002});
     result = Result::close;
@@ -141,7 +208,7 @@ void Turn::begin(A a, Port &port) {
         ++s.turn;
         latest = current_up = played = 0;
         before_down = s.playback;
-        acknowledged = answered = false;
+        peer_done = endpoint = acknowledged = answered = false;
         kind = K::answer;
     }
     if (a == A::commit) {
@@ -166,10 +233,13 @@ void Turn::local(const Input &e, Port &port) {
         begin(a, port);
     }
     if (a == A::close_input && s.phase == P::capture) {
-        port({Effect::listen_close, s.turn, s.upload});
-        s.phase = P::thinking;
+        send({Effect::listen_close, s.turn, s.upload}, port);
+        if (!blocked) {
+            s.phase = P::thinking;
+        }
     }
-    if ((a == A::drain && s.phase == P::draining) || (a == A::progress && s.phase == P::playing)) {
+    if ((a == A::drain && s.phase == P::draining) ||
+        (a == A::progress && (s.phase == P::playing || s.phase == P::draining))) {
         played = e.played;
         send({a == A::drain ? Effect::playout : Effect::progress, s.turn, latest, played}, port);
         if (!blocked && a == A::drain) {
@@ -209,7 +279,8 @@ void Turn::retired(const Input &e, Port &port) {
     result = Result::discard;
     const bool waiting = state.phase == P::waiting && e.turn == state.turn;
     if (e.action == A::answer || e.action == A::filler) {
-        if (!waiting || crossed != P::reply || answered || e.stream != state.playback + 2 ||
+        if (peer_done || !waiting || crossed != P::reply || answered ||
+            e.stream != state.playback + 2 ||
             (e.action == A::filler ? !current_up : e.kind != kind)) {
             fatal(port);
             return;
@@ -229,9 +300,11 @@ void Turn::retired(const Input &e, Port &port) {
         crossed = P::reply;
     }
     if (e.action == A::finish) {
+        peer_done = true;
         crossed = P::idle;
     }
     if (e.action == A::ack) {
+        peer_done = true;
         state.phase = P::idle;
         result = Result::accept;
     }
@@ -241,10 +314,14 @@ void Turn::active(const Input &e, Port &port) {
     auto &s = state;
     const auto a = e.action;
     if (a == A::peer_close && current_up && e.stream == current_up) {
-        if (s.phase == P::capture) {
+        if (endpoint) {
+            result = Result::discard;
+        } else if (s.phase == P::capture || s.phase == P::thinking) {
+            pending.clear();
+            endpoint = true;
             s.phase = P::thinking;
         } else {
-            result = Result::discard;
+            fatal(port);
         }
     } else if (a == A::reply && s.phase == P::thinking &&
                (e.kind == kind || (current_up && e.kind == K::story))) {
@@ -259,11 +336,29 @@ void Turn::active(const Input &e, Port &port) {
     } else if (a == A::end_media && e.stream && e.stream % 2 == 0 && e.stream <= s.playback) {
         if (s.phase == P::playing && e.stream == latest) {
             s.phase = P::draining;
+        } else if (s.phase == P::draining && e.stream == latest) {
+            fatal(port);
         } else {
             result = Result::discard;
         }
     } else if (a == A::finish && (s.phase == P::thinking || s.phase == P::reply)) {
+        const bool invalid = (e.end == End::ok && !(answered && played)) ||
+                             (e.end == End::empty &&
+                              (!current_up || s.phase != P::thinking || e.next == Next::sleep)) ||
+                             (e.end == End::busy && answered) ||
+                             (e.end == End::expired && answered && !played) ||
+                             (kind == K::notice && e.next == Next::listen);
+        if (invalid) {
+            fatal(port);
+            return;
+        }
+        peer_done = true;
         s.phase = P::idle;
+    } else if (a == A::cue && e.expressions && e.identifier && s.phase == P::playing &&
+               e.stream == latest) {
+        if (e.played < played) {
+            result = Result::discard;
+        }
     } else if (a == A::call) {
         port({Effect::tool, s.turn});
     } else {
@@ -273,25 +368,22 @@ void Turn::active(const Input &e, Port &port) {
 
 void Turn::control(const Input &e, Port &port) {
     auto &s = state;
-    if (e.sid && e.sid < s.sid) {
-        result = Result::discard;
-        return;
-    }
-    if (e.sid != s.sid || !e.turn || e.turn > s.turn) {
+    if (e.sid != s.sid || !e.turn || e.turn > s.turn || (e.action == A::ack && e.stream)) {
         fatal(port);
         return;
     }
     const bool live = e.turn == s.turn && s.phase >= P::reserved && s.phase <= P::draining;
     if (e.action == A::peer_cancel && e.turn == s.turn) {
-        if (e.stream && e.stream != current_up &&
-            !(e.stream % 2 == 0 && e.stream > before_down && e.stream <= s.playback)) {
-            fatal(port);
-            return;
-        }
         if (acknowledged) {
             result = Result::discard;
             return;
         }
+        const bool media = e.stream % 2 == 0 && e.stream > before_down && e.stream <= s.playback;
+        if (peer_done || (e.stream && e.stream != current_up && !media)) {
+            fatal(port);
+            return;
+        }
+        peer_done = true;
         if (live) {
             fence(port);
             s.phase = P::idle;
@@ -315,12 +407,21 @@ TurnState Turn::step(const Input &e, Port &port) {
             state.sid = sid;
             state.token = token;
         }
+    } else if (e.action == A::goodbye && e.sid == state.sid) {
+        if (state.phase >= P::reserved && state.phase <= P::draining) {
+            fence(port);
+        }
+        pending.clear();
+        state.phase = P::closed;
     } else if (e.action == A::block) {
         blocked = true;
     } else if (e.action == A::unblock) {
         blocked = false;
         for (const auto &item : pending) {
             port(item);
+            if (item.effect == Effect::listen_close) {
+                state.phase = P::thinking;
+            }
             if (item.effect == Effect::playout && state.phase == P::draining) {
                 state.phase = P::reply;
             }

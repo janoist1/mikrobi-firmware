@@ -45,6 +45,11 @@ Request Release::generate(Draws &random) const {
     if (random.below(2) == 0) {
         action = static_cast<U>(random.below(static_cast<unsigned>(U::count)));
     }
+    // R4: an unmarked trial reset is U::reset. boot_candidate in this
+    // phase specifically exercises recovery after the validity mark.
+    if (action == U::boot_candidate && state.phase == S::pending_boot && !state.valid) {
+        action = U::reset;
+    }
     const auto id = state.high < 0 ? 0U : static_cast<unsigned>(state.high);
     const auto choice = random.below(4);
     CheckResult check = CheckResult::good;
