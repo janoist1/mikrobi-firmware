@@ -356,6 +356,8 @@ Link one portable session, media, wake-event and eyes implementation to the host
 
 **Own** `tests/golden_audio/`, `tools/golden_audio/`
 
+**Status** Moved behind the first real conversation by the owner's decision of 2026-12-22. Open.
+
 Version the synthetic corpus generator, expected numeric outcomes, thresholds and private runner interface. Check resampling, gain, VAD, history, Opus trim, playout and wake-event alignment. Add eligible model comparisons after FW-013.
 
 - **Accept** Exact sample counts, packet order, no dirty pre-roll and no stale PCM. Pin tolerances per signal and detector before runs. A one-block shift, dropped consonant or stale tail fails. Baseline changes require review.
@@ -370,6 +372,8 @@ Version the synthetic corpus generator, expected numeric outcomes, thresholds an
 
 **Own** `host/fleet/`
 
+**Status** Moved behind the first real conversation by the owner's decision of 2026-12-22. Open.
+
 Orchestrate N isolated instances of the actual sim robot against one selected v1 server. Assign deterministic scenarios, distinct test principals, files, clocks, seeds and bounded resources. Use real-time pacing for load.
 
 - **Accept** Run N=1 and N=4 across two synthetic households. Overlapping local IDs, cancellation, a slow reader and reconnect on one peer leave the others unchanged. Report per-peer counts and runner saturation.
@@ -383,6 +387,8 @@ Orchestrate N isolated instances of the actual sim robot against one selected v1
 **Needs** FW-049, FW-050, FW-062 · **Lane** Resource checks
 
 **Own** `tools/resource_budget/`
+
+**Status** Moved to W2 in reduced form by the owner's decision of 2026-12-22. Open.
 
 Exercise stack high-water checks on host workers. Prepare linker-map accounting, baseline ceilings and synthetic fixtures for the W2 ESP32-S3 profiles. Extend the FW-050 scenario through its test interfaces with concurrent conversation, BLE, camera and OTA demand, using doubles for missing capabilities.
 
