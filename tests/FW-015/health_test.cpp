@@ -30,3 +30,28 @@ TEST_CASE("a fault or a break in the sound starts the stable time again") {
     CHECK_FALSE(health.poll({true, 4, {}}, {2 * stable + 3}));
     CHECK(health.poll({true, 4, {}}, {3 * stable + 3}));
 }
+
+// The times of ports::AudioPart: a new start 5 s after the last one, which blocks for up to 1.5 s.
+TEST_CASE("audio that fails between its restarts is never healthy") {
+    Health health;
+    std::uint32_t faults = 0;
+    std::uint64_t now = 0;
+    for (int restart = 0; restart < 100; ++restart) {
+        ++faults;
+        for (int i = 0; i < 65; ++i, now += 100'000) { // It runs for 5 s of the 6.5 s.
+            REQUIRE_FALSE(health.poll({i >= 15, faults, {}}, {now}));
+        }
+    }
+}
+
+TEST_CASE("one failed start of the audio still leaves time to be healthy within 30 s") {
+    Health health;
+    // Board 0.5 s, failed start 1.5 s, pause 5 s, good start 1.5 s.
+    constexpr std::uint64_t sounds = 8'500'000;
+    bool healthy = false;
+    std::uint64_t now = 500'000;
+    for (; !healthy && now < 30'000'000; now += 100'000) {
+        healthy = health.poll({now >= sounds, now >= 2'000'000 ? 1U : 0U, {}}, {now});
+    }
+    CHECK(healthy);
+}

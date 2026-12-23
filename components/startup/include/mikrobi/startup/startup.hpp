@@ -53,6 +53,7 @@ class Machine {
     // True: all tasks have ended. The radio has left the network, but it is still on.
     // False: a part still runs.
     virtual bool stop_robot() noexcept = 0;
+    // Asked only while the robot runs. Must not wait.
     virtual Vitals vitals() noexcept = 0;
     // Must not wait for any task, because one of them hangs. Does not return on the chip.
     virtual void restart() noexcept = 0;

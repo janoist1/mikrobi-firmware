@@ -15,9 +15,11 @@ class EspMachine final : public Machine {
     diag::Recorder &start_diagnostics() noexcept override;
     bool start_robot() noexcept override;
     bool stop_robot() noexcept override { return robot::stop(); }
-    // Empty. The robot does not tell yet, so this image never counts as healthy and does not mark
-    // that it is ready.
-    Vitals vitals() noexcept override { return {}; }
+    // Only after `start_robot` was true. Never waits.
+    Vitals vitals() noexcept override {
+        const auto now = robot::vitals();
+        return {now.audio, now.faults, now.ready};
+    }
     void restart() noexcept override;
 
   private:

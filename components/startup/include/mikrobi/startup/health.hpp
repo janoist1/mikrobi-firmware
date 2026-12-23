@@ -20,7 +20,9 @@ struct Vitals {
 // without a network is not broken. It is a statement about now, so a fault takes it back.
 class Health {
   public:
-    // Below the 30 s that MIGRATION gives a pending image.
+    // About three rounds of a failed audio, which starts again after 5 s and blocks for up to 1.5
+    // s. Short enough that one failed start still fits in the 30 s that MIGRATION gives a pending
+    // image.
     static constexpr std::uint64_t stable_us = 20'000'000;
 
     // Regularly after the bring-up. True while the robot is healthy.

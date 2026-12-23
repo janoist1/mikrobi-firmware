@@ -670,6 +670,8 @@
     "audio_driver::the running driver allocates nothing",
     "startup::only a stable time with sound in both directions is healthy",
     "startup::a fault or a break in the sound starts the stable time again",
+    "startup::audio that fails between its restarts is never healthy",
+    "startup::one failed start of the audio still leaves time to be healthy within 30 s",
     "startup::a normal start shows the eyes, then starts diagnostics and the robot last",
     "startup::every failure of the board ends dark, without a robot and without a second try",
     "startup::only a reset by the image itself holds the next start",
