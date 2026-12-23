@@ -5,8 +5,8 @@
 # unknown:  the notes doubt it or say nothing.
 # FW-016 confirms all of them on the device.
 #
-# The pin numbers were recovered by disassembly of the vendor firmware. The provenance ledger holds
-# them (recovered-initialization) until the owner decides.
+# The pin numbers were recovered by disassembly of the vendor firmware. The owner allowed these facts
+# here, see t25s-board-facts in docs/provenance. Vendor code and sequences stay out.
 version = 1
 name = "t25s"
 capabilities = ["ble", "camera"] # seen
