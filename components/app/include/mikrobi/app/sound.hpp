@@ -16,6 +16,8 @@ class Sound : public audio::PlaybackPool {
 
     // What one 10 ms block of the microphone is.
     virtual dsp::Source source() const noexcept = 0;
+    // Of the speech, 256 is unity. The microphone of a board may be too quiet for the recognizer.
+    virtual std::uint16_t gain_q8() const noexcept { return 256; }
     virtual bool capture_idle() const noexcept = 0;
     // Takes more loans of the current generation.
     virtual bool capturing() const noexcept = 0;

@@ -70,6 +70,9 @@ class BoardSound final : public app::Sound {
     hal::AudioCapture &capture() noexcept override { return capture_; }
     hal::AudioPlayback &playback() noexcept override { return playback_; }
     dsp::Source source() const noexcept override { return dsp::Source::capture24; }
+    // 3.0 or +9.5 dB on top of the analog 24 dB. The first trial heard its user badly without it,
+    // and the earlier firmware of this board uses the same.
+    std::uint16_t gain_q8() const noexcept override { return 768; }
     bool capture_idle() const noexcept override { return capture_.state() == audio::State::idle; }
     bool capturing() const noexcept override { return capture_.state() == audio::State::running; }
     std::uint64_t accepted() const noexcept override { return playback_.accepted(); }

@@ -129,6 +129,7 @@ class Link final : private wss::Session, private session::Speaker {
     std::uint64_t now() const noexcept { return clock_.now().us; }
     void note(const char *name, std::uint32_t turn = 0, std::uint32_t stream = 0,
               std::int64_t value = 0) noexcept;
+    void note_level(std::uint32_t turn, std::uint32_t stream) noexcept;
     wss::Decision negotiate(bool binary, wss::Bytes bytes) noexcept;
     wss::Decision confirm(const wire::Event &event, const wire::Ack &ack) noexcept;
     wire::Context context() const noexcept { return {config_.board, sid_, &caps_}; }

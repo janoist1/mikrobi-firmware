@@ -18,6 +18,12 @@ struct Upload {
     wire::Text text() const noexcept { return {bytes.data(), size}; }
 };
 
+// How loud the speech of one upload was, after the gain. Full scale is 32768.
+struct Level {
+    std::uint32_t peak{}, rms{};
+    std::uint32_t clips{}; // Samples at full scale.
+};
+
 // What the server and the robot agreed on for one session.
 struct Format {
     wire::Count up_ms = 20, down_ms = 20, max_payload = wire::cap_min;
@@ -54,6 +60,8 @@ class Voice {
     virtual void finish() noexcept = 0;
     virtual bool finished() const noexcept = 0;
     virtual wire::MediaEnd uploaded() const noexcept = 0;
+    // Of the latest upload, also after its end.
+    virtual Level level() const noexcept = 0;
     virtual void close_upload() noexcept = 0;
 
     virtual hal::Status begin(wire::Count stream) noexcept = 0;

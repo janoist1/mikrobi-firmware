@@ -46,6 +46,7 @@ class RemoteVoice final : public Voice {
     std::uint64_t heard() const noexcept override { return seen_.heard; }
     bool finished() const noexcept override { return seen_.finished; }
     wire::MediaEnd uploaded() const noexcept override { return seen_.uploaded; }
+    Level level() const noexcept override { return seen_.level; }
     bool full() const noexcept override { return seen_.full; }
     bool sounding() const noexcept override { return seen_.sounding; }
 
@@ -85,6 +86,7 @@ class RemoteVoice final : public Voice {
     struct Seen {
         std::uint64_t heard{};
         wire::MediaEnd uploaded{};
+        Level level{};
         bool finished{}, full{}, sounding{};
     };
     struct Block {

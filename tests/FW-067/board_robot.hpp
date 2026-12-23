@@ -138,12 +138,14 @@ struct BoardRobot final : app::Bells {
             std::count_if(log.events.begin(), log.events.end(),
                           [&name](const app::Event &event) { return event.name == name; }));
     }
-    // As the sim lists them: the prefix of an upload depends on the time of the pass.
+    // As the sim lists them: the prefix of an upload depends on the time of the pass,
+    // and its level on the microphone.
     std::vector<std::string> decisions() const {
         std::vector<std::string> out;
         for (const auto &event : log.events) {
             const std::string name = event.name;
-            const auto value = name == "listen_open" ? 0 : event.value;
+            const auto value =
+                name == "listen_open" || name.rfind("speech_", 0) == 0 ? 0 : event.value;
             out.push_back(name + " " + std::to_string(event.turn) + " " +
                           std::to_string(event.stream) + " " + std::to_string(value));
         }

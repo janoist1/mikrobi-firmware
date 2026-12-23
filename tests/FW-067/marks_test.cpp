@@ -1,6 +1,7 @@
 #include <doctest.h>
 
 #include <memory>
+#include <string>
 
 #include "clocks.hpp"
 #include "media.hpp"
@@ -174,4 +175,25 @@ TEST_CASE("an abort and the turn that the server asks for have their own records
     for (std::size_t i = 0; i < robot.journal.size(); ++i) {
         CHECK(robot.journal[i].outcome.has_value());
     }
+}
+
+TEST_CASE("the log tells how loud each question was") {
+    Marked robot{{}};
+    REQUIRE(robot.until([&robot] { return robot.link->online(); }));
+    REQUIRE(robot.link->talk());
+    robot.say(300);
+    REQUIRE(robot.reaches(Phase::playing));
+    const auto noted = [&robot](const std::string &name) {
+        for (const auto &event : robot.log.events) {
+            if (event.name == name) {
+                CHECK(event.turn == 1);
+                return event.value;
+            }
+        }
+        return std::int64_t{-1};
+    };
+    CHECK(noted("speech_peak") == 5000);
+    CHECK(noted("speech_rms") > 1000); // With the silence around it.
+    CHECK(noted("speech_rms") < 5000);
+    CHECK(noted("speech_clips") == 0);
 }

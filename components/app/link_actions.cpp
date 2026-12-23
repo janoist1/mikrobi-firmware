@@ -156,6 +156,7 @@ void Link::apply_stop(const session::Action &action) noexcept {
     MIKROBI_ENSURE(status == wire::Status::accept);
     voice_.close_upload();
     note("listen_stop", tag.turn, tag.stream, close.samples);
+    note_level(tag.turn, tag.stream);
     send(wss::Kind::upload, {sid_, tag.turn, tag.stream, close});
 }
 
@@ -170,6 +171,14 @@ void Link::apply_withdraw(const session::Action &action) noexcept {
         violation_ = status;
     }
     note("listen_closed", tag.turn, tag.stream, close.samples);
+    note_level(tag.turn, tag.stream);
+}
+
+void Link::note_level(std::uint32_t turn, std::uint32_t stream) noexcept {
+    const auto level = voice_.level();
+    note("speech_peak", turn, stream, level.peak);
+    note("speech_rms", turn, stream, level.rms);
+    note("speech_clips", turn, stream, level.clips);
 }
 
 void Link::apply_reply(const session::Action &action, const wire::Event *event) noexcept {

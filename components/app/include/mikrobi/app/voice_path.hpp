@@ -42,6 +42,7 @@ class VoicePath : public Voice, private opus::Meter {
     void finish() noexcept override;
     bool finished() const noexcept override { return end_ && *end_ == position_ && !filled_; }
     wire::MediaEnd uploaded() const noexcept override { return {packets_, samples_}; }
+    Level level() const noexcept override;
     void close_upload() noexcept override;
 
     hal::Status begin(wire::Count stream) noexcept override;
@@ -65,6 +66,7 @@ class VoicePath : public Voice, private opus::Meter {
     void captured(const hal::CapturedAudio &event) noexcept;
     audio::CaptureStatus fill(unsigned frame) noexcept;
     hal::Status encode_frame(unsigned frame, Upload &out) noexcept;
+    void measure(const std::int16_t *speech, wire::Count count) noexcept;
     void silent() noexcept;
 
     const hal::MonotonicClock &clock_;
@@ -99,6 +101,8 @@ class VoicePath : public Voice, private opus::Meter {
     std::uint64_t clean_ = 0; // The end of the last acoustic tail.
     unsigned up_ms_ = 20;
     wire::Count up_stream_ = 0, packets_ = 0, samples_ = 0;
+    std::uint32_t peak_ = 0, clips_ = 0; // Of the samples_ so far.
+    std::uint64_t energy_ = 0;
     std::array<std::int16_t, 960 + 160> speech_{};
     std::size_t filled_ = 0;
     std::uint64_t position_ = 0; // On the capture clock, the end of what was read.

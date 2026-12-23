@@ -1,6 +1,8 @@
 #include "mikrobi/app/voice_path.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 #include "mikrobi/contract/contract.hpp"
@@ -22,8 +24,9 @@ constexpr std::uint64_t history_reach = 8000; // PROTOCOL.md: at most 500 ms bef
 
 VoicePath::VoicePath(const hal::MonotonicClock &clock, Sound &sound, hal::SampleDuration tail,
                      diag::Recorder *recorder) noexcept
-    : clock_(clock), sound_(sound), marker_(recorder), front_(vad_, {sound.source()}),
-      history_(tail), tail_(tail.value) {}
+    : clock_(clock), sound_(sound), marker_(recorder),
+      front_(vad_, {sound.source(), dsp::Mode::speech, sound.gain_q8()}), history_(tail),
+      tail_(tail.value) {}
 
 bool VoicePath::configure(const Format &format) noexcept {
     close_upload();
@@ -200,6 +203,8 @@ std::optional<wire::Count> VoicePath::open() noexcept {
     uploading_ = generation;
     position_ = opening.first.value;
     packets_ = samples_ = 0;
+    peak_ = clips_ = 0;
+    energy_ = 0;
     filled_ = 0;
     end_.reset();
     return opening.pre_samples;
@@ -223,6 +228,20 @@ CaptureStatus VoicePath::fill(unsigned frame) noexcept {
     return filled_ ? CaptureStatus::ok : CaptureStatus::wait;
 }
 
+void VoicePath::measure(const std::int16_t *speech, wire::Count count) noexcept {
+    for (wire::Count i = 0; i < count; ++i) {
+        const auto size = static_cast<std::uint32_t>(std::abs(std::int32_t{speech[i]}));
+        peak_ = std::max(peak_, size);
+        clips_ += size >= INT16_MAX ? 1U : 0U;
+        energy_ += std::uint64_t{size} * size;
+    }
+}
+
+Level VoicePath::level() const noexcept {
+    const auto mean = samples_ ? static_cast<float>(energy_ / samples_) : 0.0F;
+    return {peak_, static_cast<std::uint32_t>(std::lround(std::sqrt(mean))), clips_};
+}
+
 Status VoicePath::encode_frame(unsigned frame, Upload &out) noexcept {
     const auto valid = static_cast<wire::Count>(std::min<std::size_t>(filled_, frame));
     opus::Capture pcm{};
@@ -243,6 +262,7 @@ Status VoicePath::encode_frame(unsigned frame, Upload &out) noexcept {
     std::memcpy(out.bytes.data(), header.data(), header.size());
     std::memcpy(out.bytes.data() + header.size(), coded_.packet.data.data(), coded_.packet.bytes);
     out.size = header.size() + coded_.packet.bytes;
+    measure(pcm.data(), valid);
     ++packets_;
     samples_ += valid;
     mark(diag::Event::first_encode_ready);

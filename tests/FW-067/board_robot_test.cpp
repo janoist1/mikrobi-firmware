@@ -75,6 +75,23 @@ TEST_CASE("one turn on the board: faces, marks and no allocation in the audio ta
     CHECK(robot.rig.duplex.playback().counts().underruns == 0);
 }
 
+TEST_CASE("the board amplifies the speech, and the log shows it") {
+    BoardRobot robot;
+    REQUIRE(robot.online());
+    robot.run(700); // The fake microphone gives a ramp that ends at 30011.
+    robot.press();
+    REQUIRE(robot.reaches(Phase::playing));
+    const auto value = [&robot](const std::string &name) {
+        const auto &events = robot.log.events;
+        const auto at = std::find_if(events.begin(), events.end(),
+                                     [&name](const app::Event &e) { return e.name == name; });
+        return at == events.end() ? -1 : at->value;
+    };
+    CHECK(value("speech_peak") == 32767);
+    CHECK(value("speech_clips") > 0); // Without the gain nothing would reach full scale.
+    CHECK(value("speech_rms") > 0);
+}
+
 TEST_CASE("without a bearer the robot never connects and shows an error") {
     BoardRobot robot{{}, ""};
     robot.run(3000);

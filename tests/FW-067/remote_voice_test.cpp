@@ -84,6 +84,7 @@ struct Script final : app::Voice {
     void finish() noexcept override {}
     bool finished() const noexcept override { return false; }
     wire::MediaEnd uploaded() const noexcept override { return {packets, packets * 320}; }
+    app::Level level() const noexcept override { return {packets, packets / 2, 1}; }
     void close_upload() noexcept override { uploading = false; }
     Status begin(wire::Count) noexcept override {
         MIKROBI_REQUIRE(!uploading);
@@ -139,6 +140,7 @@ TEST_CASE("every call crosses to the audio task and back") {
         REQUIRE(out.size == 3);
         REQUIRE(out.bytes[0] == static_cast<char>(i));
         REQUIRE(remote.uploaded().packets == static_cast<wire::Count>(i + 1));
+        REQUIRE(remote.level().peak == static_cast<std::uint32_t>(i + 1));
         REQUIRE(remote.poll() == Status::ok);
     }
     CHECK(remote.heard() == 3000);

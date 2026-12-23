@@ -195,8 +195,8 @@ void RemoteVoice::serve(Voice &voice) noexcept {
         return;
     }
     run(voice);
-    block_.seen = {voice.heard(), voice.uploaded(), voice.finished(), voice.full(),
-                   voice.sounding()};
+    block_.seen = {voice.heard(),    voice.uploaded(), voice.level(),
+                   voice.finished(), voice.full(),     voice.sounding()};
     owner_.store(Owner::answered, std::memory_order_release);
     bells_.ring_caller();
 }
