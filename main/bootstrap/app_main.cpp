@@ -6,6 +6,8 @@
 #include "mikrobi/audio/history.hpp"
 #include "mikrobi/audio/playout.hpp"
 #include "mikrobi/board/selected.hpp"
+#include "mikrobi/diagnostics/command.hpp"
+#include "mikrobi/diagnostics/report.hpp"
 #include "mikrobi/dsp/front_end.hpp"
 #include "mikrobi/hal/types.hpp"
 #include "mikrobi/net/built_server.hpp"
@@ -19,6 +21,7 @@
 #include "mikrobi/wire/event.hpp"
 #include "mikrobi/wire/streams.hpp"
 #include "mikrobi/wss/client.hpp"
+#include "native_diagnostics.hpp"
 
 namespace {
 using namespace mikrobi;
@@ -44,6 +47,9 @@ bool core_linked() noexcept {
            linked<&audio::Playout::begin, &audio::Playout::packet, &audio::Playout::end,
                   &audio::Playout::poll, &audio::Playout::report, &audio::Playout::cancel,
                   &audio::Playout::cancelled>() &&
+           linked<&diag::CommandLine::push, &diag::Journal::poll,
+                  static_cast<void (*)(const diag::Output &, const diag::Journal &,
+                                       std::uint32_t) noexcept>(&diag::report)>() &&
            linked<static_cast<hal::Status (dsp::FrontEnd::*)(
                       hal::SamplePosition, const dsp::Capture24 &, dsp::Frame &) noexcept>(
                       &dsp::FrontEnd::process),
@@ -70,9 +76,10 @@ namespace display = board::selected::display;
 static_assert(ui::supported({display::width, display::height}));
 } // namespace
 
-// Returning ends the main task and leaves the system idle.
+// Returning ends the main task. The developer profile keeps its console.
 extern "C" void app_main() {
     if (!core_linked()) {
         std::abort();
     }
+    diagnostics::start();
 }

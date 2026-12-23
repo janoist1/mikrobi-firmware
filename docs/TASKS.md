@@ -546,6 +546,8 @@ Adapt reviewed pin and rail timing, I²C serialization, LCD strip, button and am
 
 Port the timing contract into fixed event storage and post-run reporting. Add developer-only runtime, heap and stack commands and small release counters.
 
+**Status** Implemented on branch `task/fw-007`. Host tests pass, the target build and its maps are open, see [evidence](evidence/FW-007.md).
+
 - **Accept** All phase markers join the PR-001 schema. Counter rollovers handled. Release has no full console or raw packet logging.
 - **Verify** Run the FW-002 parser on simulated records, inspect both maps and hand off target accounting to FW-016.
 - **Source** `B/dev_console.cc`, `F/main/system_info.cc`

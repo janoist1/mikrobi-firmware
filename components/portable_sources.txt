@@ -1,5 +1,9 @@
 components/audio/history/history.cpp
 components/audio/playout/playout.cpp
+components/diagnostics/command.cpp
+components/diagnostics/journal.cpp
+components/diagnostics/recorder.cpp
+components/diagnostics/report.cpp
 components/dsp/front_end.cpp
 components/gate_smoke/gate_smoke.cpp
 components/hal/types.cpp
