@@ -4,6 +4,8 @@
 #include <optional>
 
 #include "mikrobi/link/link.hpp"
+#include "mikrobi/tls/server.hpp"
+#include "mikrobi/tls/time_keeper.hpp"
 #include "mikrobi/tls/trusted_clock.hpp"
 #include "tls_network.hpp"
 #include "wifi_driver.hpp"
@@ -20,32 +22,48 @@ enum class Setup : std::uint8_t {
     driver_failed,
 };
 
+// SNTP of the SDK. It asks from its own task and sets the system clock. Only an answer is taken
+// from there, never the system clock as such.
+class SntpSource final : public tls::TimeSource {
+  public:
+    explicit SntpSource(const char *server) noexcept : server_(server) {}
+    bool ask() noexcept override;
+    bool answer(hal::WallTime &utc) noexcept override;
+
+  private:
+    const char *server_;
+    bool started_ = false;
+};
+
 // Wi-Fi, trusted time and TLS of the robot, for one owner task. Keep it in internal RAM and for the
 // whole life of the program. FW-067 owns the task, the buffers and the monotonic clock.
 class HomeNetwork {
   public:
-    HomeNetwork(const hal::MonotonicClock &clock, host::BufferPool &pool);
+    // Everything is borrowed. The server is null in a build without one.
+    HomeNetwork(const hal::MonotonicClock &clock, host::BufferPool &pool,
+                const tls::Server *server);
 
     // Once, before anything else opens NVS. Blocks for the start of the radio.
     Setup start() noexcept;
     // Never waits for the peer, but a TLS handshake computes for a while inside it.
     void poll() noexcept;
 
-    // Not zero while there is an address and trusted time. A new number is a new connection:
-    // start the socket client then, and stop it as soon as the number changes.
-    std::uint32_t ready() const noexcept;
+    // Not zero while there is an address and trusted time. FW-067 has to stop the socket client as
+    // soon as the number changes and start it with the new one. Without the stop a client that was
+    // denied under a wrong time stays denied.
+    std::uint32_t ready() const noexcept { return time_.ready(); }
     hal::Network &port() noexcept { return tls_; }
     const link::Link &wifi() const noexcept { return link_; }
 
   private:
-    void keep_time() noexcept;
-
+    const tls::Server *server_;
     bool trusted_ = false;
-    bool time_started_ = false;
     link::Networks networks_{};
     WifiDriver driver_;
     link::Link link_;
     tls::TrustedClock utc_;
+    SntpSource sntp_;
+    tls::TimeKeeper time_;
     host::TlsNetwork tls_;
 };
 

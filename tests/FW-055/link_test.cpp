@@ -12,7 +12,7 @@ TEST_CASE("the link joins, names each connection and goes off on request") {
     s.link.poll();
     CHECK(s.link.state() == State::joining);
     CHECK(s.link.online() == 0);
-    s.say(Kind::address);
+    s.connect();
     const auto first = s.link.online();
     CHECK(first != 0);
     CHECK(s.link.next_due() == UINT64_MAX);
@@ -20,14 +20,16 @@ TEST_CASE("the link joins, names each connection and goes off on request") {
     CHECK(s.link.online() == 0);
     CHECK(s.link.last_loss() == Loss::lost);
     s.sleep();
-    s.say(Kind::address);
+    s.connect();
     CHECK(s.link.online() != 0);
     CHECK(s.link.online() != first);
     s.link.stop();
     CHECK(s.link.state() == State::leaving);
     CHECK(s.link.online() == 0);
-    CHECK(s.radio.disconnects == 1);
+    CHECK(s.radio.restarts == 1);
     s.say(Kind::down, Loss::lost);
+    CHECK(s.link.state() == State::leaving);
+    s.say(Kind::stopped);
     CHECK(s.link.state() == State::off);
     CHECK(s.link.last_loss() == Loss::none); // We ended it, not the radio.
     s.pass(100'000'000);
@@ -71,7 +73,7 @@ TEST_CASE("only a connection that held resets the wait") {
         s.go_online();
         s.say(Kind::down, Loss::lost);
         CHECK(s.sleep() == 500'000);
-        s.say(Kind::address);
+        s.connect();
         s.pass(Owner::stable_us - (stable ? 0 : 1));
         s.say(Kind::down, Loss::lost);
         CHECK(s.sleep() == (stable ? 500'000 : 1'000'000));
@@ -89,7 +91,7 @@ TEST_CASE("saved networks take turns and the wait comes after a full round") {
     CHECK(s.sleep() == 500'000);
     s.say(Kind::down, Loss::not_found);
     // The lost network comes first again, and its failure starts a new round.
-    s.say(Kind::address);
+    s.connect();
     s.say(Kind::down, Loss::lost);
     CHECK(s.sleep() == 1'000'000);
     CHECK(s.radio.joined == std::vector<std::string>{"a", "b", "c", "a", "b", "b"});
@@ -97,28 +99,20 @@ TEST_CASE("saved networks take turns and the wait comes after a full round") {
     CHECK(s.radio.joined.back() == "c");
 }
 
-TEST_CASE("events of another attempt change nothing") {
-    Station s;
-    s.go_online();
-    const auto old = s.radio.attempt;
+TEST_CASE("an address that overtook the end of its attempt is not the next one's") {
+    Station s({"a", "b"});
+    s.link.start();
+    s.link.poll();
+    s.say(Kind::associated);
     s.say(Kind::down, Loss::lost);
-    s.say_for(old, Kind::address); // While waiting.
-    CHECK(s.link.state() == State::waiting);
-    s.sleep();
-    REQUIRE(s.radio.attempt != old);
-    for (const auto kind : {Kind::address, Kind::address_lost, Kind::down, Kind::overrun}) {
-        s.say_for(old, kind, Loss::lost);
-        CHECK(s.link.state() == State::joining);
-    }
+    REQUIRE(s.radio.joined.size() == 2);
     s.say(Kind::address);
-    for (const auto kind : {Kind::address_lost, Kind::down, Kind::overrun}) {
-        s.say_for(old, kind, Loss::lost);
-        CHECK(s.link.online() == s.radio.attempt);
-    }
-    CHECK(s.radio.disconnects == 0);
+    CHECK(s.link.state() == State::joining);
+    s.connect();
+    CHECK(s.link.online() != 0);
 }
 
-TEST_CASE("one attempt ends before the next one starts") {
+TEST_CASE("a late end of the old attempt cannot reach the next one") {
     Station s;
     s.link.start();
     s.link.poll();
@@ -127,41 +121,53 @@ TEST_CASE("one attempt ends before the next one starts") {
     s.pass(1);
     CHECK(s.link.state() == State::leaving);
     CHECK(s.link.last_loss() == Loss::no_address);
-    s.say(Kind::address); // Too late.
+    CHECK(s.radio.restarts == 1);
+    s.connect(); // Too late.
     CHECK(s.link.state() == State::leaving);
     s.link.stop();
     s.link.start(); // The latest wish counts, without a second attempt beside the first.
-    CHECK(s.radio.disconnects == 1);
-    CHECK(s.radio.joined.size() == 1);
-    SUBCASE("the driver confirms") { s.say(Kind::down, Loss::lost); }
-    SUBCASE("the driver stays silent") {
+    CHECK(s.radio.restarts == 1);
+    // Without the stopped event the radio restarts again, and nothing else starts.
+    for (int restarts = 1; restarts < 4; ++restarts) {
         s.pass(Owner::leave_limit_us - 1);
-        CHECK(s.link.state() == State::leaving);
+        CHECK(s.radio.restarts == restarts);
         s.pass(1);
+        CHECK(s.radio.restarts == restarts + 1);
+        CHECK(s.link.state() == State::leaving);
     }
+    s.say(Kind::down, Loss::lost);
+    CHECK(s.link.state() == State::leaving);
+    CHECK(s.radio.joined.size() == 1);
+    s.say(Kind::stopped);
     CHECK(s.link.state() == State::waiting);
     CHECK(s.link.last_loss() == Loss::no_address);
     s.sleep();
     CHECK(s.radio.joined.size() == 2);
+    s.say(Kind::stopped); // Of the repeated restart.
+    s.connect();
+    CHECK(s.link.online() != 0);
 }
 
-TEST_CASE("a withdrawn address, lost events and a failing driver lead to a new attempt") {
+TEST_CASE("a withdrawn address, lost events and a failing driver restart the radio") {
     Station s;
     s.go_online();
     s.say(Kind::address_lost);
     CHECK(s.link.state() == State::leaving);
     CHECK(s.link.last_loss() == Loss::no_address);
-    s.say(Kind::down);
+    s.say(Kind::stopped);
     s.sleep();
     s.say(Kind::overrun);
     CHECK(s.link.state() == State::leaving);
     CHECK(s.link.last_loss() == Loss::driver);
-    CHECK(s.radio.disconnects == 2);
+    CHECK(s.radio.restarts == 2);
+    // The station may still be associated when the driver refuses.
     s.radio.accepts = false;
-    s.say(Kind::down);
+    s.say(Kind::stopped);
     s.sleep();
-    CHECK(s.link.state() == State::waiting);
+    CHECK(s.link.state() == State::leaving);
     CHECK(s.link.last_loss() == Loss::driver);
+    CHECK(s.radio.restarts == 3);
+    s.say(Kind::stopped);
     CHECK(s.link.next_due() > s.clock.now().us); // No busy loop on a broken driver.
     s.link.stop();
     CHECK(s.link.state() == State::off);

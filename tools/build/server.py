@@ -59,16 +59,19 @@ def certificate(path):
         raise ValueError("server file: anchor cannot be read") from None
     if b"PRIVATE KEY" in data:
         raise ValueError("server file: anchor holds a private key")
-    if b"-----BEGIN" in data:
-        if data.count(b"-----BEGIN") != 1:
-            raise ValueError("server file: anchor needs exactly one certificate")
-        try:
+    try:
+        if b"-----BEGIN" in data:
+            if data.count(b"-----BEGIN") != 1:
+                raise ValueError  # The decoder would drop the others.
             data = ssl.PEM_cert_to_DER_cert(data.decode("ascii").strip())
-        except ValueError:
-            raise ValueError("server file: anchor is no certificate") from None
-    # One DER sequence with a length of two bytes, as every certificate of a usual size has.
-    if data[:2] != b"\x30\x82" or len(data) != 4 + int.from_bytes(data[2:4], "big"):
-        raise ValueError("server file: anchor is no certificate")
+        # OpenSSL parses it. The list has only certificates that may sign others.
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.load_verify_locations(cadata=data)
+        authorities = context.get_ca_certs(binary_form=True)
+    except (ValueError, ssl.SSLError):
+        authorities = []
+    if authorities != [data]:
+        raise ValueError("server file: anchor needs exactly one certificate of an authority")
     return data
 
 

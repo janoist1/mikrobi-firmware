@@ -87,6 +87,11 @@ long tcp_receive(int fd, unsigned char *data, std::size_t size) noexcept {
     return ::recv(fd, data, size, 0);
 }
 
+// lwIP reports most lost connections with the last two.
+bool tcp_disconnected(int error) noexcept {
+    return error == EPIPE || error == ECONNRESET || error == ECONNABORTED || error == ENOTCONN;
+}
+
 bool tcp_wait(int fd, short events, int timeout_ms) noexcept {
     pollfd item{fd, events, 0};
     return ::poll(&item, 1, timeout_ms) > 0;

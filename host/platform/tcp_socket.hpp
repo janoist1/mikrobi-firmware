@@ -19,6 +19,9 @@ TcpState tcp_connect_state(int fd) noexcept;
 long tcp_send(int fd, const unsigned char *data, std::size_t size) noexcept;
 long tcp_receive(int fd, unsigned char *data, std::size_t size) noexcept;
 
+// Whether this errno of a transfer says that the connection is gone.
+bool tcp_disconnected(int error) noexcept;
+
 // Block until one of the poll(2) events is ready or the timeout passes.
 bool tcp_wait(int fd, short events, int timeout_ms) noexcept;
 

@@ -40,18 +40,26 @@ void Link::poll() noexcept {
     } else if (state_ == State::joining) {
         leave(Loss::no_address);
     } else if (state_ == State::leaving) {
-        ended(); // The down event never came.
+        restart(); // Without the stopped event the radio may still be busy.
     }
 }
 
 void Link::handle(const Event &event) noexcept {
-    const bool active = state_ == State::joining || state_ == State::online;
-    if (event.attempt != attempt_ || (!active && state_ != State::leaving)) {
+    if (state_ == State::leaving) {
+        if (event.kind == Event::Kind::stopped) {
+            ended();
+        }
+        return;
+    }
+    if (state_ != State::joining && state_ != State::online) {
         return;
     }
     switch (event.kind) {
+    case Event::Kind::associated:
+        associated_ = true;
+        return;
     case Event::Kind::address:
-        if (state_ == State::joining) {
+        if (state_ == State::joining && associated_) {
             state_ = State::online;
             connected_ = true;
             online_since_us_ = clock_.now().us;
@@ -64,15 +72,13 @@ void Link::handle(const Event &event) noexcept {
         }
         return;
     case Event::Kind::down:
-        if (active) {
-            loss_ = event.loss;
-        }
+        loss_ = event.loss;
         ended();
         return;
     case Event::Kind::overrun:
-        if (active) {
-            leave(Loss::driver);
-        }
+        leave(Loss::driver);
+        return;
+    case Event::Kind::stopped: // Of a repeated restart.
         return;
     }
 }
@@ -82,20 +88,24 @@ void Link::join() noexcept {
     if (++attempt_ == 0) {
         attempt_ = 1; // Zero means offline.
     }
+    associated_ = false;
     connected_ = false;
     state_ = State::joining;
     due_ = clock_.now().us + join_limit_us;
-    if (!driver_.connect(networks_.items[index_], attempt_)) {
-        loss_ = Loss::driver;
-        ended();
+    if (!driver_.connect(networks_.items[index_])) {
+        leave(Loss::driver);
     }
 }
 
 void Link::leave(Loss loss) noexcept {
     loss_ = loss;
     state_ = State::leaving;
+    restart();
+}
+
+void Link::restart() noexcept {
+    driver_.restart();
     due_ = clock_.now().us + leave_limit_us;
-    driver_.disconnect();
 }
 
 void Link::ended() noexcept {

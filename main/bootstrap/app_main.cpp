@@ -8,6 +8,7 @@
 #include "mikrobi/board/selected.hpp"
 #include "mikrobi/dsp/front_end.hpp"
 #include "mikrobi/hal/types.hpp"
+#include "mikrobi/net/built_server.hpp"
 #include "mikrobi/opus/codec.hpp"
 #include "mikrobi/resources/lease_owner.hpp"
 #include "mikrobi/session/limits.hpp"
@@ -27,9 +28,10 @@ template <auto Entry> const volatile auto root = Entry;
 
 template <auto... Entries> bool linked() noexcept { return (... && (root<Entries> != nullptr)); }
 
-// A constructor has no address.
+// A constructor has no address. The server is an argument, so the code behind it stays in the image
+// of a build without one.
 void make_network(void *place, const hal::MonotonicClock &clock, host::BufferPool &pool) {
-    new (place) net::HomeNetwork(clock, pool);
+    new (place) net::HomeNetwork(clock, pool, net::built_server);
 }
 
 // Nothing runs the core before the adapters exist. These entry points keep every portable source

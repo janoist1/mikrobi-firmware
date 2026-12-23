@@ -1,6 +1,7 @@
 """The private server file of a build: what it needs, and that no value of it leaks into a message."""
 
 import ssl
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -12,7 +13,26 @@ sys.path[:0] = [str(ROOT / "tools/build"), str(ROOT / "tools/gates")]
 import server  # noqa: E402
 import t25s  # noqa: E402
 
-DER = b"\x30\x82\x01\x00" + bytes(256)  # Shaped like a certificate. Only the device parses it.
+
+
+def openssl(*arguments, data=None):
+    return subprocess.run(["openssl", *arguments], input=data, capture_output=True, check=True,
+                          timeout=60).stdout
+
+
+def certificate(key, authority):
+    """A self-signed certificate. The key is new in every run and exists only in memory here."""
+    config = ("[req]\ndistinguished_name=n\nx509_extensions=x\nprompt=no\n[n]\nCN=test\n"
+              f"[x]\nbasicConstraints=critical,CA:{str(authority).upper()}\n")
+    with tempfile.NamedTemporaryFile("w", suffix=".cnf") as file:
+        file.write(config)
+        file.flush()
+        return openssl("req", "-new", "-x509", "-key", "/dev/stdin", "-config", file.name,
+                       "-outform", "DER", data=key)
+
+
+KEY = openssl("genrsa", "2048")
+DER = certificate(KEY, authority=True)
 GOOD = {"host": '"robot.test"', "address": '"192.0.2.7"', "port": "8443",
         "time_source": '"192.0.2.1"', "anchor": '"ca.bin"'}
 
@@ -42,7 +62,7 @@ class ServerTest(unittest.TestCase):
         text = server.header(self.load(), 1_800_000_000.9)
         self.assertIn('"robot.test", "192.0.2.7", 8443, "192.0.2.1",', text)
         self.assertIn("{1800000000000000}, {1863072000000000}", text)
-        self.assertIn("built_anchor[] = {48, 130, 1, 0, 0,", text)
+        self.assertIn(f"built_anchor[] = {{{', '.join(map(str, DER))}}}", text)
         pem = ssl.DER_cert_to_PEM_cert(DER).encode()
         self.assertEqual(self.load(certificate=pem)["anchor"], DER)
 
@@ -61,9 +81,13 @@ class ServerTest(unittest.TestCase):
     def test_only_one_certificate_and_never_a_key(self):
         pem = ssl.DER_cert_to_PEM_cert(DER).encode()
         self.rejects("private key", certificate=pem + b"-----BEGIN EC PRIVATE KEY-----\n")
-        self.rejects("exactly one", certificate=pem * 2)
-        for wrong in (b"", b"secret", DER + b"\0", DER[:-1], b"-----BEGIN CERTIFICATE-----\nsecret"):
-            self.rejects("no certificate", certificate=wrong)
+        keys = [openssl("rsa", "-outform", "DER", data=KEY),
+                openssl("pkcs8", "-topk8", "-nocrypt", "-outform", "DER", data=KEY)]
+        shaped = b"\x30\x82\x01\x00" + bytes(256)
+        damaged = DER[:4] + b"\x31" + DER[5:]  # Its inner sequence is a set.
+        for wrong in (*keys, shaped, damaged, pem * 2, DER * 2, certificate(KEY, authority=False),
+                      b"", b"secret", DER + b"\0", DER[:-1], b"-----BEGIN CERTIFICATE-----\nsecret"):
+            self.rejects("exactly one certificate", certificate=wrong)
         (self.folder / "server.toml").write_text(
             "".join(f"{name} = {value}\n" for name, value in (GOOD | {"anchor": '"none"'}).items()))
         with self.assertRaisesRegex(ValueError, "anchor cannot be read"):

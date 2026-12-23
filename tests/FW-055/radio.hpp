@@ -21,17 +21,15 @@ using Kind = Event::Kind;
 struct Radio final : link::Driver {
     std::vector<std::string> joined; // Network names, in order.
     std::deque<Event> events;
-    std::uint32_t attempt = 0;
-    int disconnects = 0;
+    int restarts = 0;
     bool accepts = true;
     std::uint32_t roll = 0;
 
-    bool connect(const link::Network &network, std::uint32_t id) noexcept override {
+    bool connect(const link::Network &network) noexcept override {
         joined.emplace_back(network.ssid.data());
-        attempt = id;
         return accepts;
     }
-    void disconnect() noexcept override { ++disconnects; }
+    void restart() noexcept override { ++restarts; }
     bool next(Event &event) noexcept override {
         if (events.empty()) {
             return false;
@@ -54,10 +52,13 @@ inline link::Networks networks(const std::vector<std::string> &names) {
 struct Station {
     explicit Station(const std::vector<std::string> &names = {"a"}) : saved(networks(names)) {}
 
-    void say(Kind kind, Loss loss = Loss::none) { say_for(radio.attempt, kind, loss); }
-    void say_for(std::uint32_t attempt, Kind kind, Loss loss = Loss::none) {
-        radio.events.push_back({kind, attempt, loss});
+    void say(Kind kind, Loss loss = Loss::none) {
+        radio.events.push_back({kind, loss});
         link.poll();
+    }
+    void connect() {
+        say(Kind::associated);
+        say(Kind::address);
     }
     void pass(std::uint64_t us) {
         clock.advance(us);
@@ -72,7 +73,7 @@ struct Station {
     void go_online() {
         link.start();
         link.poll();
-        say(Kind::address);
+        connect();
     }
 
     link::Networks saved;

@@ -1,7 +1,13 @@
 #include <doctest.h>
 
+#include <sys/socket.h>
+
+#include <cerrno>
+
 #include "mikrobi/tls/trusted_clock.hpp"
 #include "network_fixture.hpp"
+#include "tcp_socket.hpp"
+#include "tls_stream.hpp"
 
 using namespace mikrobi::test;
 using mikrobi::tls::TrustedClock;
@@ -96,4 +102,22 @@ TEST_CASE("TLS waits for trusted time and then checks the certificate against it
     CHECK(connect(3) == Status::verification_failed);
     REQUIRE(utc.set({kJuly2026}));
     CHECK(connect(4) == Status::ok);
+}
+
+TEST_CASE("every errno of a lost connection counts as closed") {
+    for (const int lost : {EPIPE, ECONNRESET, ECONNABORTED, ENOTCONN}) {
+        CHECK(mikrobi::host::tcp_disconnected(lost));
+    }
+    for (const int other : {0, EIO, ENOMEM, EINVAL, EAGAIN}) {
+        CHECK_FALSE(mikrobi::host::tcp_disconnected(other));
+    }
+    // A socket without a connection: ENOTCONN on macOS and in lwIP, EPIPE on Linux.
+    TestPki pki(58);
+    mikrobi::host::SteppedClock clock;
+    const mikrobi::host::InjectedWallClock utc(clock);
+    const auto trust = TlsTrust::create({pki.authority_der()});
+    const auto stream = mikrobi::host::TlsStream::open(
+        *trust, mikrobi::host::UniqueFd(::socket(AF_INET, SOCK_STREAM, 0)), "robot.test", utc);
+    REQUIRE(stream);
+    CHECK(stream->handshake() == mikrobi::host::TlsProgress::closed);
 }

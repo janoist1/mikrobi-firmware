@@ -3,20 +3,21 @@
 #include "network_fixture.hpp"
 #include "peer.hpp"
 #include "radio.hpp"
+#include "source.hpp"
 
 using namespace mikrobi;
 
 namespace {
 
-// The real socket client and TLS port on a scripted radio, with the rule that link.hpp gives to
-// the composition: start on a new connection, stop when its number changes.
+// The real socket client and TLS port on a scripted radio, with the rule for the composition:
+// stop when the number changes, start with the new one. No product code does this yet, see FW-067.
 struct Robot {
     explicit Robot(test::TestPki &pki)
         : peer(pki), net(host::TlsTrust::create({pki.authority_der()}),
                          {{"robot.test", "127.0.0.1"}}, pool, station.clock, utc),
           client(net, station.clock, app, test::endpoint("robot.test", peer.port()), slot(0),
                  slot(1)) {
-        utc.set({test::kJuly2026});
+        source.answers.push_back(test::kJuly2026);
     }
     wss::Slot slot(std::uint16_t index) {
         const auto buffer = pool.buffer(index);
@@ -24,10 +25,11 @@ struct Robot {
     }
     void poll() {
         station.link.poll();
-        if (const auto online = station.link.online(); online != seen) {
-            seen = online;
+        time.poll(station.link.online());
+        if (const auto ready = time.ready(); ready != seen) {
+            seen = ready;
             client.stop();
-            if (online != 0) {
+            if (ready != 0) {
                 client.start();
             }
         }
@@ -43,7 +45,9 @@ struct Robot {
     }
 
     test::Station station;
-    host::InjectedWallClock utc{station.clock};
+    tls::TrustedClock utc{station.clock, {test::kJuly2026}, {test::kJuly2026 + 2 * test::kYearUs}};
+    test::Source source;
+    tls::TimeKeeper time{source, station.clock, utc};
     host::BufferPool pool{1, 2, wss::send_capacity};
     test::TlsPeer peer;
     host::TlsNetwork net;
@@ -78,13 +82,35 @@ TEST_CASE("a radio lost during the TLS handshake ends it and the next connection
 
     r.peer.silent = false;
     r.station.sleep();
-    r.station.say(test::Kind::address);
+    r.station.connect();
     r.poll();
     // The client also keeps its own backoff.
     r.station.clock.advance(1'000'000);
     REQUIRE(r.drive([&] { return r.client.state() == wss::State::upgrading; }));
     CHECK(r.peer.accepted() == 2);
     CHECK(r.client.counts().full == 1);
+    r.client.stop();
+    r.poll();
+    CHECK(r.drive([&] { return r.client.state() == wss::State::off; }));
+}
+
+TEST_CASE("a client that was denied under a wrong time connects after the correction") {
+    test::TestPki pki(57);
+    Robot r(pki);
+    r.source.answers = {test::kJuly2026 + test::kYearUs}; // Believable, but the server has expired.
+    r.station.go_online();
+    REQUIRE(r.drive([&] { return r.client.state() == wss::State::denied; }));
+    r.station.clock.advance(100'000'000);
+    for (int turn = 0; turn < 3; ++turn) {
+        r.poll();
+    }
+    CHECK(r.client.state() == wss::State::denied);
+    r.source.answers = {test::kJuly2026};
+    r.poll();
+    REQUIRE(r.drive([&] {
+        r.station.clock.advance(1'000);
+        return r.client.state() == wss::State::upgrading;
+    }));
     r.client.stop();
     r.poll();
     CHECK(r.drive([&] { return r.client.state() == wss::State::off; }));

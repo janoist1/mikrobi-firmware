@@ -11,7 +11,8 @@ namespace mikrobi::net {
 // One namespace of the settings partition that the earlier firmware wrote. The SDK repairs and
 // erases pages even while it opens NVS for reading. So this opens a copy of the partition entry
 // that is marked read-only, and the SDK then refuses every write and erase below NVS. A store that
-// needs a repair fails to open, and stays as it is.
+// cannot be opened without a repair stays as it is. The SDK also skips its checks for duplicate
+// entries and interrupted page moves, so after a power loss a value can be an older one.
 //
 // Use it before anything else opens NVS. The destructor closes NVS again.
 class NvsText final : public migrate::TextSource {

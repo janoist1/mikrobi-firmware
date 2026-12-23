@@ -116,8 +116,7 @@ int bio_result(long count, int want) noexcept {
     if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
         return want;
     }
-    return errno == EPIPE || errno == ECONNRESET ? MBEDTLS_ERR_SSL_CONN_EOF
-                                                 : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    return tcp_disconnected(errno) ? MBEDTLS_ERR_SSL_CONN_EOF : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
 }
 
 int bio_send(void *socket, const unsigned char *data, std::size_t size) noexcept {

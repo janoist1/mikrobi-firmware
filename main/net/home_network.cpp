@@ -3,7 +3,6 @@
 #include <esp_netif_sntp.h>
 #include <sys/time.h>
 
-#include "mikrobi/net/built_server.hpp"
 #include "nvs_text.hpp"
 
 namespace mikrobi::net {
@@ -27,9 +26,6 @@ std::vector<host::PeerAddress> peers(const tls::Server *server) {
     return result;
 }
 
-// A function, because the compiler rejects the comparison of a known address with null.
-bool missing(const tls::Server *server) { return server == nullptr; }
-
 // Without a server no time is believable.
 tls::TrustedClock believable(const hal::MonotonicClock &clock, const tls::Server *server) {
     return server == nullptr ? tls::TrustedClock(clock, {1}, {0})
@@ -38,12 +34,14 @@ tls::TrustedClock believable(const hal::MonotonicClock &clock, const tls::Server
 
 } // namespace
 
-HomeNetwork::HomeNetwork(const hal::MonotonicClock &clock, host::BufferPool &pool)
-    : link_(driver_, clock, networks_), utc_(believable(clock, built_server)),
-      tls_(trust(built_server, trusted_), peers(built_server), pool, clock, utc_) {}
+HomeNetwork::HomeNetwork(const hal::MonotonicClock &clock, host::BufferPool &pool,
+                         const tls::Server *server)
+    : server_(server), link_(driver_, clock, networks_), utc_(believable(clock, server)),
+      sntp_(server == nullptr ? "" : server->time_source), time_(sntp_, clock, utc_),
+      tls_(trust(server, trusted_), peers(server), pool, clock, utc_) {}
 
 Setup HomeNetwork::start() noexcept {
-    if (missing(built_server)) {
+    if (server_ == nullptr) {
         return Setup::no_server;
     }
     if (!trusted_) {
@@ -63,27 +61,27 @@ Setup HomeNetwork::start() noexcept {
 
 void HomeNetwork::poll() noexcept {
     link_.poll();
-    keep_time();
+    time_.poll(link_.online());
     tls_.poll();
 }
 
-std::uint32_t HomeNetwork::ready() const noexcept {
-    hal::WallTime utc{};
-    return utc_.read(utc) == hal::Status::ok ? link_.online() : 0;
+bool SntpSource::ask() noexcept {
+    if (started_) {
+        return esp_netif_sntp_start() == ESP_OK; // Drops the running request and sends a new one.
+    }
+    esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG(server_);
+    started_ = esp_netif_sntp_init(&config) == ESP_OK;
+    return started_;
 }
 
-// The SDK asks the time source from its own task, repeats a lost request, and sets the system
-// clock. Only an answer is taken from there, never the system clock as such.
-void HomeNetwork::keep_time() noexcept {
-    if (!time_started_ && link_.online() != 0) {
-        esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG(built_server->time_source);
-        time_started_ = esp_netif_sntp_init(&config) == ESP_OK;
+bool SntpSource::answer(hal::WallTime &utc) noexcept {
+    if (!started_ || esp_netif_sntp_sync_wait(0) != ESP_OK) {
+        return false;
     }
-    if (time_started_ && esp_netif_sntp_sync_wait(0) == ESP_OK) { // True once per answer.
-        timeval now{};
-        gettimeofday(&now, nullptr);
-        utc_.set({std::int64_t{now.tv_sec} * 1'000'000 + now.tv_usec});
-    }
+    timeval now{};
+    gettimeofday(&now, nullptr);
+    utc.unix_us = std::int64_t{now.tv_sec} * 1'000'000 + now.tv_usec;
+    return true;
 }
 
 } // namespace mikrobi::net

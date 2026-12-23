@@ -9,6 +9,8 @@ CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # Network, FW-055. A held reply waits in the socket: 9 packets of 1,324 B at most (1,275 B of Opus,
 # 16 B media header, 4 B WebSocket, 29 B TLS), each perhaps a segment of its own. The window takes
 # 12 full segments, and the mailbox counts segments: the window in segments and two more.
+# Each waiting segment also holds a receive buffer of the Wi-Fi driver, perhaps 20 KB of internal
+# RAM in all. FW-023 measures it.
 CONFIG_LWIP_TCP_WND_DEFAULT=17280
 CONFIG_LWIP_TCP_RECVMBOX_SIZE=14
 # An abort resets the connection instead of sending what is left.
