@@ -99,7 +99,8 @@ class Esptool:
             with tempfile.TemporaryDirectory() as folder:
                 return subprocess.run([sys.executable, "-I", "-m", "esptool", *arguments], cwd=folder,
                                       env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                      stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT_S)
+                                      stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
+                                      timeout=TIMEOUT_S)
         except (OSError, subprocess.TimeoutExpired) as error:
             raise DeviceError(f"esptool: {type(error).__name__}") from None
 

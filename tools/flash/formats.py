@@ -136,10 +136,31 @@ def app_header(data):
     return AppHeader(struct.unpack_from("<H", data, 12)[0], project, version)
 
 
+def image_size(read, limit):
+    """Length of the app that starts at 0, from its segment headers. None if there is no complete one.
+
+    Only an image with an appended SHA-256 counts, so that the caller can check it.
+    """
+    start = read(0, 24)
+    if start[0] != 0xE9 or not 0 < start[1] <= 16 or start[23] != 1:
+        return None
+    end = 24
+    for _ in range(start[1]):
+        if end + 8 > limit:
+            return None
+        end += 8 + struct.unpack("<4xI", read(end, 8))[0]
+    end = (end // 16 + 1) * 16 + 32  # The checksum ends a block of 16 bytes, the hash follows.
+    return end if end <= limit else None
+
+
+def hash_matches(data):
+    return hashlib.sha256(data[:-32]).digest() == data[-32:]
+
+
 def check_image(data, project):
     header = app_header(data)
     if header is None or header.chip != CHIP_S3 or header.project != project:
         raise ValueError(f"the image is no {project} app for the ESP32-S3")
-    if data[23] != 1 or hashlib.sha256(data[:-32]).digest() != data[-32:]:
+    if data[23] != 1 or not hash_matches(data):
         raise ValueError("the image is damaged or truncated")
     return header

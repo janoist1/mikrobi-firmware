@@ -8,12 +8,13 @@ import hashlib
 import json
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .device import DeviceError, Esptool, Info
 from .formats import (NEW, PENDING, SECTOR, TABLE_OFFSET, TABLE_SIZE, VALID, Partition, app_header,
-                      binary_table, check_image, csv_table, next_boot, read_selection, select)
+                      binary_table, check_image, csv_table, hash_matches, image_size, next_boot,
+                      read_selection, select)
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED = Info("ESP32-S3", 16, False, False)
@@ -21,11 +22,22 @@ FLASH_SIZE = EXPECTED.flash_mb << 20
 BOOTLOADER_SIZE = TABLE_OFFSET
 APP_LIMIT = 3_670_016  # As in tools/build/t25s.py.
 MIKROBI, LEGACY = "mikrobi_firmware", "xiaozhi"
-# What a slot can hold, besides an app that is only known by its project name.
-APP, RELEASE, BACKUP, BLANK = "the Mikrobi app", "release 2.6.38", "the backup", "blank"
-# Release 2.6.38, docs/bench/identity.md. It is the only app that counts as a way back.
-RESCUE_SIZE = 3_736_160
-RESCUE_SHA256 = "7e35d008d487ac47358c4e40490543a76139c7187254dfdd5c1a47534a11b5b6"
+# SHA-256 of the first 32 KiB of the flash, the vendor bootloader whose rollback was analysed.
+BOOTLOADER_SHA256 = "cdd07d2dc55f16e84734e28c5b6d316a758f6938a18c9c0a3a5e6041fea055db"
+
+
+@dataclass(frozen=True)
+class Release:
+    version: str
+    size: int
+    sha256: str
+
+
+# The installed legacy release, docs/bench/identity.md. It is the only app that counts as a way back.
+RESCUE = Release("2.6.40", 3_744_656, "16c249587c6b1b1efd11a026a925aea862909376847f4d29059f55d7fa9617ff")
+RELEASE = f"release {RESCUE.version}"
+# What else a slot can hold, besides an app that is only known by its project name.
+APP, BACKUP, UNFINISHED = "the Mikrobi app", "the backup", "nothing complete"
 
 
 class Refused(Exception):
@@ -52,7 +64,6 @@ class Files:
     app: bytes | None = None
     rescue: bytes | None = None
     backup: Path | None = None
-    bootloader: bytes | None = None
 
 
 def region(path, offset, size):
@@ -78,21 +89,21 @@ def load_app(app, manifest, layout):
 
 def load_rescue(path):
     data = path.read_bytes()
-    require((len(data), hashlib.sha256(data).hexdigest()) == (RESCUE_SIZE, RESCUE_SHA256),
-            "the rescue file is not the archived release 2.6.38")
+    require((len(data), hashlib.sha256(data).hexdigest()) == (RESCUE.size, RESCUE.sha256),
+            f"the rescue file is not the archived {RELEASE}")
     check_image(data, LEGACY)
     return data
 
 
 def check_backup(path, layout, rescue):
-    """A complete dump of the robot with 2.6.38 running. Older dumps hold another app."""
+    """A complete dump of the robot with the release running. Older dumps hold another app."""
     require(path.stat().st_size == FLASH_SIZE, "the backup is no complete dump")
     require(binary_table(region(path, TABLE_OFFSET, TABLE_SIZE)) == layout, "the backup has another layout")
     entries = read_selection(region(path, named(layout, "otadata").offset, 2 * SECTOR))
     index = next_boot(entries)
     require(index is not None and entries[index].state == VALID, "the backup selects no confirmed app")
     slot = slots(layout)[entries[index].slot]
-    require(region(path, slot.offset, len(rescue)) == rescue, "the backup does not run release 2.6.38")
+    require(region(path, slot.offset, len(rescue)) == rescue, f"the backup does not run {RELEASE}")
 
 
 def load_files(options, layout):
@@ -102,12 +113,7 @@ def load_files(options, layout):
     if options.backup:
         require(rescue is not None, "--backup needs --rescue")
         check_backup(options.backup, layout, rescue)
-    bootloader = None
-    if options.bootloader:
-        require(not (options.backup and options.bootloader.samefile(options.backup)),
-                "--bootloader must be the analysed dump, not the new backup")
-        bootloader = region(options.bootloader, 0, BOOTLOADER_SIZE)
-    return Files(app, rescue, options.backup, bootloader)
+    return Files(app, rescue, options.backup)
 
 
 def named(layout, name):
@@ -120,12 +126,14 @@ def slots(layout):
 
 @dataclass(frozen=True)
 class Survey:
-    """What the robot holds. `holds` has the known contents of each slot."""
+    """What the robot holds. `holds` has the known contents of each slot, `names` a text for it."""
 
     selection: bytes
     entries: list
     holds: list
-    bootloader: bool | None
+    names: list
+    bootloader: bool
+    startable: bool | None = None  # The selected slot has a complete app. None: not checked.
 
     @property
     def index(self):
@@ -133,7 +141,26 @@ class Survey:
 
     @property
     def active(self):
+        """The slot that the bootloader tries first."""
         return 0 if self.index is None else self.entries[self.index].slot
+
+    @property
+    def target(self):
+        """The only slot that may be written, once `startable` is known.
+
+        If the selected app is damaged, the bootloader has started the other slot. That one is then
+        the last app that works, and the damaged one is the free slot.
+        """
+        return 1 - self.active if self.startable else self.active
+
+
+def startable(device, slot):
+    """Whether the bootloader can start this slot. Reads the whole app, which takes minutes."""
+    def read(offset, size):
+        return device.read(slot.offset + offset, size)
+
+    size = image_size(read, slot.size)
+    return size is not None and hash_matches(read(0, size))
 
 
 def survey(device, files, layout, say):
@@ -147,14 +174,14 @@ def survey(device, files, layout, say):
         say(f"layout: DIFFERS, {len(rows)} rows, {len(set(layout) - set(rows))} expected rows are missing")
     require(rows == layout, "the partition table differs from profiles/base/partitions.csv")
     say("layout: as in profiles/base/partitions.csv")
-    bootloader = None if files.bootloader is None else device.matches(0, files.bootloader)
-    say("bootloader: " + {None: "not compared", True: "as in the reference", False: "DIFFERS"}[bootloader])
+    bootloader = hashlib.sha256(device.read(0, BOOTLOADER_SIZE)).hexdigest() == BOOTLOADER_SHA256
+    say("bootloader: " + ("the analysed one" if bootloader else "DIFFERS from the analysed one"))
 
     selection = device.read(named(layout, "otadata").offset, 2 * SECTOR)
     entries = read_selection(selection)
     for index, entry in enumerate(entries):
         say(f"boot selection {index}: {entry}")
-    holds = []
+    holds, names = [], []
     for slot in slots(layout):
         known = {APP: files.app, RELEASE: files.rescue,
                  BACKUP: files.backup and region(files.backup, slot.offset, slot.size)}
@@ -162,20 +189,28 @@ def survey(device, files, layout, say):
         found = {label for label, data in known.items()
                  if data and data.startswith(start) and device.matches(slot.offset, data)}
         header = app_header(start)
+        begun = start.rstrip(b"\xff")
         if header:
             text = f"{header.project} {header.version}"
             found.add(header.project)
         else:
             text = "no app"
-            found |= set() if start.strip(b"\xff") else {BLANK}
+        # Blank, or the first bytes of this app from an interrupted write.
+        if not begun or (files.app and files.app.startswith(begun)):
+            found.add(UNFINISHED)
         same = sorted(found & known.keys())
         say(f"{slot.name}: {text}" + (f", same as {', '.join(same)}" if same else ""))
         holds.append(found)
-    result = Survey(selection, entries, holds, bootloader)
+        names.append(text)
+    result = Survey(selection, entries, holds, names, bootloader)
     say(f"next start: ota_{result.active}" + (" (no usable boot selection)" if result.index is None else ""))
     if any(entry.sound and entry.state == PENDING for entry in entries):
         say("note: an app was on trial. The reset for this command ended the trial.")
     return result
+
+
+REPEAT = ("Leave the robot connected, do not press reset or cut the power, and repeat the command. It "
+          "resets the chip into download mode, where no app starts.")
 
 
 @dataclass(frozen=True)
@@ -200,32 +235,37 @@ class Plan:
 def check_first(files, state):
     """Mikrobi is only written or selected while the way back is complete."""
     require(files.app is not None, "--app and --manifest are missing")
-    require(files.rescue is not None and files.backup is not None and files.bootloader is not None,
-            "the rescue files are missing: --rescue, --backup and --bootloader")
+    require(files.rescue is not None and files.backup is not None,
+            "the rescue files are missing: --rescue and --backup")
     require(state.bootloader, "the bootloader is not the one whose rollback was analysed")
     require(state.index is not None and state.entries[state.index].state == VALID
             and RELEASE in state.holds[state.active],
-            "release 2.6.38 is not intact, selected and VALID")
+            f"{RELEASE} is not intact, selected and VALID")
 
 
 def plan_write(target, files, state, layout):
-    inactive = 1 - state.active
     if target == "mikrobi":
-        check_first(files, state)
-        require(APP not in state.holds[inactive], "this app is already in the inactive slot")
+        check_first(files, state)  # Has compared the selected app with the archive.
+        found = state.holds[state.target]
+        require(APP not in found, "this app is already in the inactive slot")
         # Anything else in the slot would be lost without a copy.
-        require(state.holds[inactive] & {BACKUP, RELEASE, MIKROBI, BLANK},
-                "the inactive slot holds an unknown app")
+        require(found & {BACKUP, RELEASE, MIKROBI, UNFINISHED}, "the inactive slot holds an unknown app")
         data = files.app
     else:
-        require(files.rescue is not None, "--rescue is missing")
-        require(not any(RELEASE in found for found in state.holds),
-                "release 2.6.38 is already in a slot, select it")
         data = files.rescue
-    slot = slots(layout)[inactive]
+        # The other slot may hold the app that runs. The damaged one is free, as the bootloader
+        # already skips it. But without a VALID entry it is not clear what would start there.
+        require(state.startable or (state.index is not None and state.entries[state.index].state == VALID),
+                f"ota_{state.active} would start next, but holds no complete app and no VALID selection. "
+                "Writing either slot could lose the last app that starts")
+    slot = slots(layout)[state.target]
     return Plan("write", slot.name, hashlib.sha256(data).hexdigest(), slot.offset, data,
-                f"{slot.name} is incomplete. The boot selection is unchanged and ota_{state.active} stays "
-                "selected. Repeat the command.")
+                f"{slot.name} is incomplete. The boot selection and the other slot are unchanged. " + REPEAT)
+
+
+def check_return(files, state):
+    require(files.rescue is not None, "--rescue is missing")
+    require(not any(RELEASE in found for found in state.holds), f"{RELEASE} is already in a slot, select it")
 
 
 def plan_select(target, files, state, layout):
@@ -236,27 +276,27 @@ def plan_select(target, files, state, layout):
     else:
         require(files.rescue is not None, "--rescue is missing")
         found = [slot for slot in (state.active, 1 - state.active) if RELEASE in state.holds[slot]]
-        require(found, "release 2.6.38 is in no slot, write it first")
-        # As NEW, 2.6.38 would look for the record of its own updater and reject itself.
+        require(found, f"{RELEASE} is in no slot, write it first")
+        # As NEW, the release would look for the record of its own updater and reject itself.
         slot, data, value = found[0], files.rescue, VALID
         fallback = slot
         require(state.index is None or slot != state.active or state.entries[state.index].state != VALID,
-                "release 2.6.38 is already selected and VALID")
+                f"{RELEASE} is already selected and VALID")
     sector, content, survivor = select(state.entries, slot, value, fallback)
     if target == "mikrobi":
         require(survivor is not None and survivor.slot == fallback and survivor.state == VALID,
-                "an interrupted selection would not return to release 2.6.38")
+                f"an interrupted selection would not return to {RELEASE}")
     return Plan("select", slots(layout)[slot].name, hashlib.sha256(data).hexdigest(),
                 named(layout, "otadata").offset + sector * SECTOR, content,
-                "Keep the robot in download mode, do not reset it, and repeat the command. " + (
-                    f"The untouched entry selects ota_{survivor.slot}." if survivor
-                    else "NO OTHER ENTRY IS USABLE: a reset now would try ota_0."))
+                REPEAT + (f" The untouched entry selects ota_{survivor.slot}." if survivor
+                          else " NO OTHER ENTRY IS USABLE: a normal start now would try ota_0."))
 
 
 def check_range(plan, state, layout):
     """The last gate before a write: one app slot, or one sector of the boot selection."""
     if plan.action == "write":
-        slot = slots(layout)[1 - state.active]
+        require(state.startable is not None, "the selected slot was not checked")
+        slot = slots(layout)[state.target]
         allowed = (plan.slot, plan.offset) == (slot.name, slot.offset) and plan.offset < plan.end <= slot.end
     else:
         first = named(layout, "otadata").offset
@@ -283,33 +323,56 @@ def execute(device, plan, state, layout, ask):
     try:
         device.write(plan.offset, plan.data)
         intact = device.matches(plan.offset, plan.data) and device.read(selection, 2 * SECTOR) == expected
-    except (DeviceError, KeyboardInterrupt) as error:
-        raise Interrupted(f"{error or 'stopped by the operator'}. {plan.interrupted}") from error
+    except BaseException as error:  # Whatever it was, the flash may have changed.
+        reason = error if isinstance(error, DeviceError) else type(error).__name__
+        raise Interrupted(f"{reason}. {plan.interrupted}") from error
     if not intact:
         raise Interrupted(f"the flash differs from what was written. {plan.interrupted}")
 
 
-def run(device, options, files, layout, say, ask):
-    state = None
-    try:
-        state = survey(device, files, layout, say)
-        if options.command == "inspect":
-            return
-        plan = {"write": plan_write, "select": plan_select}[options.command](
-            options.target, files, state, layout)
-        check_range(plan, state, layout)
-        say(f"plan: {plan.phrase}\nerase and write: {plan.offset:#x}-{plan.end:#x} "
-            f"({len(plan.data)} bytes of data), nothing else")
-        if options.execute:
-            execute(device, plan, state, layout, ask)
-            say("written and verified")
+def make_plan(device, options, files, state, layout, say):
+    if options.command == "write":
+        selected = state.holds[state.active]
+        if options.target == "mikrobi":
+            complete = RELEASE in selected
         else:
-            say("dry run, nothing was written")
-    except (Interrupted, DeviceError):
-        state = None  # Whatever is in the flash now, no reset may act on it.
+            check_return(files, state)
+            say(f"reading ota_{state.active} back, this can take minutes")
+            complete = APP in selected or startable(device, slots(layout)[state.active])
+            say(f"ota_{state.active}: " + ("complete" if complete else "DAMAGED, the bootloader skips it"))
+        state = replace(state, startable=complete)
+    plan = {"write": plan_write, "select": plan_select}[options.command](options.target, files, state, layout)
+    check_range(plan, state, layout)
+    say(f"plan: {plan.phrase}\nerase and write: {plan.offset:#x}-{plan.end:#x} "
+        f"({len(plan.data)} bytes of data), nothing else")
+    if plan.action == "write":
+        say(f"lost from {plan.slot}: {state.names[state.target]}")
+        if state.target == state.active:
+            say(f"{plan.slot} is selected already, so {RELEASE} starts right after the write")
+    return plan, state
+
+
+def run(device, options, files, layout, say, ask):
+    state, written = None, False
+    try:
+        try:
+            state = survey(device, files, layout, say)
+            if options.command == "inspect":
+                return
+            plan, state = make_plan(device, options, files, state, layout, say)
+            if options.execute:
+                execute(device, plan, state, layout, ask)
+                written = True
+            say("written and verified" if written else "dry run, nothing was written")
+        except (Interrupted, DeviceError):
+            state = None  # Whatever is in the flash now, no reset may act on it.
+            raise
+        finally:
+            restart(device, state, layout, say)
+    except Exception as error:
+        if written:
+            raise Interrupted(f"the write was verified, then came {type(error).__name__}") from error
         raise
-    finally:
-        restart(device, state, layout, say)
 
 
 def restart(device, state, layout, say):
@@ -321,8 +384,8 @@ def restart(device, state, layout, say):
             return
         device.restart()
         say("the robot restarts")
-    except DeviceError as error:
-        say(f"the robot did not restart: {error}")
+    except (DeviceError, OSError, ValueError) as error:
+        say(f"the robot did not restart: {type(error).__name__}")
 
 
 def parse(arguments):
@@ -331,9 +394,8 @@ def parse(arguments):
     parser.add_argument("target", nargs="?", choices=("mikrobi", "legacy"))
     parser.add_argument("--port", required=True)
     for name, text in (("app", "Mikrobi image"), ("manifest", "its manifest.json from tools/build/t25s.py"),
-                       ("rescue", "app.bin of the archived release 2.6.38"),
-                       ("backup", "private dump of the whole flash with 2.6.38 running"),
-                       ("bootloader", "private dump whose bootloader was analysed")):
+                       ("rescue", f"app image of the archived {RELEASE}"),
+                       ("backup", f"private dump of the whole flash with {RELEASE} running")):
         parser.add_argument(f"--{name}", type=Path, help=text)
     parser.add_argument("--execute", action="store_true", help="write, after a typed confirmation")
     options = parser.parse_args(arguments)
