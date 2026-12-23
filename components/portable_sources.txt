@@ -3,6 +3,9 @@ components/audio/playout/playout.cpp
 components/dsp/front_end.cpp
 components/gate_smoke/gate_smoke.cpp
 components/hal/types.cpp
+components/migrate/nvs/wifi_settings.cpp
+components/net/link/link.cpp
+components/net/tls/trusted_clock.cpp
 components/net/wss/client.cpp
 components/net/wss/frames.cpp
 components/net/wss/upgrade.cpp

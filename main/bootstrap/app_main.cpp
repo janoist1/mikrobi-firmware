@@ -1,6 +1,8 @@
 #include <cstdlib>
+#include <new>
 
 #include "gate_smoke.hpp"
+#include "home_network.hpp"
 #include "mikrobi/audio/history.hpp"
 #include "mikrobi/audio/playout.hpp"
 #include "mikrobi/board/selected.hpp"
@@ -24,6 +26,11 @@ using namespace mikrobi;
 template <auto Entry> const volatile auto root = Entry;
 
 template <auto... Entries> bool linked() noexcept { return (... && (root<Entries> != nullptr)); }
+
+// A constructor has no address.
+void make_network(void *place, const hal::MonotonicClock &clock, host::BufferPool &pool) {
+    new (place) net::HomeNetwork(clock, pool);
+}
 
 // Nothing runs the core before the adapters exist. These entry points keep every portable source
 // in the image, which tools/build/t25s.py checks. FW-067 replaces them.
@@ -51,7 +58,9 @@ bool core_linked() noexcept {
            linked<&wire::Codec::decode, &wire::Codec::encode, &wire::select, &wire::confirm,
                   &wire::Streams::open, &wire::Streams::packet, &wire::Streams::end>() &&
            linked<&wss::Client::start, &wss::Client::poll, &wss::Client::enqueue,
-                  &wss::Client::abort, &wss::Client::stop>();
+                  &wss::Client::abort, &wss::Client::stop>() &&
+           linked<&net::HomeNetwork::start, &net::HomeNetwork::poll, &net::HomeNetwork::ready,
+                  &make_network>();
 }
 
 // The eyes follow the panel of the selected board, which has to suit them.

@@ -2,10 +2,15 @@
 
 #include <time.h>
 
-#include <mbedtls/ctr_drbg.h>
-#include <mbedtls/entropy.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crt.h>
+// The T25S compiles this file against Mbed TLS 4, where TLS takes its random numbers from PSA.
+#if MBEDTLS_VERSION_MAJOR >= 4
+#include <psa/crypto.h>
+#else
+#include <mbedtls/ctr_drbg.h>
+#include <mbedtls/entropy.h>
+#endif
 
 #include <algorithm>
 #include <cerrno>
@@ -21,24 +26,47 @@
 
 namespace mikrobi::host {
 
-struct TlsTrust::State {
-    State() {
+// The random generator of one trust object.
+#if MBEDTLS_VERSION_MAJOR >= 4
+struct TlsRandom {
+    static bool start(mbedtls_ssl_config &) noexcept { return psa_crypto_init() == PSA_SUCCESS; }
+};
+#else
+struct TlsRandom {
+    TlsRandom() {
         mbedtls_entropy_init(&entropy);
         mbedtls_ctr_drbg_init(&random);
+    }
+    ~TlsRandom() {
+        mbedtls_ctr_drbg_free(&random);
+        mbedtls_entropy_free(&entropy);
+    }
+    TlsRandom(const TlsRandom &) = delete;
+    TlsRandom &operator=(const TlsRandom &) = delete;
+
+    bool start(mbedtls_ssl_config &config) noexcept {
+        mbedtls_ssl_conf_rng(&config, mbedtls_ctr_drbg_random, &random);
+        return mbedtls_ctr_drbg_seed(&random, mbedtls_entropy_func, &entropy, nullptr, 0) == 0;
+    }
+
+    mbedtls_entropy_context entropy;
+    mbedtls_ctr_drbg_context random;
+};
+#endif
+
+struct TlsTrust::State {
+    State() {
         mbedtls_x509_crt_init(&anchors);
         mbedtls_ssl_config_init(&config);
     }
     ~State() {
         mbedtls_ssl_config_free(&config);
         mbedtls_x509_crt_free(&anchors);
-        mbedtls_ctr_drbg_free(&random);
-        mbedtls_entropy_free(&entropy);
     }
     State(const State &) = delete;
     State &operator=(const State &) = delete;
 
-    mbedtls_entropy_context entropy;
-    mbedtls_ctr_drbg_context random;
+    TlsRandom random;
     mbedtls_x509_crt anchors;
     mbedtls_ssl_config config;
 };
@@ -168,17 +196,15 @@ TlsTrust::create(const std::vector<std::vector<std::uint8_t>> &der_anchors) {
             return mbedtls_x509_crt_parse_der(&state.anchors, der.data(), der.size()) == 0;
         });
     if (der_anchors.empty() || !parsed ||
-        mbedtls_ctr_drbg_seed(&state.random, mbedtls_entropy_func, &state.entropy, nullptr, 0) !=
-            0 ||
         mbedtls_ssl_config_defaults(&state.config, MBEDTLS_SSL_IS_CLIENT,
                                     MBEDTLS_SSL_TRANSPORT_STREAM,
-                                    MBEDTLS_SSL_PRESET_DEFAULT) != 0) {
+                                    MBEDTLS_SSL_PRESET_DEFAULT) != 0 ||
+        !state.random.start(state.config)) {
         return nullptr;
     }
     mbedtls_ssl_conf_min_tls_version(&state.config, MBEDTLS_SSL_VERSION_TLS1_2);
     mbedtls_ssl_conf_authmode(&state.config, MBEDTLS_SSL_VERIFY_REQUIRED);
     mbedtls_ssl_conf_ca_chain(&state.config, &state.anchors, nullptr);
-    mbedtls_ssl_conf_rng(&state.config, mbedtls_ctr_drbg_random, &state.random);
     return trust;
 }
 

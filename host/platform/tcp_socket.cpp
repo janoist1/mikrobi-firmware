@@ -4,7 +4,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <poll.h>
+#include <sys/poll.h> // The SDK of the T25S has no <poll.h>.
 #include <sys/socket.h>
 
 #include <cerrno>
@@ -27,9 +27,11 @@ bool configure(int fd) noexcept {
     const auto flags = ::fcntl(fd, F_GETFL);
     const linger reset_on_close{1, 0};
     auto ok = flags >= 0 && ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 &&
-              ::fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 &&
               set_option(fd, IPPROTO_TCP, TCP_NODELAY, 1) &&
               set_option(fd, SOL_SOCKET, SO_LINGER, reset_on_close);
+#ifndef ESP_PLATFORM // Its sockets know neither processes nor this flag.
+    ok = ok && ::fcntl(fd, F_SETFD, FD_CLOEXEC) == 0;
+#endif
 #ifdef SO_NOSIGPIPE
     ok = ok && set_option(fd, SOL_SOCKET, SO_NOSIGPIPE, 1);
 #endif

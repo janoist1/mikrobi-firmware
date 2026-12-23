@@ -1,6 +1,7 @@
 """Build one T25S profile twice from nothing and check the image. Never talks to a device.
 
-Run it inside an ESP-IDF v6.0.2 environment: tools/build/t25s.py diagnostic|release
+Run it inside an ESP-IDF v6.0.2 environment: tools/build/t25s.py diagnostic|release [SERVER_FILE]
+Without the private server file, see server.py, the image cannot connect. The manifest says which.
 """
 
 import hashlib
@@ -19,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/gates"))
 
 import board  # noqa: E402
+import server  # noqa: E402
 from inventory import inventory  # noqa: E402
 from map_budget import allocated_elf, union_size  # noqa: E402
 from source import TUS, WARNING_FLAGS  # noqa: E402
@@ -27,6 +29,8 @@ from toolchain import vendor_files  # noqa: E402
 BOARD = "t25s"
 PROFILES = ("diagnostic", "release")
 SDK = "7101770dc6db2667b3c477cc31365dd1acd6db4e"  # ESP-IDF v6.0.2
+# The TLS port of the host is written for both. FW-055 builds it with the sockets and the TLS of the SDK.
+SHARED = {f"host/platform/{name}.cpp" for name in ("tcp_socket", "tls_network", "tls_stream")}
 APP_LIMIT = 3_670_016  # 3.5 MiB
 SLOTS = [(0x20000, 0x400000), (0x420000, 0x400000)]
 OPUS = "/libopus_subset.a"
@@ -127,7 +131,7 @@ def expected_sources():
     listed = set((ROOT / "components/portable_sources.txt").read_text().splitlines())
     platform = {str(source.path) for source in inventory(vendor=vendor_files())
                 if source.category == "platform" and source.path.suffix in TUS}
-    return listed | platform
+    return listed | platform | SHARED
 
 
 def linked_sources(sources, objects):
@@ -158,7 +162,7 @@ def check_size(size):
 
 def check_config(defaults, sdkconfig):
     """Kconfig drops an unknown or impossible option without an error."""
-    wanted = {line for line in defaults.splitlines() if line.startswith("CONFIG_")}
+    wanted = {line for line in defaults.splitlines() if re.match("(# )?CONFIG_", line)}
     if missing := wanted - set(sdkconfig.splitlines()):
         raise ValueError(f"options without effect: {sorted(missing)}")
 
@@ -178,7 +182,7 @@ def build(profile, tree):
     shutil.rmtree(tree, ignore_errors=True)
     # Without ccache, or the second build would only copy the objects of the first.
     subprocess.run(["idf.py", "--no-ccache", "-B", tree, f"-DSDKCONFIG={tree}/sdkconfig",
-                    f"-DMIKROBI_BOARD={BOARD}",
+                    f"-DMIKROBI_BOARD={BOARD}", f"-DMIKROBI_SERVER_INCLUDE={tree.parent}/server",
                     f"-DSDKCONFIG_DEFAULTS={';'.join(defaults)}", "build"], cwd=ROOT, check=True)
     check_config("\n".join((ROOT / path).read_text() for path in defaults),
                  (tree / "sdkconfig").read_text())
@@ -209,11 +213,12 @@ def inspect(tree):
     }
 
 
-def main(profile):
+def main(profile, server_file=None):
     revision = output("git", "-C", os.environ["IDF_PATH"], "rev-parse", "HEAD")
     if revision != SDK:
         raise ValueError(f"ESP-IDF is at {revision}, expected {SDK}")
     base = ROOT / "build" / f"t25s-{profile}"
+    server.write(base / "server", server_file)
     # Names of different length, so that an embedded build path cannot go unnoticed.
     results = []
     for name in ("first", "second-tree"):
@@ -223,16 +228,16 @@ def main(profile):
         changed = [key for key in results[0] if results[0][key] != results[1][key]]
         raise ValueError(f"two clean builds differ in {changed}")
     manifest = {"profile": profile, "source": output("git", "-C", str(ROOT), "rev-parse", "HEAD"),
-                "sdk": revision, **results[0]}
+                "sdk": revision, "server": server_file is not None, **results[0]}
     text = json.dumps(manifest, indent=2) + "\n"
     (base / "manifest.json").write_text(text)
     print(text, end="")
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] not in [[profile] for profile in PROFILES]:
+    if len(sys.argv) not in (2, 3) or sys.argv[1] not in PROFILES:
         sys.exit(__doc__)
     try:
-        main(sys.argv[1])
+        main(*sys.argv[1:])
     except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(f"T25S build: {error}")

@@ -6,3 +6,19 @@ CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 CONFIG_APP_REPRODUCIBLE_BUILD=y
 # The app side of rollback. The vendor bootloader stays on the device, the one built here is unused.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# Network, FW-055. A held reply waits in the socket: 9 packets of 1,324 B at most (1,275 B of Opus,
+# 16 B media header, 4 B WebSocket, 29 B TLS), each perhaps a segment of its own. The window takes
+# 12 full segments, and the mailbox counts segments: the window in segments and two more.
+CONFIG_LWIP_TCP_WND_DEFAULT=17280
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=14
+# An abort resets the connection instead of sending what is left.
+CONFIG_LWIP_SO_LINGER=y
+# The first time request goes out at once. TLS waits for its answer.
+# CONFIG_LWIP_SNTP_STARTUP_DELAY is not set
+# The radio is calibrated on every start, because its data would be written to the old settings.
+# CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE is not set
+# One private trust anchor and full handshakes only, see host/platform/tls_stream.cpp.
+# CONFIG_MBEDTLS_CERTIFICATE_BUNDLE is not set
+# CONFIG_MBEDTLS_CLIENT_SSL_SESSION_TICKETS is not set
+# The record buffers are 20 KiB. Internal RAM is for audio and the radio.
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y

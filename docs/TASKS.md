@@ -664,6 +664,8 @@ Implement event-driven Wi-Fi reconnect, certificate/hostname/time checks, shared
 - **Verify** Prebuild both FW-051 variants and check trust and reconnect on each. Run fake link loss, time-sync delay, failure during TLS and stale scheduler callbacks. Confirm real Wi-Fi during FW-047.
 - **Source** `F/main/protocols/tls_session_cache.cc`, `B/net_probe.cc`
 
+**Status** Reduced scope on branch `task/fw-055`: Wi-Fi link, trusted time, target TLS and the read-only Wi-Fi part of FW-046. Host tests pass, the target build is open, see [evidence](evidence/FW-055.md).
+
 ### FW-067 · Bind the T25S HAL to the shared core
 
 **M · 45 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min

@@ -402,6 +402,22 @@
     "opus::independent owners copy inputs and release storage on destruction",
     "opus::full download still validates media and fences without wrap",
     "opus::steady encode decode and reopen allocate nothing",
+    "link::the link joins, names each connection and goes off on request",
+    "link::without a saved network nothing starts",
+    "link::the wait doubles up to its limit with jitter and never disappears",
+    "link::only a connection that held resets the wait",
+    "link::saved networks take turns and the wait comes after a full round",
+    "link::events of another attempt change nothing",
+    "link::one attempt ends before the next one starts",
+    "link::a withdrawn address, lost events and a failing driver lead to a new attempt",
+    "link::a radio lost during the TLS handshake ends it and the next connection starts over",
+    "link::saved networks arrive in order, also past a gap",
+    "link::entries that cannot work are counted and left out",
+    "link::an empty store and a failing store are told apart",
+    "link::time is unknown until a believable answer and then runs on",
+    "link::the time since boot never passes for a date",
+    "link::time past the upper bound is unknown again",
+    "link::TLS waits for trusted time and then checks the certificate against it",
     "wss::upgrade follows validated TLS and confirms hello before media",
     "wss::missing trust and bad TLS never expose the bearer",
     "wss::malformed upgrade or injected header fails closed",
@@ -582,6 +598,7 @@
     "tests/FW-018/wire_test": "wire::",
     "tests/FW-019/opus_test": "opus::",
     "tests/FW-017/wss_test": "wss::",
+    "tests/FW-055/link_test": "link::",
     "tests/FW-062/sim_test": "sim::",
     "tests/FW-062/sim_process_test": "sim_process::"
   },
@@ -589,7 +606,7 @@
   "host-tsan": [],
   "host-release": [],
   "python": {
-    "minimum": 132,
+    "minimum": 138,
     "suites": [
       "test_gate_policy.GatePolicyTest",
       "test_hosted.HostedTest",
@@ -603,7 +620,8 @@
       "test_board.BoardTest",
       "test_flash.FlashTest",
       "test_flash_recovery.RecoveryTest",
-      "test_flash_recovery.EsptoolTest"
+      "test_flash_recovery.EsptoolTest",
+      "test_server.ServerTest"
     ]
   }
 }
