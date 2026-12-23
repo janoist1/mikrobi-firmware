@@ -21,6 +21,7 @@ struct Server {
     hal::WallTime latest;
     const std::uint8_t *anchor; // The only trusted certificate authority, DER.
     std::size_t anchor_bytes;
+    const char *bearer; // The token of this robot, or null. It never goes into a log.
 };
 
 } // namespace mikrobi::tls

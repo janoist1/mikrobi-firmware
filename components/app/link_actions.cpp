@@ -153,6 +153,7 @@ void Link::apply_stop(const session::Action &action) noexcept {
     [[maybe_unused]] const auto status =
         streams_.close(Sender::device, tag.turn, tag.stream, close);
     MIKROBI_ENSURE(status == wire::Status::accept);
+    marker_.endpoint(clock_.now());
     voice_.close_upload();
     note("listen_stop", tag.turn, tag.stream, close.samples);
     send(wss::Kind::upload, {sid_, tag.turn, tag.stream, close});
@@ -161,6 +162,7 @@ void Link::apply_stop(const session::Action &action) noexcept {
 void Link::apply_withdraw(const session::Action &action) noexcept {
     const auto &tag = action.tag;
     const auto &close = std::get<wire::ListenClose>(action.detail);
+    marker_.endpoint({detected_us_});
     voice_.close_upload();
     purge(tag.turn, true);
     const auto status = streams_.close(Sender::server, tag.turn, tag.stream, close);
@@ -303,6 +305,7 @@ void Link::abort_turn(session::Cause cause, std::uint64_t detected_us) noexcept 
     const bool queued = turn_.state().phase == Phase::queued;
     step(session::Abort{turn_.tag(), cause, detected_us}, detected_us);
     if (queued) {
+        marker_.finish(diag::Outcome::cancelled); // There was no turn yet to fence.
         opening_.reset();
         voice_.close_upload();
     }

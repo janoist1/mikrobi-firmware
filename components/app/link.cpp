@@ -474,6 +474,7 @@ void Link::capture() noexcept {
     while (turn_.state().phase == Phase::capture && writable() && line_.media() < media_slots) {
         if (!limit_ && voice_.uploaded().samples >= session::Limits::capture_samples) {
             limit_ = true;
+            marker_.endpoint(clock_.now());
             voice_.finish();
         }
         const auto status = voice_.encode(packet_);
@@ -560,6 +561,7 @@ bool Link::finish() noexcept {
         return false;
     }
     note("finish", turn_.state().turn);
+    marker_.endpoint(clock_.now()); // Everything after this moment is cut off.
     voice_.finish();
     return true;
 }

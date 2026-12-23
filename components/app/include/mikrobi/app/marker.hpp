@@ -20,7 +20,7 @@ class Marker {
     void follow(diag::Attempt attempt) noexcept {
         attempt_ = attempt;
         seen_ = 0;
-        open_ = false;
+        open_ = ended_ = false;
     }
     // Once per turn. Only the detector of speech may change its mind.
     void mark(diag::Event event, hal::MonotonicTime at) noexcept {
@@ -29,6 +29,13 @@ class Marker {
         if (attempt_.value != 0 && ((seen_ & bit) == 0 || repeats)) {
             seen_ |= bit;
             recorder_->mark(attempt_, event, at);
+        }
+    }
+    // The upload has ended. What the detector of speech hears from now on is noise.
+    void endpoint(hal::MonotonicTime at) noexcept {
+        if (attempt_.value != 0 && !ended_) {
+            ended_ = true;
+            recorder_->endpoint(attempt_, at);
         }
     }
     void finish(diag::Outcome outcome) noexcept {
@@ -43,7 +50,8 @@ class Marker {
     diag::Recorder *const recorder_;
     diag::Attempt attempt_;
     std::uint32_t seen_ = 0;
-    bool open_ = false; // Begun here and not finished.
+    bool open_ = false;  // Begun here and not finished.
+    bool ended_ = false; // Its upload.
 };
 
 } // namespace mikrobi::app

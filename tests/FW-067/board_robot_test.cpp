@@ -1,0 +1,183 @@
+#include "board_robot.hpp"
+#include "traces.hpp"
+
+namespace {
+using namespace mikrobi;
+using namespace mikrobi::test;
+using session::Phase;
+
+Traces told_by_board(Story story) {
+    BoardRobot robot;
+    REQUIRE(robot.online());
+    robot.run(500);
+    robot.press();
+    if (story == Story::loss) {
+        REQUIRE(robot.reaches(Phase::capture));
+        robot.run(200);
+        robot.way = 0;
+        robot.run(50);
+        robot.way = 2;
+        REQUIRE(robot.online());
+    } else {
+        REQUIRE(robot.reaches(Phase::playing));
+        if (story == Story::abort) {
+            robot.run(200);
+            robot.press();
+        }
+        REQUIRE(robot.reaches(Phase::idle));
+    }
+    CHECK(robot.server.violations.empty());
+    return {robot.decisions(), robot.server.trace};
+}
+} // namespace
+
+TEST_CASE("the board and the sim tell the same story of a turn, an abort and a lost network") {
+    for (const auto story : {Story::turn, Story::abort, Story::loss}) {
+        CAPTURE(static_cast<int>(story));
+        const auto sim = told_by_sim(story);
+        const auto board = told_by_board(story);
+        CHECK(board.robot == sim.robot);
+        CHECK(board.server == sim.server);
+    }
+}
+
+TEST_CASE("one turn on the board: faces, marks and no allocation in the audio task") {
+    BoardRobot robot;
+    REQUIRE(robot.online());
+    robot.press();
+    REQUIRE(robot.reaches(Phase::playing));
+    REQUIRE(robot.reaches(Phase::idle));
+    robot.run(10);
+    using app::Expression;
+    // It thinks for a moment between the last sound and the end of the turn, as the sim does.
+    CHECK(robot.faces == std::vector{Expression::sleeping, Expression::neutral,
+                                     Expression::listening, Expression::buffering,
+                                     Expression::speaking, Expression::thinking,
+                                     Expression::neutral});
+    CHECK(robot.audio_allocations == 0);
+    CHECK(robot.remote.timeouts() == 0);
+    REQUIRE(robot.journal.size() == 1);
+    const auto &turn = robot.journal[0];
+    CHECK(turn.origin == diag::Origin::button);
+    CHECK(turn.outcome == diag::Outcome::ok);
+    CHECK_FALSE(turn.incomplete);
+    const auto submitted = turn.at_us(diag::Event::first_pcm_submitted);
+    const auto progress = turn.at_us(diag::Event::tx_progress);
+    REQUIRE((submitted && progress));
+    CHECK(*progress > *submitted);
+    // The whole reply left the DMA. Only the padding of the last packet did not.
+    CHECK(robot.rig.duplex.playback().counts().underruns == 0);
+}
+
+TEST_CASE("without a bearer the robot never connects and shows an error") {
+    BoardRobot robot{{}, ""};
+    robot.run(3000);
+    robot.press();
+    robot.run(100);
+    CHECK(robot.network.connects == 0);
+    CHECK(robot.faces.back() == app::Expression::error);
+    CHECK(robot.server.trace.empty());
+}
+
+TEST_CASE("a lost network silences the reply at once and stays quiet until it is back") {
+    BoardRobot robot;
+    REQUIRE(robot.online());
+    robot.press();
+    REQUIRE(robot.reaches(Phase::playing));
+    robot.run(100);
+    robot.way = 0;
+    robot.run(1);
+    CHECK_FALSE(robot.talk->link().online());
+    CHECK(robot.faces.back() == app::Expression::sleeping);
+    const auto written = robot.rig.duplex.playback().queued();
+    CHECK(written <= 2 * audio::driver::block_frames); // What the DMA had taken.
+    const auto connects = robot.network.connects;
+    robot.press(); // Nobody is there to talk to.
+    robot.run(5000);
+    CHECK(robot.network.connects == connects);
+    CHECK_FALSE(robot.talk->link().online());
+
+    robot.way = 3;
+    REQUIRE(robot.online());
+    robot.run(300);
+    CHECK(robot.talk->link().state().phase == Phase::idle); // The press is forgotten.
+    robot.press();
+    REQUIRE(robot.reaches(Phase::playing));
+    REQUIRE(robot.reaches(Phase::idle));
+    CHECK(robot.server.violations.empty());
+}
+
+TEST_CASE("another way to the server replaces the session, also after a denial") {
+    BoardRobot robot;
+    REQUIRE(robot.online());
+    robot.way = 2;
+    robot.run(1);
+    CHECK_FALSE(robot.talk->link().online());
+    REQUIRE(robot.online());
+    CHECK(robot.network.connects == 2);
+
+    robot.server.plan.greeting = Plan::Greeting::no_upgrade;
+    robot.way = 3;
+    REQUIRE(robot.until([&robot] { return robot.talk->link().denied(); }));
+    CHECK(robot.talk->doubts_time());
+    CHECK_FALSE(robot.talk->doubts_time());
+    robot.run(10'000);
+    CHECK(robot.network.connects == 3);
+    CHECK(robot.faces.back() == app::Expression::error);
+    robot.server.plan.greeting = Plan::Greeting::accept;
+    robot.way = 4;
+    REQUIRE(robot.online());
+    CHECK_FALSE(robot.talk->doubts_time());
+}
+
+TEST_CASE("an audio task that hangs fails the turn in a bounded time and not the robot") {
+    BoardRobot robot;
+    REQUIRE(robot.online());
+    robot.press();
+    REQUIRE(robot.reaches(Phase::playing));
+    robot.deaf = true;
+    const auto start = robot.clock.now().us;
+    robot.run(1);
+    // The poll, the mute and what else one pass asks for. None of them waits any longer.
+    CHECK(robot.clock.now().us - start < 10 * app::RemoteVoice::limit_us);
+    CHECK(robot.remote.timeouts() > 0);
+    robot.run(5);
+    CHECK_FALSE(robot.talk->link().state().phase == Phase::playing);
+    robot.deaf = false;
+    REQUIRE(robot.online());
+    REQUIRE(robot.reaches(Phase::idle));
+    robot.run(500);
+    robot.press();
+    REQUIRE(robot.reaches(Phase::playing));
+    REQUIRE(robot.reaches(Phase::idle));
+}
+
+TEST_CASE("a transfer that stands still ends the turn, and the driver starts again") {
+    BoardRobot robot;
+    REQUIRE(robot.online());
+    robot.press();
+    REQUIRE(robot.reaches(Phase::playing));
+    robot.rig.i2s.tx_dead = true;
+    REQUIRE(
+        robot.until([&robot] { return robot.talk->link().state().phase != Phase::playing; }, 1000));
+    robot.rig.i2s.tx_dead = false;
+    robot.run(3000);
+    REQUIRE(robot.online());
+    robot.press();
+    REQUIRE(robot.reaches(Phase::playing));
+    REQUIRE(robot.reaches(Phase::idle));
+    CHECK(robot.rig.duplex.stalls() == 1);
+}
+
+TEST_CASE("stopping ends within its limit, even if the server never closes") {
+    Plan plan;
+    plan.answers_close = false;
+    BoardRobot robot{plan};
+    REQUIRE(robot.online());
+    robot.press();
+    REQUIRE(robot.reaches(Phase::playing));
+    const auto start = robot.clock.now().us;
+    robot.talk->stop();
+    REQUIRE(robot.until([&robot] { return robot.talk->stopped(); }));
+    CHECK(robot.clock.now().us - start < 2'100'000);
+}

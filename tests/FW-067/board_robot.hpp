@@ -1,0 +1,133 @@
+#ifndef MIKROBI_TESTS_FW067_BOARD_ROBOT_HPP
+#define MIKROBI_TESTS_FW067_BOARD_ROBOT_HPP
+
+#include <doctest.h>
+
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "FW-011/fakes.hpp"
+#include "allocation.hpp"
+#include "memory_network.hpp"
+#include "mikrobi/diagnostics/journal.hpp"
+#include "mikrobi/ports/robot.hpp"
+
+namespace mikrobi::test {
+
+struct ChipClock final : hal::MonotonicClock {
+    explicit ChipClock(const Chip &chip) : chip_(chip) {}
+    hal::MonotonicTime now() const noexcept override { return {chip_.time}; }
+    const Chip &chip_;
+};
+
+// The parts of the robot on spies of the drivers and in one thread. A call to the audio task is
+// carried out at once, unless the test makes that task deaf.
+struct BoardRobot final : app::Bells {
+    explicit BoardRobot(Plan plan = {}, std::string bearer = "synthetic")
+        : server(std::move(plan)) {
+        app::Link::Config link; // Its board is the one that the synthetic server knows.
+        const std::string name = "robot.test";
+        std::copy(name.begin(), name.end(), link.endpoint.host.begin());
+        link.endpoint.port = 8443;
+        link.bearer = std::move(bearer);
+        REQUIRE(audio.start().ok());
+        talk = std::make_unique<ports::Conversation>(
+            app::Link::Ports{network, clock, remote, log, slot(0), slot(1), &recorder}, link,
+            [engine = std::minstd_rand(7)](std::uint8_t *out, std::size_t size) mutable {
+                for (std::size_t i = 0; i < size; ++i) {
+                    out[i] = static_cast<std::uint8_t>(engine() >> 8U);
+                }
+                return true;
+            },
+            shared);
+    }
+    ~BoardRobot() override {
+        talk->stop();
+        until([this] { return talk->stopped(); });
+        CHECK(talk->link().closed());
+        audio.stop([this] { rig.i2s.wait(10'000); });
+        CHECK(audio.closed());
+    }
+
+    void serve() noexcept {
+        if (!deaf) {
+            const auto before = allocation_count();
+            audio.poll();
+            audio_allocations += allocation_count() - before;
+        }
+    }
+    void ring_audio() noexcept override { serve(); }
+    void ring_caller() noexcept override {}
+    void await_audio(std::uint32_t limit) noexcept override {
+        rig.i2s.run_to(clock.now().us + limit);
+    }
+
+    wss::Slot slot(std::uint16_t index) {
+        const auto buffer = buffers.buffer(index);
+        return {buffer, buffers.core_data(buffer.handle)};
+    }
+    void pass() {
+        const auto blocks = rig.i2s.blocks;
+        rig.i2s.run_to(clock.now().us + 1000);
+        if (rig.i2s.blocks != blocks) {
+            serve();
+        }
+        talk->poll(way);
+        journal.poll(recorder);
+        const auto now = shared.expression.load();
+        if (faces.empty() || faces.back() != now) {
+            faces.push_back(now);
+        }
+    }
+    template <class Done> bool until(Done done, std::uint64_t ms = 20'000) {
+        for (std::uint64_t i = 0; i < ms && !done(); ++i) {
+            pass();
+        }
+        return done();
+    }
+    void run(std::uint64_t ms) {
+        until([] { return false; }, ms);
+    }
+    bool reaches(session::Phase phase) {
+        return until([this, phase] { return talk->link().state().phase == phase; });
+    }
+    bool online() {
+        return until([this] { return talk->link().online(); });
+    }
+    void press() { ++shared.presses; }
+    // As the sim lists them: the prefix of an upload depends on the time of the pass.
+    std::vector<std::string> decisions() const {
+        std::vector<std::string> out;
+        for (const auto &event : log.events) {
+            const std::string name = event.name;
+            const auto value = name == "listen_open" ? 0 : event.value;
+            out.push_back(name + " " + std::to_string(event.turn) + " " +
+                          std::to_string(event.stream) + " " + std::to_string(value));
+        }
+        return out;
+    }
+
+    Rig rig;
+    ChipClock clock{rig.chip};
+    diag::Slots slots{};
+    diag::Recorder recorder{&slots};
+    diag::Journal journal;
+    app::RemoteVoice remote{*this, clock};
+    ports::AudioPart audio{rig.duplex, clock, remote, &recorder};
+    SyntheticServer server;
+    host::BufferPool buffers{2, 2, wss::send_capacity};
+    MemoryNetwork network{server, buffers, clock};
+    app::EventLog log;
+    ports::Shared shared;
+    std::unique_ptr<ports::Conversation> talk;
+    std::vector<app::Expression> faces;
+    std::uint32_t way = 1;
+    bool deaf = false; // The audio task hangs.
+    std::size_t audio_allocations = 0;
+};
+
+} // namespace mikrobi::test
+
+#endif

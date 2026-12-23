@@ -1,0 +1,121 @@
+#ifndef MIKROBI_PORTS_ROBOT_HPP
+#define MIKROBI_PORTS_ROBOT_HPP
+
+#include <atomic>
+
+#include "mikrobi/app/eyes_face.hpp"
+#include "mikrobi/app/mood.hpp"
+#include "mikrobi/app/remote_voice.hpp"
+#include "mikrobi/app/voice_path.hpp"
+#include "mikrobi/ports/board_audio.hpp"
+#include "mikrobi/ports/button_port.hpp"
+#include "mikrobi/ports/panel_display.hpp"
+
+// The robot in three parts, one for each task: the session, the audio and what a person sees and
+// presses. Each part has one owner. They share nothing but RemoteVoice and Shared.
+namespace mikrobi::ports {
+
+// Between the session and the front of the robot. In internal RAM, because it is atomic.
+struct Shared {
+    std::atomic<app::Expression> expression{app::Expression::sleeping};
+    std::atomic<std::uint32_t> presses{0}; // Since the start.
+};
+
+// The session on a network that comes and goes. The button is the only way to start a turn,
+// because there is no wake detector.
+class Conversation {
+  public:
+    // Without a bearer it never connects and shows an error.
+    Conversation(const app::Link::Ports &ports, const app::Link::Config &config,
+                 app::Link::Random random, Shared &shared);
+
+    // One pass, every few milliseconds. `way` names the state of the way to the server, as in
+    // Link::follow.
+    void poll(std::uint32_t way) noexcept;
+    // True after a refused connection, now and then while it lasts. A wrong clock can be the
+    // reason, so somebody should ask for the time.
+    bool doubts_time() noexcept;
+
+    // Says goodbye if there is a session. Poll until stopped.
+    void stop() noexcept;
+    // Also true if the socket does not close within the limit. Then nobody may destroy this.
+    bool stopped() const noexcept;
+
+    const app::Link &link() const noexcept { return link_; }
+
+  private:
+    const hal::MonotonicClock &clock_;
+    Shared &shared_;
+    const bool allowed_;
+    app::Link link_;
+    app::Mood mood_;
+    std::uint32_t presses_ = 0;
+    std::uint64_t doubt_us_ = 0; // Not before this time.
+    std::uint64_t stop_us_ = 0;
+    bool stopping_ = false;
+};
+
+// Everything of the audio task.
+class AudioPart {
+  public:
+    AudioPart(audio::driver::Duplex &duplex, const hal::MonotonicClock &clock,
+              app::RemoteVoice &remote, diag::Recorder *recorder) noexcept
+        : duplex_(duplex), clock_(clock), remote_(remote), sound_(duplex, clock),
+          voice_(clock, sound_, tail, recorder) {}
+
+    audio::driver::Outcome start() noexcept { return duplex_.start(); }
+    // After each wait on the I2S port.
+    void poll() noexcept;
+    // Blocks for up to 0.2 s. The session has to be stopped, because its calls fail from here on.
+    template <typename Wait> void stop(Wait wait) noexcept {
+        voice_.close();
+        for (int i = 0; i < 10 && !voice_.closed(); ++i) {
+            wait();
+            voice_.poll();
+        }
+        duplex_.stop();
+        voice_.poll(); // The results of what the driver gave up.
+    }
+    bool closed() const noexcept { return voice_.closed(); }
+
+  private:
+    static constexpr hal::SampleDuration tail{16 * 200}; // As in the sim, until FW-013 measures it.
+    static constexpr std::uint64_t retry_us = 1'000'000;
+
+    audio::driver::Duplex &duplex_;
+    const hal::MonotonicClock &clock_;
+    app::RemoteVoice &remote_;
+    BoardSound sound_;
+    app::VoicePath voice_;
+    std::uint64_t restart_us_ = 0;
+};
+
+// Button and eyes. The board is up and lit already.
+class FrontPart {
+  public:
+    FrontPart(board::BringUp &board, board::Panel &panel, const hal::MonotonicClock &clock,
+              ui::StripPool &pool, std::uint32_t seed, Shared &shared) noexcept
+        : shared_(shared), button_(board, clock), display_(panel, clock, pool),
+          face_(display_, clock, pool, {panel.shape().width(), panel.shape().height()}, seed) {}
+
+    // Every 2 ms, so that a new expression is complete within 50 ms.
+    void poll() noexcept;
+    // Poll until it returns true.
+    bool close() noexcept;
+
+  private:
+    void pressed(const hal::ButtonEvent &event) noexcept;
+
+    Shared &shared_;
+    ButtonPort button_;
+    PanelDisplay display_;
+    app::EyesFace face_;
+    app::Expression shown_ = app::Expression::neutral;
+    bool started_ = false;
+    bool reading_ = false;
+    std::uint64_t reads_ = 0;
+};
+
+} // namespace mikrobi::ports
+
+#endif

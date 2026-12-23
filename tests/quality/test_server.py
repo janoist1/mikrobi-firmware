@@ -78,6 +78,15 @@ class ServerTest(unittest.TestCase):
             self.rejects(f"wrong type of .*{name}", **{name: value})
         self.rejects("no valid TOML", host='"secret')
 
+    def test_a_bearer_is_optional_and_stays_out_of_messages(self):
+        self.assertIn("sizeof(built_anchor),\n    nullptr};", server.header(self.load(), 0))
+        self.assertIn('sizeof(built_anchor),\n    "aZ0._~+/-="};',
+                      server.header(self.load(bearer='"aZ0._~+/-="'), 0))
+        for value in ('""', '"secret token"', '"secret\\n"', '"secret\\""', '"secret=x"',
+                      f'"{"secret" * 100}"'):
+            self.rejects("invalid .*bearer", bearer=value)
+        self.rejects("wrong type of .*bearer", bearer="5")
+
     def test_only_one_certificate_and_never_a_key(self):
         pem = ssl.DER_cert_to_PEM_cert(DER).encode()
         self.rejects("private key", certificate=pem + b"-----BEGIN EC PRIVATE KEY-----\n")

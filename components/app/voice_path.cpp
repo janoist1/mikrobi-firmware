@@ -27,6 +27,9 @@ VoicePath::VoicePath(const hal::MonotonicClock &clock, Sound &sound, hal::Sample
 
 bool VoicePath::configure(const Format &format) noexcept {
     close_upload();
+    if (audible_) {
+        mute(0, clock_.now().us); // The session is gone, and its own mute never got here.
+    }
     if (!sound_.idle()) {
         return false;
     }
