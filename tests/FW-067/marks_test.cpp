@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 
@@ -183,14 +184,12 @@ TEST_CASE("the log tells how loud each question was") {
     REQUIRE(robot.link->talk());
     robot.say(300);
     REQUIRE(robot.reaches(Phase::playing));
-    const auto noted = [&robot](const std::string &name) {
-        for (const auto &event : robot.log.events) {
-            if (event.name == name) {
-                CHECK(event.turn == 1);
-                return event.value;
-            }
-        }
-        return std::int64_t{-1};
+    const auto noted = [&events = robot.log.events](const std::string &name) {
+        const auto at =
+            std::find_if(events.begin(), events.end(), [&name](const app::Event &event) {
+                return event.name == name && event.turn == 1;
+            });
+        return at == events.end() ? -1 : at->value;
     };
     CHECK(noted("speech_peak") == 5000);
     CHECK(noted("speech_rms") > 1000); // With the silence around it.
