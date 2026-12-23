@@ -1,7 +1,7 @@
 get_filename_component(ports_repo "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 find_package(Threads REQUIRED)
 add_executable(ports_test audio_port_test.cpp display_port_test.cpp button_port_test.cpp
-    front_test.cpp remote_voice_test.cpp)
+    front_test.cpp remote_voice_test.cpp build_name_test.cpp)
 target_include_directories(ports_test SYSTEM PRIVATE "${ports_repo}/third_party/doctest")
 target_include_directories(ports_test PRIVATE "${ports_repo}/tests" "${ports_repo}/tests/FW-061")
 target_link_libraries(ports_test PRIVATE mikrobi::board_ports mikrobi_board platform_test_main

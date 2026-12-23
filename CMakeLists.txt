@@ -10,7 +10,8 @@ file(GLOB leaves "${CMAKE_CURRENT_LIST_DIR}/components/*")
 idf_build_set_property(EXTRA_COMPONENT_EXCLUDE_DIRS "${leaves}")
 idf_build_set_property(MINIMAL_BUILD ON)
 
-# A fixed version, so the image depends on the sources only. The manifest names the commit.
-set(PROJECT_VER 0.0.0)
+# The version of the firmware, only here. The app descriptor, the boot log and the hello take it from
+# this line. The manifest names the commit.
+set(PROJECT_VER 1.0.0-alpha.1)
 project(mikrobi_firmware)
 add_subdirectory(tools/build)

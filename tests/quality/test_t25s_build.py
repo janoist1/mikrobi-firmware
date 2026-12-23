@@ -65,6 +65,9 @@ class T25sBuildTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "target sources differ"):
                 t25s.compiled_sources(entries, wrong)
         path = "components/hal/types.cpp"
+        absolute = entry(path) | {"directory": "/build", "output": "/build/" + entry(path)["output"]}
+        self.assertEqual(t25s.compiled_sources([absolute], {path})[path],
+                         ("tools/build/components/hal/libhal.a", "types.cpp.obj"))
         t25s.compiled_sources([entry(path, FLAGS + " -Wno-error=extra -Werror=extra")], {path})
         for flags in (FLAGS.replace("-Wextra", ""), FLAGS + " -Wno-unused-parameter", FLAGS + " -w",
                       FLAGS + " -Werror=extra -Wno-extra", FLAGS + " -Wno-error"):

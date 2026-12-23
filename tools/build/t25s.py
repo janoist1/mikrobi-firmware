@@ -111,7 +111,9 @@ def compiled_sources(entries, expected):
         path = str(path.relative_to(ROOT))
         if path in found:
             raise ValueError(f"{path}: compiled twice")
-        folder, _, rest = entry["output"].partition("/CMakeFiles/")
+        out = Path(entry["output"])  # Relative or absolute, depending on the version of CMake.
+        out = str(out.relative_to(entry["directory"]) if out.is_absolute() else out)
+        folder, _, rest = out.partition("/CMakeFiles/")
         target, _, member = rest.partition(".dir/")
         name = target.removeprefix("__idf_")
         found[path] = (f"{folder}/lib{name}.a", Path(member).name)
@@ -205,6 +207,7 @@ def inspect(tree):
                                     str(tree / "mikrobi_firmware.elf")))
     return {
         "compiler": output(compiler, "--version").splitlines()[0],
+        "version": app[0x30:0x50].rstrip(b"\0").decode("ascii"),
         "app": {"bytes": len(app), "sha256": hashlib.sha256(app).hexdigest()},
         "layout": {"sha256": hashlib.sha256(table).hexdigest(), "partitions": partitions(table)},
         "static_ram_bytes": static_memory(map_text, sections),

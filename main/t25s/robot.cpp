@@ -2,6 +2,7 @@
 
 #include "audio/esp_i2s.hpp"
 #include "home_network.hpp"
+#include "mikrobi/app/build_name.hpp"
 #include "mikrobi/net/built_server.hpp"
 #include "mikrobi/ports/board_clock.hpp"
 #include "mikrobi/ports/robot.hpp"
@@ -150,9 +151,9 @@ void run_audio(void *) {
 app::Link::Config link_config(bool usable) {
     app::Link::Config config;
     config.board = board::selected::name;
-    char build[17]{};
-    esp_app_get_elf_sha256(build, sizeof(build));
-    config.build = build;
+    char hash[17]{};
+    esp_app_get_elf_sha256(hash, sizeof(hash));
+    config.build = app::BuildName(esp_app_get_description()->version, hash).c_str();
     if (usable) {
         const std::string_view host = net::built_server->host;
         host.copy(config.endpoint.host.data(), config.endpoint.host.size() - 1);
