@@ -71,7 +71,7 @@ bool RemoteVoice::configure(const Format &format) noexcept {
 }
 
 Status RemoteVoice::poll() noexcept {
-    auto *block = prepare(Call::poll);
+    const auto *block = prepare(Call::poll);
     return block && send() ? block->status : Status::io_error;
 }
 
@@ -171,7 +171,7 @@ Status RemoteVoice::end(wire::MediaEnd boundary) noexcept {
 }
 
 std::optional<wire::Playout> RemoteVoice::report() noexcept {
-    auto *block = prepare(Call::report);
+    const auto *block = prepare(Call::report);
     return block && send() ? block->report : std::nullopt;
 }
 

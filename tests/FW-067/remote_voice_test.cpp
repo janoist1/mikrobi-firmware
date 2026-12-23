@@ -164,7 +164,7 @@ TEST_CASE("a call that hangs fails in time, and its late answer reaches nobody")
     const auto start = tasks.clock.now().us;
     CHECK(remote.encode(out) == CaptureStatus::invalid);
     const auto passed = tasks.clock.now().us - start;
-    CHECK(passed >= app::RemoteVoice::limit_us);
+    CHECK_FALSE(passed < app::RemoteVoice::limit_us);
     CHECK(passed < 20 * app::RemoteVoice::limit_us); // Of a busy test machine.
     // While it still runs, nobody touches the block, and every call fails at once.
     CHECK(remote.poll() == Status::io_error);

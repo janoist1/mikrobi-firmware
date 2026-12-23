@@ -35,7 +35,7 @@
 #include "mikrobi/wire/streams.hpp"
 #include "mikrobi/wss/client.hpp"
 #include "native_diagnostics.hpp"
-#include "t25s/robot.hpp"
+#include "robot.hpp"
 
 namespace {
 using namespace mikrobi;
@@ -87,7 +87,7 @@ bool core_linked() noexcept {
                   &wss::Client::abort, &wss::Client::stop>() &&
            linked<&net::HomeNetwork::start, &net::HomeNetwork::poll, &net::HomeNetwork::ready,
                   &make_network>() &&
-           linked<&t25s::start, &t25s::stop>();
+           linked<&robot::start, &robot::stop>();
 }
 
 // The eyes follow the panel of the selected board, which has to suit them.

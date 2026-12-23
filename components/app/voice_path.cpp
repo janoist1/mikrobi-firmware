@@ -159,10 +159,10 @@ bool VoicePath::closed() const noexcept {
     return closing_ && sound_.idle() && sound_.capture_idle();
 }
 
-void VoicePath::arm(std::uint64_t mark) noexcept {
+void VoicePath::arm(std::uint64_t speech) noexcept {
     close_upload();
     resume_ = false;
-    mark_ = mark;
+    mark_ = speech;
 }
 
 void VoicePath::arm_resume() noexcept {

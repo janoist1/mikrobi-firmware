@@ -25,14 +25,16 @@ struct ChipClock final : hal::MonotonicClock {
 // The parts of the robot on spies of the drivers and in one thread. A call to the audio task is
 // carried out at once, unless the test makes that task deaf.
 struct BoardRobot final : app::Bells {
-    explicit BoardRobot(Plan plan = {}, std::string bearer = "synthetic")
+    explicit BoardRobot(Plan plan = {}, std::string bearer = "synthetic",
+                        std::uint64_t codec_at = 0)
         : server(std::move(plan)) {
         app::Link::Config link; // Its board is the one that the synthetic server knows.
         const std::string name = "robot.test";
         std::copy(name.begin(), name.end(), link.endpoint.host.begin());
         link.endpoint.port = 8443;
         link.bearer = std::move(bearer);
-        REQUIRE(audio.start().ok());
+        rig.chip.answers_at = codec_at;
+        REQUIRE(audio.start().ok() == (codec_at == 0));
         talk = std::make_unique<ports::Conversation>(
             app::Link::Ports{network, clock, remote, log, slot(0), slot(1), &recorder}, link,
             [engine = std::minstd_rand(7)](std::uint8_t *out, std::size_t size) mutable {

@@ -3,8 +3,3 @@ mikrobi_component(NAME app
             voice_path.cpp
     DEPENDS audio_history audio_playout audio_stream contract diagnostics dsp hal opus session_limits
             ui_eyes wire wss)
-
-if(MIKROBI_SANITIZER)
-    # UBSan checks the dynamic type of Link and VoicePath in host code, which has RTTI.
-    target_compile_options(app PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-frtti>)
-endif()

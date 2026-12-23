@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include <algorithm>
 #include <vector>
 
 #include "FW-011/fakes.hpp"
@@ -213,11 +214,9 @@ TEST_CASE("a cancelled reply gives its loans back at once and counts what will s
     CHECK(desk.played.events[6].rendered.value == 100);
 
     // The DMA sent as many samples of the old stream as the results said, and all of the new one.
-    std::uint64_t sounded = 0;
-    for (const auto sample : desk.rig.heard()) {
-        sounded += sample != 0 ? 1U : 0U;
-    }
-    CHECK(sounded == rendered + 100);
+    const auto heard = desk.rig.heard();
+    const auto silent = std::count(heard.begin(), heard.end(), std::int16_t{0});
+    CHECK(heard.size() - static_cast<std::size_t>(silent) == rendered + 100);
 }
 
 TEST_CASE("a late block takes the whole stream along, but only once") {
@@ -233,6 +232,24 @@ TEST_CASE("a late block takes the whole stream along, but only once") {
     CHECK(desk.played.status(2) == Status::io_error);
     desk.run(8);
     CHECK(desk.played.events.size() == 3);
+    CHECK(desk.sound.idle());
+}
+
+TEST_CASE("a copy that the DMA overtakes is repeated and does not end the stream") {
+    Desk desk;
+    REQUIRE(desk.say(1, 1, 0) == Status::ok);
+    desk.rig.i2s.read_cost = 12'000;
+    desk.poll();
+    desk.rig.i2s.read_cost = 0;
+    REQUIRE(desk.rig.duplex.playback().counts().late == 1);
+    CHECK(desk.played.events.empty());
+    REQUIRE(desk.say(1, 2, 1, 120) == Status::ok);
+    desk.run(14);
+    REQUIRE(desk.played.events.size() == 2);
+    for (std::size_t i = 0; i < 2; ++i) {
+        CHECK(desk.played.status(i) == Status::ok);
+        CHECK(desk.played.events[i].rendered.value == (i == 0 ? 240 : 120));
+    }
     CHECK(desk.sound.idle());
 }
 

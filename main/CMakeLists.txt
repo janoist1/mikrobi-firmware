@@ -6,7 +6,7 @@ idf_component_register(
         diagnostics/native_diagnostics.cpp
         ../host/platform/tcp_socket.cpp ../host/platform/tls_network.cpp
         ../host/platform/tls_stream.cpp
-    PRIV_INCLUDE_DIRS . diagnostics net ../host/platform
+    PRIV_INCLUDE_DIRS . diagnostics net t25s ../host/platform
     PRIV_REQUIRES esp_driver_gpio esp_driver_i2c esp_driver_i2s esp_driver_ledc
         esp_app_format esp_driver_spi esp_driver_usb_serial_jtag esp_event esp_lcd esp_netif esp_partition esp_psram esp_timer
         esp_wifi lwip mbedtls nvs_flash)

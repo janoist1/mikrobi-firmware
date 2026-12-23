@@ -1,4 +1,4 @@
-#include "t25s/robot.hpp"
+#include "robot.hpp"
 
 #include "audio/esp_i2s.hpp"
 #include "home_network.hpp"
@@ -16,7 +16,7 @@
 #include "esp_random.h"
 #include "freertos/semphr.h"
 
-namespace mikrobi::t25s {
+namespace mikrobi::robot {
 
 namespace {
 constexpr auto tag = "robot";
@@ -252,4 +252,4 @@ bool stop() noexcept {
     return session && audio && front;
 }
 
-} // namespace mikrobi::t25s
+} // namespace mikrobi::robot

@@ -167,7 +167,10 @@ void BoardPlayback::write() noexcept {
         }
         const auto frames = job.buffer.bytes / hal::pcm16_frame_bytes;
         const auto status = duplex_.write(pcm(job).data(), frames);
-        if (status == Status::busy) {
+        // An error while the transfer still runs means that this one copy came too late. The driver
+        // left silence in its place, so the block just sounds later.
+        if (status == Status::busy ||
+            (status == Status::io_error && duplex_.poll() == Status::ok)) {
             return;
         }
         if (status != Status::ok) {

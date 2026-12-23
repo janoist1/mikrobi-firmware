@@ -33,7 +33,7 @@ class VoicePath : public Voice, private opus::Meter {
     hal::Status poll() noexcept override; // Pumps both ports.
     void follow(diag::Attempt attempt) noexcept override { marker_.follow(attempt); }
     std::uint64_t heard() const noexcept override { return front_.next().value; }
-    void arm(std::uint64_t mark) noexcept override;
+    void arm(std::uint64_t speech) noexcept override;
     void arm_resume() noexcept override;
     std::optional<wire::Count> open() noexcept override;
     void upload(wire::Count stream) noexcept override;

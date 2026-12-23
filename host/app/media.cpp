@@ -25,9 +25,9 @@ Status PlaybackTap::play(hal::Request request, hal::AudioBlock block,
 }
 
 std::uint64_t HostSound::consumed() const noexcept {
-    const auto written = playback_.counts().host_frames;
+    const auto frames = written();
     const auto waiting = output_.queued(false); // Negative after a device error.
-    return waiting > 0 ? written - std::min(written, std::uint64_t(waiting)) : written;
+    return waiting > 0 ? frames - std::min(frames, std::uint64_t(waiting)) : frames;
 }
 
 } // namespace mikrobi::app

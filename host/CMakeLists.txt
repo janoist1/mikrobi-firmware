@@ -18,6 +18,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Shadowing and implicit conversions are worth catching in the portable core.
 add_compile_options(-Wall -Wextra -Werror -Wshadow -Wconversion -Werror=trigraphs)
+# Portable code has no RTTI, and host code derives from its classes. Both have to agree, or the type
+# information is missing at the link. The price: UBSan checks no dynamic types here.
+add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
 set(MIKROBI_SANITIZER "" CACHE STRING "Host sanitizer list")
 if(MIKROBI_SANITIZER)
     add_compile_options("-fsanitize=${MIKROBI_SANITIZER}" -fno-sanitize-recover=all

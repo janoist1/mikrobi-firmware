@@ -169,6 +169,15 @@ TEST_CASE("a transfer that stands still ends the turn, and the driver starts aga
     CHECK(robot.rig.duplex.stalls() == 1);
 }
 
+TEST_CASE("a codec that is dead at the start does not keep the robot silent for good") {
+    BoardRobot robot{{}, "synthetic", 5'000'000};
+    REQUIRE(robot.until([&robot] { return robot.rig.chip.time > 8'000'000; }));
+    REQUIRE(robot.online());
+    robot.press();
+    REQUIRE(robot.reaches(Phase::playing));
+    REQUIRE(robot.reaches(Phase::idle));
+}
+
 TEST_CASE("stopping ends within its limit, even if the server never closes") {
     Plan plan;
     plan.answers_close = false;
