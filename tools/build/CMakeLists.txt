@@ -30,5 +30,9 @@ mikrobi_add_portable_core()
 # sleeps, but the compiler no longer calls them lock-free.
 target_compile_definitions(resources PUBLIC MIKROBI_SDK_ATOMICS)
 get_property(components GLOBAL PROPERTY mikrobi_components)
+# For the link order only: the SDK's C++ runtime and atomics come after the core that uses them.
+foreach(component IN LISTS components)
+    target_link_libraries(${component} INTERFACE $<LINK_ONLY:idf::cxx> $<LINK_ONLY:idf::esp_libc>)
+endforeach()
 idf_component_get_property(main_library main COMPONENT_LIB)
 target_link_libraries(${main_library} PRIVATE ${components})

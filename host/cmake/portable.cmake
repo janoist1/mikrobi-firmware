@@ -23,7 +23,7 @@ function(mikrobi_component)
     endif()
 
     add_library(mikrobi::${component_NAME} ALIAS ${component_NAME})
-    set_property(GLOBAL APPEND PROPERTY mikrobi_components mikrobi::${component_NAME})
+    set_property(GLOBAL APPEND PROPERTY mikrobi_components ${component_NAME})
     target_include_directories(${component_NAME} ${visibility} "${CMAKE_CURRENT_SOURCE_DIR}/include")
     if(component_DEPENDS)
         list(TRANSFORM component_DEPENDS PREPEND "mikrobi::")
