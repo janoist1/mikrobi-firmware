@@ -2,6 +2,7 @@
 
 #include "driver/i2s_std.h"
 #include "esp_attr.h"
+#include "esp_memory_utils.h"
 #include "esp_timer.h"
 
 namespace mikrobi::audio::driver {
@@ -49,6 +50,10 @@ bool IRAM_ATTR EspI2s::on_sent(i2s_chan_handle_t, i2s_event_data_t *event, void 
 
 Status EspI2s::open(Notices &received, Notices &sent) noexcept {
     if (xPortGetCoreID() != audio_core) {
+        return Status::invalid;
+    }
+    // The interrupt uses all three, also while the flash cache and the PSRAM are off.
+    if (!esp_ptr_internal(this) || !esp_ptr_internal(&received) || !esp_ptr_internal(&sent)) {
         return Status::invalid;
     }
     received_ = &received;

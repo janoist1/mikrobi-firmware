@@ -60,7 +60,8 @@ class Notices {
 // skipped descriptors, and the time shows whole rounds.
 class Ring {
   public:
-    enum class Result : std::uint8_t { learning, failed, done };
+    // repeated: the interrupt reported the last buffer once more. Nothing has changed.
+    enum class Result : std::uint8_t { learning, failed, repeated, done };
 
     Result advance(const Notice &notice) noexcept;
 

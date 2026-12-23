@@ -117,6 +117,48 @@ TEST_CASE("missing notices keep position and time right, also over whole rounds"
     }
 }
 
+TEST_CASE("a notice that comes twice is no round of the ring") {
+    for (const unsigned lost : {0U, 1U}) {
+        CAPTURE(lost);
+        Rig rig;
+        rig.i2s.repeated = 100; // Also while the ring is learned.
+        REQUIRE(rig.start());
+        bool right = true;
+        rig.i2s.run_blocks(1);
+        const auto before = drain(rig, right).back();
+        const auto counts = rig.duplex.capture().counts();
+        rig.i2s.hidden = lost;
+        rig.i2s.run_blocks(lost + 1);
+        auto got = drain(rig, right);
+        REQUIRE(got.size() == 1);
+        CHECK(got[0].first.value == before.first.value + (lost + 1) * 240);
+        CHECK(got[0].at.us == before.at.us + (lost + 1) * 10'000);
+        CHECK(rig.duplex.capture().counts().missed == counts.missed + lost);
+        CHECK(rig.duplex.capture().counts().failed == 0);
+        rig.i2s.run_blocks(1);
+        got = drain(rig, right);
+        REQUIRE(got.size() == 1);
+        CHECK(got[0].first.value == before.first.value + (lost + 2) * 240);
+        CHECK(right);
+    }
+}
+
+TEST_CASE("a lost round counts in full although the interrupt before it was late") {
+    Rig rig;
+    rig.i2s.delay = 9'000; // The clock of the ring starts late too.
+    REQUIRE(rig.start());
+    bool right = true;
+    rig.i2s.run_blocks(1);
+    const auto before = drain(rig, right).back();
+    rig.i2s.delay = 0;
+    rig.i2s.hidden = 5;
+    rig.i2s.run_blocks(6);
+    const auto got = drain(rig, right);
+    REQUIRE(got.size() == 1);
+    CHECK(got[0].first.value == before.first.value + 6 * 240);
+    CHECK(right);
+}
+
 TEST_CASE("a late interrupt hardly moves the time of a sample") {
     Rig rig;
     REQUIRE(rig.start());
@@ -198,6 +240,24 @@ TEST_CASE("learning starts again when a notice is missing in the first round") {
     std::int16_t foreign{};
     CHECK(ring.advance({&foreign, block_bytes, {time}}) == Ring::Result::failed);
     CHECK(ring.completed() == 1);
+}
+
+TEST_CASE("learning ignores a notice that comes twice, at each place of the round") {
+    std::array<std::array<std::int16_t, block_samples>, ring_blocks> buffers{};
+    for (unsigned twice = 0; twice <= ring_blocks; ++twice) {
+        CAPTURE(twice);
+        Ring ring;
+        for (unsigned i = 0; i <= ring_blocks; ++i) {
+            const Notice notice{buffers[i % ring_blocks].data(), block_bytes, {(i + 1) * 10'000}};
+            ring.advance(notice);
+            if (i == twice) {
+                ring.advance({notice.buffer, block_bytes, {notice.at.us + 5}});
+            }
+        }
+        REQUIRE(ring.ready());
+        CHECK(ring.completed() == 0);
+        CHECK(ring.buffer(0) == buffers[1].data());
+    }
 }
 
 TEST_CASE("notices pass from one thread to another in order and whole") {

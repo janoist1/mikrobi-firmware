@@ -8,9 +8,11 @@ namespace mikrobi::audio::driver {
 using hal::Status;
 
 namespace {
-// The DMA reads ahead into its FIFO, by calculation 1.3 ms. A block that starts sooner than this
-// is out of reach.
+// The DMA reads ahead into its FIFO, by calculation 1.3 ms.
+constexpr std::uint32_t read_ahead_us = 1'400;
+// A block that starts sooner than this is out of reach. The difference is the time for the copy.
 constexpr std::uint32_t guard_us = 2'000;
+static_assert(guard_us > read_ahead_us);
 } // namespace
 
 void Playback::update(Notices &notices) noexcept {
@@ -41,6 +43,10 @@ void Playback::update(Notices &notices) noexcept {
 // When the DMA begins with this block.
 std::uint64_t Playback::starts(std::uint64_t block) const noexcept {
     return ring_.end().us + (block - ring_.completed()) * block_us;
+}
+
+bool Playback::begun(std::uint64_t block, hal::MonotonicTime now) const noexcept {
+    return now.us + read_ahead_us >= starts(block);
 }
 
 // The first frame that can still be changed. Always the start of a block.
@@ -93,7 +99,7 @@ Status Playback::place(hal::MonotonicTime now, const std::int16_t *pcm,
 // A copy that ended too late may have been sent in part. It counts as not sent at all.
 Status Playback::settle(hal::MonotonicTime now) noexcept {
     const auto &last = write_at(used_ - 1);
-    if (now.us < starts(last.first / block_frames)) {
+    if (!begun(last.first / block_frames, now)) {
         return Status::ok;
     }
     ++counts_.late;
@@ -121,7 +127,7 @@ void Playback::seal() noexcept {
     open_ = false;
 }
 
-std::optional<std::uint64_t> Playback::drop(hal::MonotonicTime now) noexcept {
+std::optional<std::uint64_t> Playback::drop(hal::MonotonicTime now, Status result) noexcept {
     if (!ready()) {
         return std::nullopt;
     }
@@ -135,7 +141,7 @@ std::optional<std::uint64_t> Playback::drop(hal::MonotonicTime now) noexcept {
         auto &entry = write_at(i);
         if (entry.first + entry.frames > cut) {
             entry.frames = static_cast<std::uint32_t>(cut > entry.first ? cut - entry.first : 0);
-            entry.status = Status::cancelled;
+            entry.status = result;
         }
     }
     written_ = cut;
@@ -153,6 +159,9 @@ void Playback::fail() noexcept {
         }
     }
     written_ = std::min(written_, sent());
+    if (ready()) {
+        silence(sent(), sent() + ring_blocks * block_frames);
+    }
 }
 
 void Playback::restart() noexcept {

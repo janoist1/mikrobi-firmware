@@ -173,6 +173,51 @@ TEST_CASE("a copy that the DMA overtakes is an error and never sounds twice") {
     CHECK(std::count(heard.begin(), heard.end(), std::int16_t{1'000}) <= 1);
 }
 
+TEST_CASE("a copy that ends when the DMA already reads ahead is an error") {
+    for (const std::uint32_t cost : {500U, 900U}) { // It ends 1.6 or 1.2 ms before.
+        CAPTURE(cost);
+        Rig rig;
+        REQUIRE(rig.start());
+        rig.i2s.run_blocks(1);
+        rig.duplex.poll();
+        rig.i2s.run_to(rig.chip.time + 7'900 - cost);
+        rig.i2s.read_cost = cost;
+        const auto status = write(rig, tone(1'000));
+        rig.i2s.read_cost = 0;
+        CHECK(status == (cost == 500 ? Status::ok : Status::io_error));
+        CHECK(rig.duplex.playback().counts().late == (cost == 500 ? 0 : 1));
+    }
+}
+
+TEST_CASE("a notice that comes twice plays nothing and does not move the position") {
+    for (const unsigned lost : {0U, 1U}) { // The SDK reports the later of two blocks twice.
+        CAPTURE(lost);
+        Rig rig;
+        REQUIRE(rig.start());
+        for (std::int16_t i = 1; i <= 4; ++i) {
+            REQUIRE(write(rig, tone(static_cast<std::int16_t>(1'000 * i))) == Status::ok);
+        }
+        const auto sent = rig.duplex.playback().sent();
+        rig.i2s.hidden = lost;
+        rig.i2s.repeated = 1;
+        step(rig, lost + 1);
+        CHECK(rig.duplex.playback().sent() == sent + (lost + 1) * 240);
+        CHECK(rig.duplex.playback().counts().missed == lost);
+        CHECK(rig.duplex.playback().counts().failed == 0);
+        rig.duplex.cancel();
+        step(rig, 10);
+        std::uint32_t rendered{};
+        while (const auto played = rig.duplex.take()) {
+            rendered += played->rendered;
+        }
+        const auto heard = rig.heard();
+        CHECK(rendered ==
+              static_cast<std::uint32_t>(std::count_if(heard.begin(), heard.end(),
+                                                       [](auto sample) { return sample != 0; })));
+        CHECK(rendered == (lost + 1) * 240);
+    }
+}
+
 TEST_CASE("cancel is silent within 12 ms and tells what was sent") {
     for (std::uint64_t phase = 0; phase < 10'000; phase += 500) {
         CAPTURE(phase);

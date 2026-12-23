@@ -29,6 +29,9 @@ void Notices::clear() noexcept {
 // Complete when the first buffer returns after all others. If it returns earlier, a notice was
 // missing and the order is not trusted.
 void Ring::learn(const Notice &notice) noexcept {
+    if (known_ != 0 && notice.buffer == buffers_[known_ - 1]) {
+        return; // Reported twice, or whole rounds later. The order holds in both cases.
+    }
     const auto known = buffers_.begin() + known_;
     if (std::find(buffers_.begin(), known, notice.buffer) == known && known_ < ring_blocks) {
         buffers_[known_++] = notice.buffer;
@@ -57,7 +60,13 @@ Ring::Result Ring::advance(const Notice &notice) noexcept {
     }
     const auto slot = static_cast<unsigned>(found - buffers_.begin());
     const auto next = static_cast<unsigned>((completed_ + 1) % ring_blocks);
-    skipped_ = (slot + ring_blocks - next) % ring_blocks;
+    const auto gap = (slot + ring_blocks - next) % ring_blocks;
+    // The SDK clears the interrupt before it reads the address, so two interrupts can report the
+    // same buffer. They are less than one block apart, and a real round takes six.
+    if (gap == ring_blocks - 1 && notice.at.us < end_.us + round_us / 2) {
+        return Result::repeated;
+    }
+    skipped_ = gap;
     auto expected = end_.us + (skipped_ + 1) * block_us;
     if (notice.at.us > expected) {
         // The SDK reports the latest finished descriptor, so the notice is less than one block

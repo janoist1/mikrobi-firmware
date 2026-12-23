@@ -14,10 +14,10 @@ TEST_CASE("the output is muted until blocks flow in both directions") {
     CHECK(rig.i2s.blocks >= ring_blocks + 1);
     CHECK(rig.duplex.start().status == Status::busy);
     rig.duplex.stop();
-    CHECK(rig.i2s.log ==
-          Log{"open", "mute", "codec on", "start", "unmute", "mute", "codec off", "stop", "close"});
+    CHECK(rig.i2s.log == Log{"open", "mute", "codec on", "start", "unmute", "mute", "mute",
+                             "codec off", "stop", "close"});
     rig.duplex.stop(); // Nothing left to stop.
-    CHECK(rig.i2s.log.size() == 9);
+    CHECK(rig.i2s.log.size() == 10);
 }
 
 TEST_CASE("the driver waits for a codec that answers late") {
@@ -86,7 +86,7 @@ TEST_CASE("a codec that fails half way is muted and powered down as far as it st
         const auto outcome = rig.duplex.start();
         CHECK(outcome.step == (i == writes - 1 ? Step::unmute : Step::codec_setup));
         CHECK(outcome.status == Status::io_error);
-        CHECK(static_cast<int>(rig.chip.writes.size()) == i + 1 + 5);
+        CHECK(static_cast<int>(rig.chip.writes.size()) == i + 1 + 5 + (i == writes - 1 ? 1 : 0));
         CHECK(rig.i2s.log.back() == "close");
         rig.chip.fail_write = -1;
         CHECK(rig.start());
@@ -166,11 +166,87 @@ TEST_CASE("a stop does not need the codec or the bus") {
         const auto begin = rig.chip.time;
         rig.duplex.stop();
         CHECK(rig.i2s.log == Log{"stop", "close"});
-        CHECK(rig.chip.time - begin <= 100'000);
+        CHECK(rig.chip.time - begin >= 32'000); // The mute may have arrived.
+        CHECK(rig.chip.time - begin <= 170'000);
         CHECK(rig.duplex.poll() == Status::unavailable);
         rig.chip.answers_at = 0;
         CHECK(rig.start());
     }
+}
+
+TEST_CASE("a stop clears the queue and lets the ramp of the codec end before the power-down") {
+    for (const std::uint32_t cost : {300U, 19'000U}) {
+        CAPTURE(cost);
+        Rig rig;
+        REQUIRE(rig.start());
+        for (int i = 0; i < 4; ++i) {
+            REQUIRE(rig.duplex.write(tone(1'000).data(), 240) == Status::ok);
+        }
+        rig.i2s.run_blocks(2); // One block is sent and one on its way.
+        const auto frame = rig.i2s.heard.size() - 240;
+        const auto begin = rig.chip.time;
+        rig.chip.cost = cost;
+        rig.chip.writes.clear();
+        rig.chip.ended.clear();
+        rig.duplex.stop();
+        CHECK(rig.chip.time - begin <= 170'000);
+        REQUIRE(rig.chip.writes.size() == 6);
+        CHECK(rig.chip.writes[0] == std::pair{0x19, 0x36});
+        CHECK(rig.chip.ended[1] - rig.chip.ended[0] >= 32'000 + cost);
+        const auto &heard = rig.i2s.heard;
+        CHECK(heard.size() >= frame + 3 * 240); // The clocks run during the ramp.
+        CHECK(silent(heard, frame + 12 * 24, heard.size()));
+        std::uint32_t rendered{};
+        for (int i = 0; i < 4; ++i) {
+            const auto played = rig.duplex.take();
+            REQUIRE(played);
+            CHECK(played->status == (played->rendered == 240 ? Status::ok : Status::io_error));
+            rendered += played->rendered;
+        }
+        CHECK(rendered ==
+              static_cast<std::uint32_t>(std::count_if(heard.begin(), heard.end(),
+                                                       [](auto sample) { return sample != 0; })));
+        CHECK(rig.duplex.playback().idle());
+    }
+}
+
+TEST_CASE("the queue is silent after an error while the speaker still runs") {
+    Rig rig;
+    REQUIRE(rig.start());
+    rig.i2s.rx_dead = true;
+    Block in{};
+    Captured info{};
+    auto status = Status::ok;
+    for (int i = 0; i < 20 && status != Status::io_error; ++i) {
+        rig.i2s.wait(block_us);
+        rig.duplex.poll();
+        while (rig.duplex.take()) {
+        }
+        while (rig.duplex.write(tone(1'000).data(), 240) == Status::ok) {
+        }
+        status = rig.duplex.read(in, info);
+    }
+    REQUIRE(status == Status::io_error);
+    const auto &heard = rig.i2s.heard;
+    const auto at = heard.size(); // The block on its way is in there.
+    REQUIRE(heard[at - 1] != 0);
+    rig.i2s.run_blocks(12);
+    CHECK(silent(heard, at, heard.size()));
+}
+
+TEST_CASE("the slowest start that still fails ends within its limit") {
+    Rig whole;
+    REQUIRE(whole.start());
+    Rig rig;
+    rig.chip.absent = Status::timed_out;
+    rig.chip.answers_at = rig.chip.time + 300'000;
+    rig.chip.cost = 20'000;
+    rig.chip.fail_write = static_cast<int>(whole.chip.writes.size()) - 1;
+    const auto begin = rig.chip.time;
+    CHECK(rig.duplex.start().step == Step::unmute);
+    CHECK(rig.chip.time - begin >= 1'000'000);
+    // The first blocks may take 0.3 s and not 70 ms.
+    CHECK(rig.chip.time - begin <= 1'500'000 - (300'000 - 70'000));
 }
 
 TEST_CASE("a task that was held up sees losses and no stall") {

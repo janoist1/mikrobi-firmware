@@ -42,13 +42,16 @@ class Playback {
     // No more writes follow in this stream, so running dry is no underrun any more.
     void seal() noexcept;
     // Drops everything that the DMA does not have yet. Silence follows after at most 12 ms.
-    template <typename Clock> void cancel(Clock clock) noexcept {
-        const auto cut = drop(clock());
-        if (cut && clock().us >= starts(*cut / block_frames)) {
+    // The writes that it cuts end with `result`.
+    template <typename Clock>
+    void cancel(Clock clock, hal::Status result = hal::Status::cancelled) noexcept {
+        const auto cut = drop(clock(), result);
+        if (cut && begun(*cut / block_frames, clock())) {
             ++counts_.late;
         }
     }
-    // The transfer stands still. Nothing more will be sent.
+    // The transfer stands still or cannot be trusted. Ends all writes and clears the whole ring,
+    // because the DMA may still run.
     void fail() noexcept;
     void restart() noexcept;
 
@@ -69,6 +72,8 @@ class Playback {
     };
 
     std::uint64_t starts(std::uint64_t block) const noexcept;
+    // Whether the DMA may have read from this block.
+    bool begun(std::uint64_t block, hal::MonotonicTime now) const noexcept;
     std::uint64_t earliest(hal::MonotonicTime now) const noexcept;
     // Calls `edit` with the DMA samples of each block in the range, and their count of frames.
     template <typename Edit>
@@ -85,7 +90,7 @@ class Playback {
     hal::Status place(hal::MonotonicTime now, const std::int16_t *pcm,
                       std::uint32_t frames) noexcept;
     hal::Status settle(hal::MonotonicTime now) noexcept;
-    std::optional<std::uint64_t> drop(hal::MonotonicTime now) noexcept;
+    std::optional<std::uint64_t> drop(hal::MonotonicTime now, hal::Status result) noexcept;
     void end_gap(std::uint64_t at) noexcept;
     Write &write_at(unsigned index) noexcept { return writes_[(head_ + index) % writes_.size()]; }
 

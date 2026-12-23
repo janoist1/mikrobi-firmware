@@ -10,6 +10,8 @@ namespace {
 constexpr std::uint32_t probe_limit_us = 300'000;
 constexpr std::uint32_t probe_pause_us = 10'000;
 constexpr std::uint32_t first_blocks_limit_us = 300'000;
+// The soft ramp of the codec takes 32 ms at most. It needs the clocks, so the port still runs.
+constexpr std::uint32_t ramp_us = 35'000;
 constexpr std::uint32_t stall_us = ring_blocks * block_us;
 } // namespace
 
@@ -82,8 +84,22 @@ Status Duplex::await_blocks() noexcept {
     return Status::ok;
 }
 
+// Waits in any case, because a mute without an answer may have arrived.
+void Duplex::fade() noexcept {
+    playback_.update(sent_);
+    playback_.cancel(clock(), Status::io_error);
+    codec_.mute(true);
+    const hal::Deadline deadline{{i2s_.now().us + ramp_us}};
+    for (auto now = i2s_.now(); !deadline.expired(now); now = i2s_.now()) {
+        i2s_.wait(static_cast<std::uint32_t>(deadline.at.us - now.us));
+    }
+}
+
 // The codec goes first, so that nobody hears the clocks stop. Its set-up may have ended half way.
 void Duplex::undo(Step failed) noexcept {
+    if (failed >= Step::unmute) {
+        fade();
+    }
     if (failed >= Step::codec_setup) {
         codec_.stop();
     }

@@ -23,11 +23,13 @@ class Chip final : public board::Driver {
     std::uint64_t time = 1'000;
     std::vector<std::string> *log{};
     std::vector<std::pair<int, int>> writes; // Tried ones, also those that failed.
+    std::vector<std::uint64_t> ended;        // When each of them ended.
     std::map<int, int> registers;
     Status absent = Status::io_error; // What a missing answer looks like.
     std::uint64_t answers_at{};       // The codec is dead before this time.
     int fail_write = -1;              // This write, counted from 0, and all later ones.
     int probes{};
+    std::uint32_t cost = 300; // Time of a transfer with an answer.
     int address{};
 
     Status transfer_i2c(std::uint8_t to, const std::uint8_t *out, std::size_t out_bytes,
@@ -35,7 +37,7 @@ class Chip final : public board::Driver {
                         std::uint32_t timeout_us) noexcept override {
         address = to;
         const bool dead = time < answers_at;
-        time += dead && absent == Status::timed_out ? timeout_us : 300;
+        time += dead && absent == Status::timed_out ? timeout_us : cost;
         if (in_bytes != 0) {
             ++probes;
             in[0] = 0x06;
@@ -46,6 +48,7 @@ class Chip final : public board::Driver {
         }
         const auto index = static_cast<int>(writes.size());
         writes.emplace_back(out[0], out[1]);
+        ended.push_back(time);
         if (dead || (fail_write >= 0 && index >= fail_write)) {
             return absent;
         }
@@ -95,6 +98,7 @@ class FakeI2s final : public I2s {
     unsigned hidden{};               // So many blocks finish without a notice, in both directions.
     unsigned shorted{};              // So many notices have half the size.
     unsigned broken{};               // So many notices have no buffer.
+    unsigned repeated{};             // So many notices come twice, 5 us apart.
     std::uint32_t delay{};           // The notices carry a time that is late by this.
     std::uint32_t read_cost{};       // Time that passes at each look at the clock.
     std::vector<std::int16_t> heard; // All frames sent, left slot.
@@ -161,18 +165,26 @@ class FakeI2s final : public I2s {
         } else {
             if (!rx_dead) {
                 notice.buffer = broken != 0 ? nullptr : rx_[slot].data();
-                received_->push(notice);
+                push(*received_, notice);
             }
             if (!tx_dead) {
                 notice.buffer = broken != 0 ? nullptr : tx_[slot].data();
-                sent_->push(notice);
+                push(*sent_, notice);
                 tx_[slot].fill(0);
             }
             shorted -= shorted != 0 ? 1 : 0;
             broken -= broken != 0 ? 1 : 0;
+            repeated -= repeated != 0 ? 1 : 0;
         }
         ++blocks;
         begin();
+    }
+    void push(Notices &notices, Notice notice) const noexcept {
+        notices.push(notice);
+        if (repeated != 0) {
+            notice.at.us += 5;
+            notices.push(notice);
+        }
     }
     void begin() noexcept {
         const auto &buffer = tx_[blocks % ring_blocks];

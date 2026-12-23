@@ -54,11 +54,13 @@ class Duplex {
     Duplex(const Duplex &) = delete;
     Duplex &operator=(const Duplex &) = delete;
 
-    // Blocks, by calculation 0.1 s, and 0.8 s at most. The rail is on and the
-    // I2C bus open. A failure is undone in reverse order, and then it may be tried again.
+    // Blocks, by calculation 0.1 s. At most 1.5 s, with the undo, if each I2C transfer keeps its
+    // limit of 20 ms. The rail is on and the I2C bus open. A failure is undone in reverse order,
+    // and then it may be tried again.
     Outcome start() noexcept;
-    // Blocks on I2C, by calculation 0.1 s at most. Also ends if the codec or the bus is gone, but
-    // only a stop before the rail goes off is a quiet one. Unfinished writes end with an error.
+    // Clears the queue, mutes, waits 35 ms for the ramp of the codec, and powers it down. Blocks
+    // for 0.17 s at most, under the same condition. Also ends if the codec or the bus is gone, but
+    // only a stop before the rail goes off can be a quiet one. Unfinished writes end with an error.
     // Take their results before the next start.
     void stop() noexcept;
 
@@ -84,6 +86,7 @@ class Duplex {
     hal::Status run(Step step) noexcept;
     hal::Status probe() noexcept;
     hal::Status await_blocks() noexcept;
+    void fade() noexcept;
     void undo(Step failed) noexcept;
     hal::Status health() const noexcept;
     void stall() noexcept;

@@ -21,7 +21,8 @@ constexpr unsigned microphone_slot() noexcept {
 
 // The I2S port over ESP-IDF, for the selected board profile. One static object, because the
 // interrupt reads it and it has to be in internal RAM. The audio task makes every call, and it is
-// pinned to core 1: `open` puts the interrupt on the core that it runs on.
+// pinned to core 1: `open` puts the interrupt on the core that it runs on. `open` refuses another
+// core, and an object or queues outside internal RAM, with `invalid`.
 class EspI2s final : public I2s {
   public:
     hal::Status open(Notices &received, Notices &sent) noexcept override;
