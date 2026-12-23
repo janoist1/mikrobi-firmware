@@ -19,6 +19,8 @@ On 2026-12-22, the [31 pending `use` records](../evidence/FW-003.md#w1-owner-dec
 
 On 2026-12-23 the owner allowed the pin mapping and the other hardware facts of the T25S in this public repository, as `t25s-board-facts`. Its verified terms are this decision and its scope. No vendor grant was seen or claimed. The vendor code and the initialization table of the display stay on hold, and so does the commercial decision.
 
+Also on 2026-12-23 the owner allowed the port of the Apache-2.0 `jd9853-driver` in this public repository, with its attribution and license text. This covers the code and not a flash: the panel voltages, timing and gamma in it belong to another glass and need a decision of their own before the first write to a robot.
+
 Wake models and manifests, extracted art, fonts, media and other items with unclear rights stay on hold. Espressif-only libraries stay forbidden on the host. These decisions remain due:
 
 1. Provide a per-file author and grant record for the eyes, earcon code, local ES8388 setup, bag, QR and scheduler sources. Identify any imported code. For recovered initialization, obtain the vendor terms or approve an independent implementation from verified hardware facts and published documentation.

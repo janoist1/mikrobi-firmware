@@ -73,7 +73,7 @@ class ProvenanceTest(unittest.TestCase):
                     self.assertNotEqual(entry["approval"], "pending-owner",
                                         "Keep pending use decisions on hold")
                 if entry["approval"] == "owner-approved":
-                    self.assertEqual(entry["disposition"], "use")
+                    self.assertIn(entry["disposition"], {"use", "port"})
                 for field in PLATFORM_FIELDS:
                     self.assertIn(entry[field], RIGHTS | {"not_applicable"}, field)
                 self.assertIn(entry["commercial_distribution"], RIGHTS)

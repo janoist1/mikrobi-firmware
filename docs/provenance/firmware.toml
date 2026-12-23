@@ -285,7 +285,7 @@ disposition = "port"
 replacement = "Write a driver from published panel specifications."
 tasks = ["FW-005","FW-067"]
 evidence = ["legacy:firmware/xiaozhi-esp32/main/boards/waveshare/esp32-s3-audio-board/esp_lcd_jd9853.c:4-6","legacy:firmware/boards/ai-chatbot-t25s/README.md:68"]
-approval = "pending-owner"
+approval = "owner-approved"
 verified = true
 
 [[component]]
