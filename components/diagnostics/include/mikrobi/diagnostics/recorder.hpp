@@ -17,7 +17,7 @@ struct Attempt {
 };
 
 struct Entry {
-    enum class Kind : std::uint8_t { begin, mark, queue_age, count, finish };
+    enum class Kind : std::uint8_t { begin, mark, queue_age, count, finish, endpoint };
     std::uint64_t at_us{};
     std::uint32_t attempt{};
     std::uint32_t value{};
@@ -47,7 +47,12 @@ class Recorder {
     // Marks the event of the origin as well.
     Attempt begin(Origin origin, hal::MonotonicTime at) noexcept;
     // Once per event and turn, not once per packet. Repeats cost slots.
+    // Event::queue_sampled is refused, because it needs its age. Use queue_age().
     void mark(Attempt attempt, Event event, hal::MonotonicTime at) noexcept;
+    // The server closed the capture of this turn (wire::ListenClose), or the robot did. What the
+    // VAD hears later is noise. Without this call, speech with a pause in it has no end in the
+    // report.
+    void endpoint(Attempt attempt, hal::MonotonicTime at) noexcept;
     void queue_age(Attempt attempt, std::uint32_t age_us, hal::MonotonicTime at) noexcept;
     // Whoever detects this fault says so once, before the first turn. A counter that nobody watches
     // is reported as null, because a zero would claim that the fault did not happen.

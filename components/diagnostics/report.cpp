@@ -196,7 +196,8 @@ void json(Text &text, const Turn &turn) noexcept {
     if (turn.outcome) {
         text << ",\"outcome\":\"" << outcome_names[static_cast<std::size_t>(*turn.outcome)] << "\"";
     }
-    text << ",\"markers\":{\"device\":";
+    text << ",\"incomplete\":" << (turn.incomplete ? "true" : "false")
+         << ",\"markers\":{\"device\":";
     markers(text, turn);
     text << "},\"counters\":";
     Members counters{text};
@@ -216,7 +217,7 @@ void json(Text &text, const Turn &turn) noexcept {
 void report(const Output &output, const Journal &journal, std::uint32_t events_lost) noexcept {
     Text text{output};
     for (std::size_t i = 0; i < journal.size(); ++i) {
-        if (journal[i].origin != Origin::boot) {
+        if (journal[i].origin != Origin::boot && !journal[i].incomplete) {
             latency(text, journal[i]);
         }
         json(text, journal[i]);

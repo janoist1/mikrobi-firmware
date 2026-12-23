@@ -13,24 +13,52 @@ constexpr std::size_t index(Event event) noexcept { return static_cast<std::size
 } // namespace
 
 std::optional<std::uint64_t> Turn::at_us(Event event) const noexcept {
-    const auto stored = at_[index(event)];
-    // Speech that started again has not ended.
-    if (stored == 0 || (event == Event::vad_ended && speech_us_ > stored)) {
+    const auto stored = event == Event::vad_ended ? speech_end() : at_[index(event)];
+    if (stored == 0 || (event == Event::vad_started && stored > speech_limit())) {
         return std::nullopt;
     }
     return stored - 1;
 }
 
+// After the endpoint or the first sound of the reply the VAD hears noise or the robot itself.
+std::uint64_t Turn::speech_limit() const noexcept {
+    const auto known = [](std::uint64_t time) { return time == 0 ? UINT64_MAX : time; };
+    return std::min(known(endpoint_), known(at_[index(Event::tx_progress)]));
+}
+
+// The endpoint may arrive after marks that are later than it, so this decides when it is asked.
+std::uint64_t Turn::speech_end() const noexcept {
+    const auto limit = speech_limit();
+    const auto kept = std::min<std::size_t>(voices_, voice_.size());
+    Voice last;
+    std::uint32_t starts = 0;
+    std::uint32_t ends = 0;
+    for (auto i = voices_ - kept; i < voices_; ++i) {
+        const auto &voice = voice_[i % voice_.size()];
+        if (voice.at > limit) {
+            continue;
+        }
+        ++(voice.start ? starts : ends);
+        if (voice.at >= last.at) {
+            last = voice;
+        }
+    }
+    // Without an endpoint a second segment can be the user after a pause or noise after the end.
+    const bool unclear = endpoint_ == 0 && (starts > 1 || ends > 1 || voices_ > voice_.size());
+    return last.start || unclear ? 0 : last.at;
+}
+
 // Writers on two cores overtake each other, so the times decide and not the order of arrival.
 void Turn::mark(std::size_t event, std::uint64_t time) noexcept {
     MIKROBI_REQUIRE(event < event_count);
-    auto &stored = at_[event];
     const auto value = time + 1;
-    if (event == index(Event::vad_started)) {
-        speech_us_ = std::max(speech_us_, value);
+    const bool start = event == index(Event::vad_started);
+    if ((start || event == index(Event::vad_ended)) && value <= speech_limit()) {
+        voice_[voices_++ % voice_.size()] = {value, start};
     }
-    const bool last = event == index(Event::vad_ended) || event == index(Event::abort_last_old_pcm);
-    if (stored == 0 || (last ? value > stored : value < stored)) {
+    auto &stored = at_[event];
+    if (stored == 0 ||
+        (event == index(Event::abort_last_old_pcm) ? value > stored : value < stored)) {
         stored = value;
     }
 }
@@ -42,8 +70,7 @@ void Journal::poll(Recorder &recorder) noexcept {
     }
     const auto lost = recorder.lost();
     for (std::size_t i = 0; i < size_; ++i) {
-        auto &turn = turns_[i];
-        turn.incomplete |= !turn.outcome && turn.lost_before_ != lost;
+        turns_[i].incomplete |= turns_[i].lost_before_ != lost;
     }
 }
 
@@ -95,7 +122,11 @@ void Journal::apply(const Entry &entry, const Recorder &recorder) noexcept {
     }
     case Entry::Kind::finish:
         turn->outcome = static_cast<Outcome>(entry.what);
-        turn->incomplete |= turn->lost_before_ != recorder.lost();
+        break;
+    case Entry::Kind::endpoint:
+        if (turn->endpoint_ == 0 || entry.at_us + 1 < turn->endpoint_) {
+            turn->endpoint_ = entry.at_us + 1;
+        }
         break;
     }
 }

@@ -43,7 +43,14 @@ Attempt Recorder::begin(Origin origin, hal::MonotonicTime at) noexcept {
 }
 
 void Recorder::mark(Attempt attempt, Event event, hal::MonotonicTime at) noexcept {
-    put({at.us, attempt.value, 0, Entry::Kind::mark, static_cast<std::uint8_t>(event)});
+    MIKROBI_REQUIRE(event != Event::queue_sampled);
+    if (event != Event::queue_sampled) {
+        put({at.us, attempt.value, 0, Entry::Kind::mark, static_cast<std::uint8_t>(event)});
+    }
+}
+
+void Recorder::endpoint(Attempt attempt, hal::MonotonicTime at) noexcept {
+    put({at.us, attempt.value, 0, Entry::Kind::endpoint, 0});
 }
 
 void Recorder::queue_age(Attempt attempt, std::uint32_t age_us, hal::MonotonicTime at) noexcept {

@@ -5,6 +5,7 @@
 #include <thread>
 #include <vector>
 
+#include "mikrobi/contract/contract.hpp"
 #include "mikrobi/diagnostics/journal.hpp"
 
 using namespace mikrobi::diag;
@@ -33,6 +34,7 @@ TEST_CASE("a turn keeps the first time of each event and the last end of speech"
     CHECK_FALSE(journal[0].outcome);
 
     recorder.mark(turn, Event::vad_ended, MonotonicTime{5000});
+    recorder.endpoint(turn, MonotonicTime{5050});
     recorder.queue_age(turn, 70, MonotonicTime{5100});
     recorder.queue_age(turn, 90, MonotonicTime{5200});
     recorder.queue_age(turn, 80, MonotonicTime{5300});
@@ -69,7 +71,7 @@ TEST_CASE("a late callback counts for its own turn") {
     CHECK_FALSE(journal[1].counts[static_cast<std::size_t>(Count::drops)]); // Nobody watches it.
 }
 
-TEST_CASE("a full recorder counts each lost entry and marks only the turns it can concern") {
+TEST_CASE("a full recorder counts each lost entry and marks every turn it can concern") {
     Slots slots;
     Recorder recorder{&slots};
     Journal journal;
@@ -93,7 +95,7 @@ TEST_CASE("a full recorder counts each lost entry and marks only the turns it ca
     recorder.finish(after, Outcome::ok);
     journal.poll(recorder);
     REQUIRE(journal.size() == 3);
-    CHECK_FALSE(journal[0].incomplete);
+    CHECK(journal[0].incomplete); // Finished, but one of its callbacks could still be late.
     CHECK(journal[1].incomplete);
     CHECK_FALSE(journal[2].incomplete);
 }
@@ -118,6 +120,136 @@ TEST_CASE("a loss shows when the end of the turn arrives in the same poll") {
     journal.poll(recorder);
     CHECK(journal[0].outcome == Outcome::ok);
     CHECK(journal[0].incomplete);
+}
+
+TEST_CASE("a late entry that is lost after the end leaves no false zero") {
+    Slots slots;
+    Recorder recorder{&slots};
+    recorder.watch(Count::stale_outputs);
+    Journal journal;
+    const auto old = recorder.begin(Origin::wake, MonotonicTime{1});
+    recorder.finish(old, Outcome::cancelled);
+    journal.poll(recorder);
+    CHECK_FALSE(journal[0].incomplete);
+    const auto turn = recorder.begin(Origin::wake, MonotonicTime{2});
+    for (std::uint32_t i = 2; i < slot_count; ++i) {
+        recorder.mark(turn, Event::listen_started, MonotonicTime{3});
+    }
+    recorder.count(old, Count::stale_outputs);
+    CHECK(recorder.lost() == 1);
+    journal.poll(recorder);
+    CHECK(journal[0].incomplete);
+}
+
+TEST_CASE("noise after the endpoint does not move the end of speech") {
+    Slots slots;
+    Recorder recorder{&slots};
+    Journal journal;
+    const auto turn = recorder.begin(Origin::wake, MonotonicTime{1});
+    const auto voice = [&](std::uint64_t start, std::uint64_t end) {
+        recorder.mark(turn, Event::vad_started, MonotonicTime{start});
+        recorder.mark(turn, Event::vad_ended, MonotonicTime{end});
+    };
+    voice(500'000, 900'000); // A pause of the user.
+    voice(1'200'000, 2'000'000);
+    SUBCASE("in order") {
+        recorder.endpoint(turn, MonotonicTime{2'800'000});
+        voice(3'500'000, 3'900'000);
+    }
+    SUBCASE("overtaken by the noise") {
+        voice(3'500'000, 3'900'000);
+        recorder.endpoint(turn, MonotonicTime{2'800'000});
+    }
+    recorder.mark(turn, Event::tx_progress, MonotonicTime{4'000'000});
+    recorder.endpoint(turn, MonotonicTime{5'000'000}); // The first one counts.
+    journal.poll(recorder);
+    const auto latency = [&] {
+        return *journal[0].at_us(Event::tx_progress) - *journal[0].at_us(Event::vad_ended);
+    };
+    REQUIRE(journal[0].at_us(Event::vad_ended));
+    CHECK(latency() == 2'000'000);
+    for (std::uint32_t i = 0; i < 10; ++i) { // The reply itself, and an open start at the end.
+        voice(4'500'000 + i * 10'000, 4'505'000 + i * 10'000);
+    }
+    recorder.mark(turn, Event::vad_started, MonotonicTime{5'000'000});
+    journal.poll(recorder);
+    REQUIRE(journal[0].at_us(Event::vad_ended));
+    CHECK(latency() == 2'000'000);
+}
+
+TEST_CASE("without an endpoint only a single end of speech counts") {
+    Slots slots;
+    Recorder recorder{&slots};
+    Journal journal;
+    const auto turn = recorder.begin(Origin::wake, MonotonicTime{1});
+    recorder.mark(turn, Event::vad_started, MonotonicTime{1'000'000});
+    recorder.mark(turn, Event::vad_ended, MonotonicTime{2'000'000});
+    SUBCASE("a start after the first TX progress keeps it") {
+        recorder.mark(turn, Event::tx_progress, MonotonicTime{4'000'000});
+        recorder.mark(turn, Event::vad_started, MonotonicTime{4'500'000});
+        recorder.mark(turn, Event::vad_ended, MonotonicTime{4'600'000});
+        journal.poll(recorder);
+        CHECK(journal[0].at_us(Event::vad_ended) == 2'000'000);
+    }
+    SUBCASE("a second segment may be noise or speech") {
+        recorder.mark(turn, Event::vad_started, MonotonicTime{3'500'000});
+        recorder.mark(turn, Event::vad_ended, MonotonicTime{3'900'000});
+        recorder.mark(turn, Event::tx_progress, MonotonicTime{4'000'000});
+        journal.poll(recorder);
+        CHECK_FALSE(journal[0].at_us(Event::vad_ended));
+        recorder.endpoint(turn, MonotonicTime{3'950'000}); // Now it was speech.
+        journal.poll(recorder);
+        CHECK(journal[0].at_us(Event::vad_ended) == 3'900'000);
+    }
+}
+
+TEST_CASE("speech that began after the limit or still goes on has no marks to compare") {
+    Slots slots;
+    Recorder recorder{&slots};
+    Journal journal;
+    const auto turn = recorder.begin(Origin::button, MonotonicTime{1});
+    recorder.mark(turn, Event::vad_started, MonotonicTime{300});
+    recorder.mark(turn, Event::vad_ended, MonotonicTime{400});
+    recorder.endpoint(turn, MonotonicTime{200});
+    const auto open = recorder.begin(Origin::button, MonotonicTime{1000});
+    recorder.mark(open, Event::vad_started, MonotonicTime{1100});
+    recorder.endpoint(open, MonotonicTime{1200});
+    recorder.mark(open, Event::vad_ended, MonotonicTime{1300});
+    journal.poll(recorder);
+    CHECK_FALSE(journal[0].at_us(Event::vad_started));
+    CHECK_FALSE(journal[0].at_us(Event::vad_ended));
+    CHECK(journal[1].at_us(Event::vad_started) == 1100);
+    CHECK_FALSE(journal[1].at_us(Event::vad_ended));
+}
+
+TEST_CASE("the last PCM of an aborted turn is the last one") {
+    Slots slots;
+    Recorder recorder{&slots};
+    Journal journal;
+    const auto turn = recorder.begin(Origin::wake, MonotonicTime{1});
+    for (const std::uint64_t at : {20U, 40U, 30U}) {
+        recorder.mark(turn, Event::abort_last_old_pcm, MonotonicTime{at});
+    }
+    journal.poll(recorder);
+    CHECK(journal[0].at_us(Event::abort_last_old_pcm) == 40);
+}
+
+TEST_CASE("a queue sample without an age is refused") {
+    static bool violated;
+    violated = false;
+    const auto previous = mikrobi::contract::set_handler(
+        [](const mikrobi::contract::Violation &) noexcept { violated = true; });
+    Slots slots;
+    Recorder recorder{&slots};
+    recorder.mark(Attempt{1}, Event::queue_sampled, MonotonicTime{5});
+    mikrobi::contract::set_handler(previous);
+#if !defined(NDEBUG) || defined(MIKROBI_SANITIZED)
+    CHECK(violated);
+#else
+    CHECK_FALSE(violated);
+#endif
+    Entry entry;
+    CHECK_FALSE(recorder.take(entry));
 }
 
 TEST_CASE("positions and totals run over 2^32") {

@@ -24,7 +24,7 @@ struct Printed {
 
 void poll(Recorder &recorder, Journal &journal) { journal.poll(recorder); }
 
-// A boot, a spoken turn, its automatic resume that the user ended, and a turn that lost entries.
+// A boot, a spoken turn and its automatic resume that the user ended.
 void conversation(Recorder &recorder, Journal &journal) {
     // Nobody watches the others, so they are null and no evidence.
     recorder.watch(Count::underruns);
@@ -41,6 +41,9 @@ void conversation(Recorder &recorder, Journal &journal) {
     recorder.mark(turn, Event::first_uplink_write, MonotonicTime{t + 60'999});
     recorder.mark(turn, Event::vad_started, MonotonicTime{t + 200'000});
     recorder.mark(turn, Event::vad_ended, MonotonicTime{t + 1'400'000});
+    recorder.endpoint(turn, MonotonicTime{t + 2'000'000});
+    recorder.mark(turn, Event::vad_started, MonotonicTime{t + 2'100'000}); // Noise.
+    recorder.mark(turn, Event::vad_ended, MonotonicTime{t + 2'300'000});
     recorder.mark(turn, Event::first_downlink_accepted, MonotonicTime{t + 2'500'000});
     recorder.mark(turn, Event::first_pcm_submitted, MonotonicTime{t + 2'540'000});
     recorder.mark(turn, Event::tx_progress, MonotonicTime{t + 2'550'000});
@@ -56,7 +59,12 @@ void conversation(Recorder &recorder, Journal &journal) {
     recorder.mark(resumed, Event::abort_output_dropped, MonotonicTime{t + 9'520'000});
     recorder.finish(resumed, Outcome::cancelled);
     poll(recorder, journal);
+}
 
+// Only this turn is left after the others were reported, because a loss concerns them all.
+void crowded_turn(Recorder &recorder, Journal &journal) {
+    const std::uint64_t t = 5'000'000'000;
+    journal.clear();
     const auto crowded = recorder.begin(Origin::button, MonotonicTime{t + 20'000'000});
     for (std::uint32_t i = 0; i < slot_count; ++i) {
         recorder.mark(crowded, Event::listen_started, MonotonicTime{t + 20'010'000});
@@ -73,6 +81,8 @@ TEST_CASE("the report of a run is the text that the parser is tested with") {
     Journal journal;
     conversation(recorder, journal);
     Printed printed;
+    report(printed.output, journal, recorder.lost());
+    crowded_turn(recorder, journal);
     report(printed.output, journal, recorder.lost());
     report(printed.output, recorder);
     // The limits of the bench: 95 KiB free when idle, 40 KiB under load, 32 KiB largest DMA block.

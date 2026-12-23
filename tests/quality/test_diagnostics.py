@@ -15,17 +15,20 @@ from tools.trace import capture, contract
 
 LINES = (ROOT / "tests/FW-007/report.txt").read_bytes().splitlines(keepends=True)
 TURNS = [json.loads(line) for line in LINES if line.startswith(b'{"attempt"')]
-LATENCY = [line for line in LINES if line.startswith(b"LATENCY")]
+# The LATENCY line of a turn stands right before its JSON. An incomplete turn has none.
+LATENCY = {json.loads(line)["attempt"]: before for before, line in zip(LINES, LINES[1:])
+           if before.startswith(b"LATENCY")}
 
 
 def joined(turn, **options):
     """What the harness does: the line of one turn through the parser, then its native marks."""
-    lines = b"".join(LATENCY[turn["attempt"] - 2:turn["attempt"] - 1])
+    lines = LATENCY.get(turn["attempt"], b"")
     record = capture(BytesIO(lines)).record(
         run=1, attempt=turn["attempt"], ordinal=turn["attempt"], origin=turn["origin"],
         outcome=turn.get("outcome"), environment=ENVIRONMENT, **options)
     parsed = record["markers"]["device"]
-    record["markers"] = turn["markers"]
+    if not turn["incomplete"]:  # Otherwise the empty marks of the parser stay, and no latency.
+        record["markers"] = turn["markers"]
     record["counters"] |= turn["counters"]
     contract.validate(record)
     return record, parsed
@@ -42,7 +45,8 @@ class DiagnosticsTest(unittest.TestCase):
         for name, offset in parsed.items():
             if offset is not None:
                 self.assertEqual(offset, 1 + (marks[name] - origin) // 1000 * 1000)
-        # End of speech to the first sound at the speaker, on the clock of the device.
+        # End of speech as the local VAD reports it to the first DMA progress of the reply. Not the
+        # sound: see "End of speech to the first sound" in docs/evidence/FW-007.md.
         self.assertEqual(marks["device_tx_progress"] - marks["device_vad_ended"], 1_150_000)
         self.assertEqual(record["counters"]["underruns"], 2)
         self.assertEqual(record["counters"]["clipped_prefixes"], 0)
@@ -55,7 +59,14 @@ class DiagnosticsTest(unittest.TestCase):
         marks = record["markers"]["device"]
         self.assertEqual(marks["device_abort_output_dropped"] - marks["device_abort_received"], 20_000)
         self.assertIsNone(marks["device_abort_turn_fenced"])
-        record, _ = joined(TURNS[3], cohort="button")
+
+    def test_incomplete_turn_gives_no_latency(self):
+        self.assertEqual([turn["incomplete"] for turn in TURNS], [False, False, False, True])
+        self.assertIsNotNone(TURNS[3]["markers"]["device"]["device_listen_started"])
+        self.assertNotIn(TURNS[3]["attempt"], LATENCY)
+        record, parsed = joined(TURNS[3], cohort="button")
+        self.assertEqual(record["counters"]["unpaired_attempts"], 1)
+        self.assertEqual(set(record["markers"]["device"].values()) | set(parsed.values()), {None})
         self.assertEqual(record["outcome"], "failed")
         self.assertIsNone(record["counters"]["underruns"])
 

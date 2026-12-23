@@ -14,20 +14,31 @@ struct Turn {
     std::uint32_t attempt{};
     Origin origin{};
     std::optional<Outcome> outcome{}; // Empty until the turn is finished.
-    // An entry was lost while the turn was open. It may be one of this turn, so an absent mark does
-    // not mean that nothing happened, and the counts are too low.
+    // An entry was lost after the turn began, also after its end. It may be one of this turn, so an
+    // absent mark does not mean that nothing happened, the counts may be too low, and no latency of
+    // this turn counts.
     bool incomplete{};
     std::uint32_t queue_age_us{};
     std::array<std::optional<std::uint32_t>, count_count> counts{}; // Empty when not watched.
 
+    // The end of speech is the last one up to the endpoint and the first TX progress. It is empty
+    // while speech goes on, and when it is not clear which of several ends was the real one.
     std::optional<std::uint64_t> at_us(Event event) const noexcept;
 
   private:
     friend class Journal;
+    struct Voice {
+        std::uint64_t at{}; // Plus one.
+        bool start{};
+    };
     void mark(std::size_t event, std::uint64_t time) noexcept;
+    std::uint64_t speech_limit() const noexcept;
+    std::uint64_t speech_end() const noexcept;
 
     std::uint32_t lost_before_{};
-    std::uint64_t speech_us_{};                   // Last start of speech, plus one.
+    std::uint32_t voices_{};       // All that came. The array keeps the latest ones.
+    std::array<Voice, 8> voice_{}; // Starts and ends of speech, from the one task with the VAD.
+    std::uint64_t endpoint_{};     // Plus one.
     std::array<std::uint64_t, event_count> at_{}; // Plus one, so that zero means absent.
 };
 

@@ -34,13 +34,16 @@ struct Task {
 // Every turn takes two lines. The first is the LATENCY line that tools/trace parses. It has whole
 // milliseconds and the events of the old firmware. The second is JSON with every device event and
 // counter of metrics-v1.0 in microseconds. Null is a mark that was not observed.
+// An incomplete turn has no LATENCY line, so that the parser counts it as unpaired and gives no
+// latency. Its JSON says "incomplete":true, and nobody may take a latency from it either.
 // The last line has the losses of the diagnostics itself.
 void report(const Output &output, const Journal &journal, std::uint32_t events_lost) noexcept;
 
 // These two are lines that tools/trace parses.
 void report(const Output &output, const Heap &heap) noexcept;
 void report(const Output &output, const Cpu &cpu) noexcept;
-// JSON counters. Here the minimum covers the window that the caller measured.
+// JSON counters. Here the minimum covers the window that the caller measured. The largest blocks
+// are one sample at its end, not the smallest of the window.
 void report_window(const Output &output, const Heap &heap) noexcept;
 // One line for the tasks, then the smallest headroom as a JSON counter.
 void report(const Output &output, const Task *tasks, std::size_t size) noexcept;
