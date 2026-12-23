@@ -6,6 +6,8 @@ CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 CONFIG_APP_REPRODUCIBLE_BUILD=y
 # The app side of rollback. The vendor bootloader stays on the device, the one built here is unused.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# The session, the button and the eyes run every 2 ms.
+CONFIG_FREERTOS_HZ=1000
 # Network, FW-055. A held reply waits in the socket: 9 packets of 1,324 B at most (1,275 B of Opus,
 # 16 B media header, 4 B WebSocket, 29 B TLS), each perhaps a segment of its own. The window takes
 # 12 full segments, and the mailbox counts segments: the window in segments and two more.

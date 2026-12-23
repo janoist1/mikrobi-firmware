@@ -35,6 +35,7 @@
 #include "mikrobi/wire/streams.hpp"
 #include "mikrobi/wss/client.hpp"
 #include "native_diagnostics.hpp"
+#include "t25s/robot.hpp"
 
 namespace {
 using namespace mikrobi;
@@ -50,8 +51,8 @@ void make_network(void *place, const hal::MonotonicClock &clock, host::BufferPoo
     new (place) net::HomeNetwork(clock, pool, net::built_server);
 }
 
-// Nothing runs the core before the adapters exist. These entry points keep every portable source
-// in the image, which tools/build/t25s.py checks. FW-067 replaces them.
+// Nothing starts the robot before FW-015 does. These entry points keep it and every portable source
+// in the image, which tools/build/t25s.py checks.
 bool core_linked() noexcept {
     return linked<&gate_smoke::positive, &hal::duration_us>() &&
            linked<&audio::History::push, &audio::History::read, &audio::History::wake,
@@ -85,7 +86,8 @@ bool core_linked() noexcept {
            linked<&wss::Client::start, &wss::Client::poll, &wss::Client::enqueue,
                   &wss::Client::abort, &wss::Client::stop>() &&
            linked<&net::HomeNetwork::start, &net::HomeNetwork::poll, &net::HomeNetwork::ready,
-                  &make_network>();
+                  &make_network>() &&
+           linked<&t25s::start, &t25s::stop>();
 }
 
 // The eyes follow the panel of the selected board, which has to suit them.
@@ -97,9 +99,9 @@ static_assert(display::controller == "jd9853", "the panel driver is for this con
 constexpr board::PanelShape shape{display::native_width, display::native_height, display::swap_xy,
                                   display::mirror_x, display::mirror_y};
 
-// Both in internal RAM. FW-067 replaces the canvas by the strip pool of the display owner.
+// Both in internal RAM. The strips belong to the robot after the bring-up.
 DMA_ATTR std::array<std::uint8_t, 4096> pixel_wire;
-ui::StripSlot canvas;
+ui::StripPool strips;
 
 // There is no network yet, and the picture says so.
 void paint(void *, std::uint16_t *pixels, std::uint16_t y, std::uint16_t rows) noexcept {
@@ -112,7 +114,7 @@ void print_marker(const char *name, hal::MonotonicTime at) noexcept {
 }
 } // namespace
 
-// The main task owns the board until FW-067 brings the adapters. No camera, codec or network.
+// The main task owns the board until FW-015 starts the robot. No camera, codec or network.
 extern "C" void app_main() {
     if (!core_linked()) {
         std::abort();
@@ -124,7 +126,7 @@ extern "C" void app_main() {
     static board::BringUp bring_up{driver, panel};
 
     // Without a return from here a pixel transfer never ended. Rail and backlight are off then too.
-    const auto outcome = bring_up.start({nullptr, paint}, {canvas.data(), canvas.size()});
+    const auto outcome = bring_up.start({nullptr, paint}, {strips[0].data(), strips[0].size()});
     if (!outcome.ok()) {
         ESP_LOGE("board", "bring-up failed in step %u with status %u",
                  static_cast<unsigned>(outcome.step), static_cast<unsigned>(outcome.status));

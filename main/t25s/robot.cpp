@@ -1,0 +1,255 @@
+#include "t25s/robot.hpp"
+
+#include "audio/esp_i2s.hpp"
+#include "home_network.hpp"
+#include "mikrobi/net/built_server.hpp"
+#include "mikrobi/ports/board_clock.hpp"
+#include "mikrobi/ports/robot.hpp"
+
+#include <cinttypes>
+#include <memory>
+#include <new>
+
+#include "esp_app_desc.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_random.h"
+#include "freertos/semphr.h"
+
+namespace mikrobi::t25s {
+
+namespace {
+constexpr auto tag = "robot";
+
+// Stacks are in bytes and in internal RAM. All sizes and priorities are first guesses that nobody
+// has measured. FW-023 does.
+struct Plan {
+    const char *name;
+    BaseType_t core;
+    UBaseType_t priority;
+    std::uint32_t stack;
+};
+// Alone on its core apart from the front, and above it: the DMA holds 60 ms at most. DSP and Opus
+// run in this task too, because one turn is either capture or playback. Opus needs 24 KiB
+// (ARCHITECTURE), and the legacy firmware had only 2.5 KiB of that left. The rest is for the calls
+// around it.
+constexpr Plan audio_plan{"audio", 1, 17, 28 * 1024};
+// Wi-Fi, TLS, WebSocket and the turn. Below the tasks of the radio and of lwIP, which feed it. The
+// TLS handshake computes in here, and so do the restart of the radio and the read of NVS, which
+// needs an internal stack.
+constexpr Plan session_plan{"session", 0, 7, 12 * 1024};
+// Button and eyes. Everything else may delay a picture.
+constexpr Plan front_plan{"front", 1, 2, 6 * 1024};
+
+constexpr TickType_t pass = pdMS_TO_TICKS(2);
+static_assert(pass > 0, "the tick is too slow for the eyes and the session");
+
+// Half of dB below full scale. A careful value for the first trial, not a judged one.
+constexpr std::uint8_t volume = 40;
+
+template <const Plan &plan> struct Task {
+    StackType_t stack[plan.stack];
+    StaticTask_t memory;
+    StaticSemaphore_t ended_memory;
+    SemaphoreHandle_t ended = nullptr;
+    TaskHandle_t handle = nullptr;
+    std::atomic<bool> stopping{false};
+
+    void start(TaskFunction_t run) noexcept {
+        ended = xSemaphoreCreateBinaryStatic(&ended_memory);
+        handle = xTaskCreateStaticPinnedToCore(run, plan.name, plan.stack, nullptr, plan.priority,
+                                               stack, &memory, plan.core);
+    }
+    [[noreturn]] void end() noexcept {
+        xSemaphoreGive(ended);
+        vTaskDelete(nullptr);
+        for (;;) { // Not reached.
+        }
+    }
+    bool stop(std::uint32_t limit_ms) noexcept {
+        stopping = true;
+        return xSemaphoreTake(ended, pdMS_TO_TICKS(limit_ms)) == pdTRUE;
+    }
+};
+Task<audio_plan> audio_task;
+Task<session_plan> session_task;
+Task<front_plan> front_task;
+
+// The I2S port waits for a notification of the audio task, so a ring is one more of them.
+class TaskBells final : public app::Bells {
+  public:
+    void start() noexcept { answer_ = xSemaphoreCreateBinaryStatic(&memory_); }
+    void ring_audio() noexcept override { xTaskNotifyGive(audio_task.handle); }
+    void ring_caller() noexcept override { xSemaphoreGive(answer_); }
+    void await_audio(std::uint32_t limit_us) noexcept override {
+        // The first tick may come at once.
+        xSemaphoreTake(answer_, pdMS_TO_TICKS(limit_us / 1000) + 1);
+    }
+
+  private:
+    StaticSemaphore_t memory_{};
+    SemaphoreHandle_t answer_ = nullptr;
+};
+
+// Names and numbers only, see app::Event.
+class Log final : public app::Observer {
+  public:
+    void note(const app::Event &event) override {
+        ESP_LOGI(tag, "%s %" PRIu32 " %" PRIu32 " %" PRId64, event.name, event.turn, event.stream,
+                 event.value);
+    }
+};
+
+// What more than one task or the interrupt touches is in internal RAM, because of the atomics.
+struct Parts {
+    Parts(const Board &board, diag::Recorder &marks) noexcept
+        : board_(board), recorder(marks), clock(board.driver), bus(board.driver),
+          codec(bus, board::selected::audio::i2c_address),
+          duplex(i2s, codec, audio::driver::microphone_slot()), remote(bells, clock) {}
+
+    const Board board_;
+    diag::Recorder &recorder;
+    ports::BoardClock clock;
+    board::I2cBus bus;
+    audio::driver::EspI2s i2s;
+    audio::driver::Es8388 codec;
+    audio::driver::Duplex duplex;
+    TaskBells bells;
+    app::RemoteVoice remote;
+    ports::Shared shared;
+    // Of one task each, large, and in PSRAM.
+    void *audio_place = nullptr;
+    void *session_place = nullptr;
+};
+alignas(Parts) std::byte parts_place[sizeof(Parts)];
+Parts *parts = nullptr;
+
+void run_audio(void *) {
+    auto &robot = *parts;
+    auto &audio = *new (robot.audio_place)
+                      ports::AudioPart(robot.duplex, robot.clock, robot.remote, &robot.recorder);
+    robot.codec.attenuate(volume); // The start writes it again and checks it.
+    const auto outcome = audio.start();
+    if (!outcome.ok()) { // It tries again every second or so.
+        ESP_LOGE(tag, "audio failed in step %u with status %u", static_cast<unsigned>(outcome.step),
+                 static_cast<unsigned>(outcome.status));
+    }
+    const auto wait = [&robot] { robot.i2s.wait(10'000); };
+    while (!audio_task.stopping) {
+        wait();
+        audio.poll();
+    }
+    audio.stop(wait);
+    audio_task.end();
+}
+
+app::Link::Config link_config(bool usable) {
+    app::Link::Config config;
+    config.board = board::selected::name;
+    char build[17]{};
+    esp_app_get_elf_sha256(build, sizeof(build));
+    config.build = build;
+    if (usable) {
+        const std::string_view host = net::built_server->host;
+        host.copy(config.endpoint.host.data(), config.endpoint.host.size() - 1);
+        config.endpoint.port = net::built_server->port;
+        config.bearer = net::built_server->bearer;
+    }
+    return config;
+}
+
+bool fill_random(std::uint8_t *out, std::size_t size) {
+    esp_fill_random(out, size); // The radio is on whenever somebody asks.
+    return true;
+}
+
+wss::Slot slot(host::BufferPool &pool, std::uint16_t index) {
+    const auto buffer = pool.buffer(index);
+    return {buffer, pool.core_data(buffer.handle)};
+}
+
+void run_session(void *) {
+    auto &robot = *parts;
+    static host::BufferPool pool{2, 2, wss::send_capacity};
+    static net::HomeNetwork home{robot.clock, pool, net::built_server};
+    static Log log;
+    const auto setup = home.start();
+    const bool usable = setup == net::Setup::ok && net::built_server->bearer != nullptr;
+    if (!usable) { // A person has to help. The face shows an error and nothing ever connects.
+        ESP_LOGE(tag, "no connection: setup %u, bearer %s", static_cast<unsigned>(setup),
+                 net::built_server != nullptr && net::built_server->bearer != nullptr ? "present"
+                                                                                      : "missing");
+    }
+    auto &talk = *new (robot.session_place)
+                     ports::Conversation({home.port(), robot.clock, robot.remote, log,
+                                          slot(pool, 0), slot(pool, 1), &robot.recorder},
+                                         link_config(usable), fill_random, robot.shared);
+    const auto poll = [&] {
+        home.poll();
+        talk.poll(home.ready());
+        if (talk.doubts_time()) {
+            home.doubt_time();
+        }
+        vTaskDelay(pass);
+    };
+    while (!session_task.stopping) {
+        poll();
+    }
+    talk.stop();
+    while (!talk.stopped()) {
+        poll();
+    }
+    home.stop();
+    const auto limit = robot.clock.now().us + 1'000'000; // A dead radio never says that it is off.
+    while (!home.off() && robot.clock.now().us < limit) {
+        home.poll();
+        vTaskDelay(pass);
+    }
+    session_task.end();
+}
+
+void run_front(void *) {
+    auto &robot = *parts;
+    static ports::FrontPart front{robot.board_.bring_up, robot.board_.panel, robot.clock,
+                                  robot.board_.strips,   esp_random(),       robot.shared};
+    while (!front_task.stopping) {
+        front.poll();
+        vTaskDelay(pass);
+    }
+    while (!front.close()) {
+        vTaskDelay(pass);
+    }
+    front_task.end();
+}
+
+} // namespace
+
+bool start(const Board &board, diag::Recorder &recorder) noexcept {
+    MIKROBI_REQUIRE(parts == nullptr);
+    void *const audio = heap_caps_malloc(sizeof(ports::AudioPart), MALLOC_CAP_SPIRAM);
+    void *const session = heap_caps_malloc(sizeof(ports::Conversation), MALLOC_CAP_SPIRAM);
+    if (audio == nullptr || session == nullptr) {
+        heap_caps_free(audio);
+        heap_caps_free(session);
+        return false;
+    }
+    parts = new (parts_place) Parts(board, recorder);
+    parts->audio_place = audio;
+    parts->session_place = session;
+    parts->bells.start();
+    audio_task.start(run_audio); // First, because the session rings it.
+    front_task.start(run_front);
+    session_task.start(run_session);
+    return true;
+}
+
+bool stop() noexcept {
+    MIKROBI_REQUIRE(parts != nullptr);
+    // The session last speaks through the audio task, so that one follows it.
+    const bool session = session_task.stop(6000);
+    const bool audio = audio_task.stop(4000);
+    const bool front = front_task.stop(1000);
+    return session && audio && front;
+}
+
+} // namespace mikrobi::t25s

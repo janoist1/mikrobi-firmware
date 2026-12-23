@@ -49,7 +49,7 @@ bool Conversation::stopped() const noexcept {
     return stopping_ && (link_.closed() || clock_.now().us - stop_us_ >= stop_limit_us);
 }
 
-// A transfer that stands still only comes back with a restart. That blocks for up to 0.8 s, but
+// A transfer that stands still only comes back with a restart. That blocks for up to 1.7 s, but
 // there is no sound to disturb.
 void AudioPart::poll() noexcept {
     remote_.serve(voice_);

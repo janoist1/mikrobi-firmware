@@ -66,7 +66,7 @@ class AudioPart {
     audio::driver::Outcome start() noexcept { return duplex_.start(); }
     // After each wait on the I2S port.
     void poll() noexcept;
-    // Blocks for up to 0.2 s. The session has to be stopped, because its calls fail from here on.
+    // Blocks for up to 0.3 s. The session has to be stopped, because its calls fail from here on.
     template <typename Wait> void stop(Wait wait) noexcept {
         voice_.close();
         for (int i = 0; i < 10 && !voice_.closed(); ++i) {

@@ -215,7 +215,7 @@ CaptureStatus VoicePath::fill(unsigned frame) noexcept {
             return part.status;
         }
         const auto wanted = end_ ? *end_ - part.first.value : part.count;
-        const auto count = std::min<std::size_t>(part.count, wanted);
+        const auto count = static_cast<std::size_t>(std::min<std::uint64_t>(part.count, wanted));
         std::copy_n(block.begin(), count, speech_.data() + filled_);
         filled_ += count;
         position_ = part.first.value + count;
