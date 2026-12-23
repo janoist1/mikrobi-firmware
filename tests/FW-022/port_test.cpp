@@ -149,10 +149,10 @@ TEST_CASE("a partial device pull restarts the stall window without a completion"
     CHECK(p.player.cancelled(stream)->played == 120);
 }
 
-TEST_CASE("media held almost one second still gives the device its full window") {
+TEST_CASE("media held for its prime still gives the device its full window") {
     enum class Answer { end, padded_end, packet };
     for (const auto answer : {Answer::end, Answer::padded_end, Answer::packet}) {
-        for (const unsigned at : {985000U, 995000U, 999999U}) {
+        for (const unsigned at : {185000U, 195000U, 199999U}) {
             Pump p;
             REQUIRE(p.player.begin(stream) == Status::ok);
             REQUIRE(p.send(answer == Answer::padded_end) == Status::ok);
@@ -166,11 +166,11 @@ TEST_CASE("media held almost one second still gives the device its full window")
                 REQUIRE(p.player.end(stream, {1, samples}) == Status::ok);
             }
             // The first pump hands over a full second for the first render.
-            p.advance_to(1005000);
+            p.advance_to(205000);
             REQUIRE(p.player.poll() == Status::ok);
-            p.advance_to(2004999);
+            p.advance_to(1204999);
             REQUIRE(p.player.poll() == Status::ok);
-            p.advance_to(2005000);
+            p.advance_to(1205000);
             CHECK(p.player.poll() == Status::timed_out);
         }
     }
@@ -202,13 +202,13 @@ TEST_CASE("underrun silence cannot hide a missing media end") {
     p.start();
     REQUIRE(p.send(true) == Status::ok);
     // Speech ends at 40 ms, then the device plays only silence.
-    for (unsigned at = 10; at < 1040; at += 10) {
+    for (unsigned at = 10; at < Playout::network_limit_us / 1000; at += 10) {
         p.advance_to(at * 1000);
         p.speaker.pull(240);
         REQUIRE(p.player.poll() == Status::ok);
     }
-    REQUIRE(p.underruns() > 90);
-    p.advance_to(1040000);
+    REQUIRE(p.underruns() > 900);
+    p.advance_to(Playout::network_limit_us);
     p.speaker.pull(240);
     CHECK(p.player.poll() == Status::timed_out);
     REQUIRE(p.player.cancelled(stream));

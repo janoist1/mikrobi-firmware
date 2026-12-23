@@ -94,6 +94,79 @@ TEST_CASE("a delivery stall pauses the reply and loses none of it") {
     }
 }
 
+// FW-076. What has arrived plays before the pause, all the rest after it.
+TEST_CASE("a pause of seconds at any packet of a reply ends nothing") {
+    constexpr unsigned samples = 24 * 1000 + 7; // 50 packets and a padded tail.
+    const auto smooth = play(reply_of(samples), 0, 0);
+    for (const unsigned at : {1U, 2U, 30U, 51U}) {
+        for (const unsigned ms : {500U, 1200U, 3000U, 9900U}) {
+            CAPTURE(at);
+            CAPTURE(ms);
+            VirtualSim sim(reply_of(samples));
+            start(sim);
+            stall(sim, at, ms);
+            CHECK(sim.robot->link().counts().packets_down == at);
+            CHECK(sim.robot->media().played().samples() == 480 * std::min(at, 50U));
+            REQUIRE(sim.until([&] { return sim.robot->link().counts().completed == 1; }));
+            CHECK(sim.robot->link().counts().cancels == 0);
+            CHECK(sim.robot->link().counts().sessions == 1);
+            CHECK(sim.robot->media().played().samples() == samples);
+            CHECK(sim.robot->media().played().digest() == smooth.digest);
+            CHECK(sim.server.violations.empty());
+        }
+    }
+}
+
+TEST_CASE("a pause over the limit ends the turn and the next one works") {
+    for (const unsigned at : {1U, 2U, 30U}) {
+        CAPTURE(at);
+        VirtualSim sim(reply_of(24'000));
+        start(sim);
+        REQUIRE(sim.until([&] { return sim.robot->link().counts().packets_down == at; }));
+        sim.network.stalled = true;
+        const auto last = sim.clock.now().us;
+        REQUIRE(sim.until([&] { return sim.robot->link().counts().cancels == 1; }));
+        CHECK(sim.clock.now().us - last >= 9'990'000);
+        CHECK(sim.clock.now().us - last <= 10'020'000);
+        const auto heard = sim.robot->media().played().samples();
+        CHECK(heard == 480 * at);
+        sim.network.stalled = false;
+        REQUIRE(sim.reaches(Phase::idle));
+        const auto &trace = sim.server.trace;
+        CHECK(std::find(trace.begin(), trace.end(), "cancel timeout") != trace.end());
+        CHECK(sim.robot->media().played().samples() == heard); // Late packets stay silent.
+        sim.robot->link().talk();
+        REQUIRE(sim.until([&] { return sim.robot->link().counts().completed == 1; }));
+        CHECK(sim.robot->media().played().samples() == heard + 24'000);
+        CHECK(sim.robot->link().counts().sessions == 1);
+        CHECK(sim.server.violations.empty());
+    }
+}
+
+TEST_CASE("a cancel during a pause mutes in the same call") {
+    for (const unsigned at : {1U, 30U}) {
+        for (const unsigned ms : {5U, 1200U}) {
+            CAPTURE(at);
+            CAPTURE(ms);
+            VirtualSim sim(reply_of(24'000));
+            start(sim);
+            REQUIRE(sim.until([&] { return sim.robot->link().counts().packets_down == at; }));
+            sim.network.stalled = true;
+            sim.run(ms);
+            const auto heard = sim.robot->media().played().samples();
+            sim.robot->link().cancel();
+            CHECK(sim.robot->link().state().phase == Phase::waiting);
+            sim.run(200);
+            CHECK(sim.robot->media().played().samples() == heard);
+            sim.network.stalled = false;
+            REQUIRE(sim.reaches(Phase::idle));
+            CHECK(sim.robot->media().played().samples() == heard);
+            CHECK(sim.robot->link().counts().sessions == 1);
+            CHECK(sim.server.violations.empty());
+        }
+    }
+}
+
 TEST_CASE("the size of the reads changes nothing about a burst") {
     const auto whole = play(reply_of(24 * reply_ms), 12, 400);
     const auto pieces = play(reply_of(24 * reply_ms), 12, 400, 100);

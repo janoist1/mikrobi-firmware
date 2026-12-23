@@ -54,6 +54,13 @@ class Playout {
                               ready_pass_us = 10000, teardown_us = 5000;
     static constexpr unsigned abort_trigger_us =
         abort_limit_us - pump_us - wake_lag_us - ready_pass_us - teardown_us;
+    // Two separate clocks end a stream. The device gets 1 s to take samples it was given.
+    // The network gets 10 s from the last packet to the next one or media_end. A pong and the
+    // server's own wait for speech have the same limit. Before the first packet the reply limit
+    // of the turn applies.
+    static constexpr unsigned device_limit_us = 1000000, network_limit_us = 10000000;
+    // Media waits this long for the rest of its prime, twice the longest one. Then it plays.
+    static constexpr unsigned prime_hold_us = 200000;
 
     Playout(opus::Codec &codec, unsigned frame_ms, const hal::MonotonicClock &clock,
             hal::AudioPlayback &port, PlaybackPool &pool, hal::BufferHandle first) noexcept;
@@ -77,9 +84,9 @@ class Playout {
 
     // Pump every 10 ms independently of the writer, including while reclaiming
     // cancelled loans. Errors fence locally and require turn cancellation. A
-    // timed_out from the poll that fences is a media stall, not a transport verdict.
-    // Call cancel, whose result decides about the transport. Take reports only with writer
-    // capacity, discarding uncommitted reports on a fence.
+    // timed_out from the poll that fences is a stall of the network or the device, no
+    // transport verdict. Call cancel, whose result decides about the transport. Take reports
+    // only with writer capacity, discarding uncommitted reports on a fence.
     hal::Status poll() noexcept;
     std::optional<Report> report() noexcept;
 
@@ -137,7 +144,8 @@ class Playout {
     PlaybackStream stream_{};
     Phase phase_ = Phase::idle;
     unsigned target_ms_ = 40, stable_{}, goal_{};
-    std::uint64_t arrival_us_{}, progress_us_{}, report_us_{}, abort_us_{}, overflows_{};
+    std::uint64_t arrival_us_{}, held_us_{}, progress_us_{}, report_us_{}, abort_us_{},
+        overflows_{};
     std::uint64_t initial_gaps_{}, gaps_{}, consumed_{};
     wire::Count accepted_{}, valid_{}, submitted_{}, played_{};
     bool padded_{}, ended_{}, sealed_{}, abort_transport_{};

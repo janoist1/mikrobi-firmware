@@ -10,7 +10,6 @@ constexpr auto down = opus::Direction::down;
 constexpr unsigned samples_per_ms = 24;
 constexpr unsigned block = 240;
 constexpr unsigned report_interval_us = 200000;
-constexpr unsigned progress_window_us = 1000000;
 } // namespace
 
 Playout::Playout(opus::Codec &codec, unsigned frame_ms, const hal::MonotonicClock &clock,
@@ -96,9 +95,10 @@ Status Playout::packet(hal::Generation generation, wire::Header header,
         return fail(result);
     }
     const auto now = clock_.now().us;
-    // The hold for a prime or media_end starts here. Later arrivals never extend it.
+    // The hold for a prime and the wait for a port that refuses start here. Later arrivals
+    // never extend either.
     if (played_ == valid_) {
-        progress_us_ = now;
+        held_us_ = progress_us_ = now;
     }
     arrival(now);
     ++accepted_;
@@ -118,7 +118,6 @@ void Playout::seal() noexcept {
             // A late media_end may follow the very last TX callback.
             // Let the port retire this generation before the drain report.
             if (!loans_) {
-                progress_us_ = clock_.now().us;
                 port_.poll();
             }
         }
@@ -136,6 +135,9 @@ Status Playout::end(PlaybackStream stream, wire::MediaEnd boundary) noexcept {
     const auto result = codec_.finish(stream.generation, {boundary.samples});
     if (result != Status::ok) {
         return fail(result);
+    }
+    if (played_ == valid_) {
+        progress_us_ = clock_.now().us; // From here on only the device can be late.
     }
     valid_ = boundary.samples;
     ended_ = true;
@@ -244,7 +246,9 @@ Status Playout::submit() noexcept {
 // 70 ms of hot PCM, plus the one decoded frame being split into blocks. A lower
 // decode threshold would let a 60 ms frame wait until a slow device runs dry.
 Status Playout::refill() noexcept {
-    if (phase_ == Phase::priming && !ended_ && valid_ - played_ < goal_ * frame_) {
+    const auto held = valid_ - played_;
+    if (phase_ == Phase::priming && !ended_ && held < goal_ * frame_ &&
+        (!held || clock_.now().us - held_us_ < prime_hold_us)) {
         return Status::ok;
     }
     phase_ = Phase::playing;
@@ -283,6 +287,7 @@ void Playout::observe_gaps(bool running) noexcept {
         if (!loans_) {
             phase_ = Phase::priming;
             goal_ = prime_packets();
+            held_us_ = clock_.now().us;
         }
     }
     gaps_ = count;
@@ -290,7 +295,7 @@ void Playout::observe_gaps(bool running) noexcept {
 
 // Loans complete per block, so the device counter supplies progress within one.
 // Without a loan or a sealed tail before the poll, the device rendered only
-// underrun silence, which must not hide a missing media_end.
+// underrun silence, which must not hide a port that refuses media.
 void Playout::observe_progress(bool rendering) noexcept {
     const auto count = pool_.consumed();
     if (count != consumed_ && rendering) {
@@ -326,8 +331,10 @@ Status Playout::poll() noexcept {
         return fail(failure_);
     }
     observe_progress(rendering);
-    const auto pending = played_ < valid_ || padded_ || (sealed_ && !pool_.idle());
-    if (pending && clock_.now().us - progress_us_ >= progress_window_us) {
+    const auto now = clock_.now().us;
+    const bool owed = played_ < valid_ || (sealed_ && !pool_.idle());
+    const bool silent = accepted_ && !ended_ && now - arrival_us_ >= network_limit_us;
+    if (silent || (owed && now - progress_us_ >= device_limit_us)) {
         return fail(Status::timed_out);
     }
     observe_gaps(running);

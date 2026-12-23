@@ -1,6 +1,6 @@
 # Firmware work breakdown
 
-**73 firmware tasks** · 47 h 35 min of agent effort. [Device calendar](SCHEDULE.md) · [Server and shared tasks](../../mikrobi-server/docs/TASKS.md) · [Protocol](../../mikrobi-server/docs/PROTOCOL.md) · [Measurement and rollback](../../mikrobi-server/docs/MIGRATION.md).
+**74 firmware tasks** · 48 h 05 min of agent effort. [Device calendar](SCHEDULE.md) · [Server and shared tasks](../../mikrobi-server/docs/TASKS.md) · [Protocol](../../mikrobi-server/docs/PROTOCOL.md) · [Measurement and rollback](../../mikrobi-server/docs/MIGRATION.md).
 
 ## How to take one task
 
@@ -315,6 +315,22 @@ Implement adaptive watermark, stream fencing, drain and played-sample reporting.
 - **Accept** At 20 ms prime two packets normally, cap at 12 and handle a single-frame answer. Cancel mutes/drops stale playback within 100 ms of local receipt/detection and resets decoder state. Acknowledge actual played samples and stream ID.
 - **Verify** Simulate jitter, expired stream, blocked control, short story and delayed TX completion. Assert queue and drain order.
 - **Source** `F/main/audio/audio_service.cc`, `F/main/application.cc`
+
+### FW-076 · A stall at the start of a reply does not lose the reply
+
+**S · 30 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
+
+**Needs** FW-022, FW-062, FW-072 · **Lane** Audio
+
+**Own** `components/audio/playout/`
+
+**Status** Implemented on the host, see [evidence](evidence/FW-076.md). The server still cancels after 1 s without progress and needs its own change.
+
+A pause of the network never ends a reply by itself. Give the network 10 s from the last packet to the next one or `media_end`, and the device its own 1 s to take what it was given. A prime holds media for 200 ms at most.
+
+- **Accept** Pauses of 0.5, 1.2 and 3 s at the first packets, in a prime and in the middle cost time and no sample. A dead device is found in 1 s. A cancel in a pause mutes within 100 ms with the exact count.
+- **Verify** Repeat each pause in virtual time, just under and at both limits, with a cancel, the end of the stream and a dead device.
+- **Source** The open item of FW-022 on raised primes.
 
 ### FW-025 · Port expressive eyes and captions
 
