@@ -4,14 +4,14 @@ FW-001, offline review of 2026-12-23, brought up to date by FW-045 on the same d
 
 **F** is a fact, read from the named file or from a dated record. **I** is an inference. **U** is unknown. A fact about the device is only as fresh as its date, so FW-045 confirms every one before a write.
 
-**First write: blocked.** Rows 1–7 and 15 under [Unknowns](#unknowns-and-contradictions) and the owner's confirmation of this page are open.
+**First write: blocked.** Rows 1–6 and 15 under [Unknowns](#unknowns-and-contradictions) and the owner's confirmation of this page are open.
 
 ## Identity of A
 
 | Item | Value | Mark | Source and date |
 |---|---|---|---|
 | Release | `2.6.40`, project `xiaozhi`, board `ai-chatbot-t25s` | F | `K/2.6.40/2.6.40.bin`, app description |
-| Installed | 2.6.40 since 12-23 12:41, written over USB. It started from `ota_0`, joined Wi-Fi and reached the server | F, record | Record |
+| Installed | 2.6.40 since 12-23 12:41, written over USB. It started from `ota_0`, joined Wi-Fi and reached the server. On its first start the camera driver crashed once and the robot restarted by itself. Such a reset would end a Mikrobi trial | F, record | Record |
 | Slots | `ota_0`: 2.6.40, sequence 5, `VALID`, runs. `ota_1`: 2.6.38, sequence 4, `VALID` | F, record | Record, the sequence numbers from the coordinator on 12-23 |
 | Slot history | r35b, 2.6.36 and 2.6.38 before it. 2.6.37 was skipped, 2.6.39 has no record of an install | F, record | `D/NOTES.md`, 12-21, and the record |
 | SDK | ESP-IDF v6.0.2 | F | App description of 2.6.40 |

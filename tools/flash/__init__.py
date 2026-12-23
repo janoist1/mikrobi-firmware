@@ -156,11 +156,19 @@ class Survey:
 
 def startable(device, slot):
     """Whether the bootloader can start this slot. Reads the whole app, which takes minutes."""
+    seen = []
+
     def read(offset, size):
-        return device.read(slot.offset + offset, size)
+        seen.append((slot.offset + offset, device.read(slot.offset + offset, size)))
+        return seen[-1][1]
 
     size = image_size(read, slot.size)
-    return size is not None and hash_matches(read(0, size))
+    if size is not None and hash_matches(read(0, size)):
+        return True
+    # A healthy app that was read wrong must not be erased as a damaged one.
+    require(all(device.matches(offset, data) for offset, data in seen),
+            "the selected app reads differently each time, repeat the command")
+    return False
 
 
 def survey(device, files, layout, say):
@@ -353,7 +361,7 @@ def make_plan(device, options, files, state, layout, say):
 
 
 def run(device, options, files, layout, say, ask):
-    state, written = None, False
+    state, written, interrupted = None, False, None
     try:
         try:
             state = survey(device, files, layout, say)
@@ -364,14 +372,17 @@ def run(device, options, files, layout, say, ask):
                 execute(device, plan, state, layout, ask)
                 written = True
             say("written and verified" if written else "dry run, nothing was written")
-        except (Interrupted, DeviceError):
+        except (Interrupted, DeviceError) as error:
             state = None  # Whatever is in the flash now, no reset may act on it.
+            interrupted = error if isinstance(error, Interrupted) else None
             raise
         finally:
             restart(device, state, layout, say)
     except Exception as error:
         if written:
             raise Interrupted(f"the write was verified, then came {type(error).__name__}") from error
+        if interrupted is not None:  # A later error, such as a closed output, must not hide it.
+            raise interrupted from error if error is not interrupted else interrupted.__cause__
         raise
 
 

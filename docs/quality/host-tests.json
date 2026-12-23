@@ -589,7 +589,7 @@
   "host-tsan": [],
   "host-release": [],
   "python": {
-    "minimum": 130,
+    "minimum": 132,
     "suites": [
       "test_gate_policy.GatePolicyTest",
       "test_hosted.HostedTest",

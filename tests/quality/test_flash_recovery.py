@@ -119,6 +119,41 @@ class RecoveryTest(FlashCase):
             with patch.object(flash, "select", return_value=(1, entry(9, NEW), survivor)):
                 self.refused("an interrupted selection", "select", "mikrobi", "--execute")
 
+    def test_one_wrong_read_never_condemns_a_working_app(self):
+        for active in (0, 1):
+            for wrong in (0, 9_000):  # In the header and in the hashed part.
+                self.robot = robot = Robot(active)
+                robot.put(SLOTS[active], OTHER)
+                robot.put(SLOTS[1 - active], b"\xff" * len(OLDER))
+                read = robot.read
+
+                def misread(offset, size):
+                    data = bytearray(read(offset, size))
+                    place = SLOTS[active] + wrong - offset
+                    if offset >= SLOTS[active] and 0 <= place < size:
+                        data[place] ^= 1
+                    return bytes(data)
+
+                with patch.object(robot, "read", misread):
+                    self.refused("reads differently", "write", "legacy", "--execute", without=RETURN_ONLY)
+
+    def test_a_closed_output_cannot_hide_an_interrupted_write(self):
+        for command in ("write", "select"):
+            self.robot = robot = Robot()
+            if command == "select":
+                self.done("write", "mikrobi")
+                robot.writes.clear()
+            robot.fail_after, restarts = 100, robot.restarts
+
+            def closed(*text, file=None):
+                if robot.writes and file is None:
+                    raise BrokenPipeError
+                print(*text, file=file)
+
+            with patch.object(flash, "print", closed, create=True):
+                self.interrupted(command, "mikrobi")
+            self.assertEqual(robot.restarts, restarts)
+
     def test_return_never_erases_the_last_app_that_starts(self):
         for active in (0, 1):
             damaged = bytearray(OTHER)
