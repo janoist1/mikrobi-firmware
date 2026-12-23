@@ -6,6 +6,12 @@ using namespace mikrobi;
 using namespace mikrobi::test;
 using session::Phase;
 
+struct WaitingBells final : app::Bells {
+    void ring_audio() noexcept override {}
+    void ring_caller() noexcept override {}
+    void await_audio(std::uint32_t) noexcept override {}
+};
+
 Traces told_by_board(Story story) {
     BoardRobot robot;
     REQUIRE(robot.online());
@@ -161,8 +167,9 @@ TEST_CASE("a transfer that stands still ends the turn, and the driver starts aga
     REQUIRE(
         robot.until([&robot] { return robot.talk->link().state().phase != Phase::playing; }, 1000));
     robot.rig.i2s.tx_dead = false;
-    robot.run(3000);
+    REQUIRE(robot.until([&robot] { return robot.noted("audio_back") == 1; }));
     REQUIRE(robot.online());
+    robot.run(100);
     robot.press();
     REQUIRE(robot.reaches(Phase::playing));
     REQUIRE(robot.reaches(Phase::idle));
@@ -250,6 +257,103 @@ TEST_CASE("the first sound is marked when the DMA has sent the first block of th
     REQUIRE(marked.has_value());
     CHECK(*marked >= began + 9'000);
     CHECK(*marked <= began + 11'000);
+}
+
+TEST_CASE("the vitals follow the samples, the faults and the first session") {
+    BoardRobot robot;
+    CHECK(robot.vitals().audio);
+    CHECK_FALSE(robot.vitals().ready.has_value());
+    REQUIRE(robot.online());
+    const auto ready = robot.vitals().ready;
+    REQUIRE(ready.has_value());
+    CHECK(ready->us == robot.clock.now().us);
+    robot.press();
+    for (int i = 0; i < 1500; ++i) {
+        robot.pass();
+        REQUIRE(robot.vitals().audio);
+    }
+    robot.way = 0; // No network is no fault, and the first session stays the first.
+    robot.run(100);
+    robot.way = 2;
+    REQUIRE(robot.online());
+    CHECK(robot.vitals().ready->us == ready->us);
+    CHECK(robot.vitals().faults == 0);
+
+    robot.rig.i2s.tx_dead = true; // One direction is enough.
+    robot.run(300);
+    CHECK_FALSE(robot.vitals().audio);
+    CHECK(robot.vitals().faults >= 1);
+    robot.rig.i2s.tx_dead = false;
+    REQUIRE(robot.until([&robot] { return robot.vitals().audio; }));
+    const auto faults = robot.vitals().faults;
+    robot.run(1000);
+    CHECK(robot.vitals().audio);
+    CHECK(robot.vitals().faults == faults);
+}
+
+TEST_CASE("the vitals see a dead microphone, also while the robot speaks") {
+    for (const bool speaks : {false, true}) {
+        CAPTURE(speaks);
+        BoardRobot robot;
+        REQUIRE(robot.online());
+        if (speaks) {
+            robot.press();
+            REQUIRE(robot.reaches(Phase::playing));
+        }
+        REQUIRE(robot.vitals().audio);
+        robot.rig.i2s.rx_dead = true;
+        const auto start = robot.clock.now().us;
+        REQUIRE(robot.until([&robot] { return !robot.vitals().audio; }));
+        CHECK(robot.clock.now().us - start < 300'000);
+    }
+}
+
+TEST_CASE("the vitals see an audio task that hangs") {
+    BoardRobot robot;
+    REQUIRE(robot.online());
+    robot.deaf = true;
+    const auto start = robot.clock.now().us;
+    REQUIRE(robot.until([&robot] { return !robot.vitals().audio; }));
+    CHECK(robot.clock.now().us - start < 500'000);
+    CHECK(robot.vitals().faults > 0);
+    robot.deaf = false;
+    REQUIRE(robot.until([&robot] { return robot.vitals().audio; }));
+}
+
+TEST_CASE("a dead codec shows in the vitals, and the robot is online all the same") {
+    BoardRobot robot{{}, "synthetic", 20'000'000};
+    REQUIRE(robot.online());
+    robot.run(100);
+    CHECK_FALSE(robot.vitals().audio);
+    CHECK(robot.vitals().faults >= 1);
+    CHECK(robot.vitals().ready.has_value());
+    CHECK(robot.faces.back() == app::Expression::error);
+}
+
+TEST_CASE("the time of the last good pass may wrap or be newer than the question") {
+    ports::Shared shared;
+    WaitingBells bells;
+    const Chip chip;
+    const ChipClock clock{chip};
+    const app::RemoteVoice remote{bells, clock};
+    shared.sound = ports::Shared::Sound::running;
+    shared.well_ms = UINT32_MAX - 50;
+    const std::uint64_t wrap = std::uint64_t{1} << 32U;
+    CHECK(ports::vitals(shared, remote, {(wrap + 149) * 1000}).audio);
+    CHECK_FALSE(ports::vitals(shared, remote, {(wrap + 150) * 1000}).audio);
+    CHECK(ports::vitals(shared, remote, {(wrap - 60) * 1000}).audio);
+}
+
+TEST_CASE("the radio waits for the first start of the audio, but not for ever") {
+    using Sound = ports::Shared::Sound;
+    ports::Shared shared;
+    CHECK_FALSE(ports::radio_may_start(shared, {500}, {500}));
+    CHECK_FALSE(ports::radio_may_start(shared, {500}, {3'000'499}));
+    CHECK(ports::radio_may_start(shared, {500}, {3'000'500}));
+    for (const auto result : {Sound::running, Sound::failed}) {
+        shared.sound = result;
+        CHECK(ports::radio_may_start(shared, {500}, {500}));
+    }
 }
 
 TEST_CASE("stopping ends within its limit, even if the network never gives anything back") {

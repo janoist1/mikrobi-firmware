@@ -174,6 +174,15 @@ wss::Slot slot(host::BufferPool &pool, std::uint16_t index) {
 
 void run_session(void *) {
     auto &robot = *parts;
+    // Until then the radio is off. A failed codec is no reason to stay offline, because somebody
+    // has to be able to look at the robot.
+    const auto began = robot.clock.now();
+    while (!ports::radio_may_start(robot.shared, began, robot.clock.now())) {
+        if (session_task.stopping) {
+            session_task.end(); // Nothing to say goodbye to.
+        }
+        vTaskDelay(pass);
+    }
     static host::BufferPool pool{2, 2, wss::send_capacity};
     static net::HomeNetwork home{robot.clock, pool, net::built_server};
     static Log log;
@@ -245,6 +254,11 @@ bool start(const Board &board, diag::Recorder &recorder) noexcept {
     front_task.start(run_front);
     session_task.start(run_session);
     return true;
+}
+
+ports::Vitals vitals() noexcept {
+    MIKROBI_REQUIRE(parts != nullptr);
+    return ports::vitals(parts->shared, parts->remote, parts->clock.now());
 }
 
 bool stop() noexcept {

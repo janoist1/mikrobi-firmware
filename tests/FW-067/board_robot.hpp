@@ -83,6 +83,7 @@ struct BoardRobot final : app::Bells {
         CHECK(talk->link().closed());
         audio.stop([this] { rig.i2s.wait(10'000); });
         CHECK(audio.closed());
+        CHECK_FALSE(vitals().audio);
     }
 
     void serve() noexcept {
@@ -131,6 +132,7 @@ struct BoardRobot final : app::Bells {
         return until([this] { return talk->link().online(); });
     }
     void press() { ++shared.presses; }
+    ports::Vitals vitals() const { return ports::vitals(shared, remote, clock.now()); }
     std::size_t noted(const std::string &name) const {
         return static_cast<std::size_t>(
             std::count_if(log.events.begin(), log.events.end(),

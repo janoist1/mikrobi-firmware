@@ -11,7 +11,7 @@ using hal::Status;
 // The caller.
 
 bool RemoteVoice::lost() noexcept {
-    ++timeouts_;
+    timeouts_.fetch_add(1, std::memory_order_relaxed);
     return false;
 }
 

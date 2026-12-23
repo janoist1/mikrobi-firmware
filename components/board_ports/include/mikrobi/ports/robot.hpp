@@ -2,6 +2,7 @@
 #define MIKROBI_PORTS_ROBOT_HPP
 
 #include <atomic>
+#include <optional>
 
 #include "mikrobi/app/eyes_face.hpp"
 #include "mikrobi/app/mood.hpp"
@@ -15,15 +16,36 @@
 // presses. Each part has one owner. They share nothing but RemoteVoice and Shared.
 namespace mikrobi::ports {
 
-// Between the session and the front of the robot. In internal RAM, because it is atomic.
+// What the parts tell each other. In internal RAM, because it is atomic.
 struct Shared {
     std::atomic<app::Expression> expression{app::Expression::sleeping};
     std::atomic<std::uint32_t> presses{0}; // Since the start.
-    enum class Sound : std::uint8_t { starting, running, failed };
-    std::atomic<Sound> sound{Sound::starting};
+    enum class Sound : std::uint8_t { off, running, failed };
+    std::atomic<Sound> sound{Sound::off};
     // Where the start failed, or `done` for a transfer that stopped later. Written before `failed`.
     std::atomic<audio::driver::Step> fault{};
+    std::atomic<std::uint32_t> faults{0}; // Failed starts and stopped transfers.
+    // When the audio task last found the driver well. Wraps. The driver fails if either direction
+    // stands still for 60 ms, and the microphone is always read.
+    std::atomic<std::uint32_t> well_ms{0};
+    std::uint64_t online_us = 0; // Of the first session. Written once, before `online`.
+    std::atomic<bool> online{false};
 };
+
+// The robot in three numbers, for whoever judges its health.
+struct Vitals {
+    bool audio{};                              // Samples move in both directions right now.
+    std::uint32_t faults{};                    // Of the audio since the start. It only grows.
+    std::optional<hal::MonotonicTime> ready{}; // The first session with the server.
+};
+// From any task and without waiting. A few loads.
+Vitals vitals(const Shared &shared, const app::RemoteVoice &remote,
+              hal::MonotonicTime now) noexcept;
+
+// The radio comes last: after the result of the first start of the audio, good or bad. A start that
+// never ends does not keep the robot offline, so there is a limit.
+bool radio_may_start(const Shared &shared, hal::MonotonicTime since,
+                     hal::MonotonicTime now) noexcept;
 
 // The session on a network that comes and goes. The button is the only way to start a turn,
 // because there is no wake detector.
@@ -73,7 +95,7 @@ class AudioPart {
         : duplex_(duplex), clock_(clock), remote_(remote), shared_(shared), sound_(duplex, clock),
           voice_(clock, sound_, tail, recorder) {}
 
-    // Blocks for up to 1.5 s. After a failure `poll` tries again every second or so.
+    // Blocks for up to 1.5 s. After a failure `poll` tries again every 5 s.
     audio::driver::Outcome start() noexcept;
     // After each wait on the I2S port.
     void poll() noexcept;
@@ -84,6 +106,7 @@ class AudioPart {
             wait();
             voice_.poll();
         }
+        shared_.sound.store(Shared::Sound::off, std::memory_order_relaxed);
         duplex_.stop();
         voice_.poll(); // The results of what the driver gave up.
     }
@@ -91,7 +114,9 @@ class AudioPart {
 
   private:
     static constexpr hal::SampleDuration tail{16 * 200}; // As in the sim, until FW-013 measures it.
-    static constexpr std::uint64_t retry_us = 1'000'000;
+    // A start blocks for up to 1.5 s, and the session fails its calls so long. In between it needs
+    // enough time to go online.
+    static constexpr std::uint64_t retry_us = 5'000'000;
 
     audio::driver::Duplex &duplex_;
     const hal::MonotonicClock &clock_;

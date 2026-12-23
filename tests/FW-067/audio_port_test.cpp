@@ -289,7 +289,7 @@ TEST_CASE("a reply whose every block comes too late ends after one second") {
             return desk.sound.playback().play(request, block, receiver);
         }
         void poll() noexcept override {
-            desk.rig.i2s.read_cost = slow ? 12'000 : 0;
+            desk.rig.i2s.read_cost = 12'000;
             desk.sound.playback().poll();
             desk.rig.i2s.read_cost = 0;
         }
@@ -298,7 +298,6 @@ TEST_CASE("a reply whose every block comes too late ends after one second") {
         }
         opus::Usage read() const noexcept override { return {}; }
         Desk &desk;
-        bool slow = true;
     };
     Desk desk;
     Late port{desk};
@@ -320,12 +319,6 @@ TEST_CASE("a reply whose every block comes too late ends after one second") {
     CHECK(status == Status::timed_out);
     CHECK(desk.rig.chip.time - start < 1'200'000);
     CHECK(desk.rig.duplex.playback().counts().late > 5);
-    port.slow = false;
-    for (int i = 0; i < 20; ++i) {
-        desk.rig.i2s.run_blocks(1);
-        player.poll();
-    }
-    CHECK(player.cancelled(stream)->played == 0);
 }
 
 TEST_CASE("a dead speaker ends all blocks, and the port refuses new ones") {

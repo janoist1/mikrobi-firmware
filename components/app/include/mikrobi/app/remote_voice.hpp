@@ -35,8 +35,9 @@ class RemoteVoice final : public Voice {
 
     // For the audio task, after each wait: moves the voice on and carries out a waiting call.
     void serve(Voice &voice) noexcept;
-    // Calls that the audio task did not finish in time. Each of them has failed for the caller.
-    std::uint32_t timeouts() const noexcept { return timeouts_; }
+    // Calls that the audio task did not finish in time. Each of them has failed for the caller. Any
+    // task may ask.
+    std::uint32_t timeouts() const noexcept { return timeouts_.load(std::memory_order_relaxed); }
 
     bool configure(const Format &format) noexcept override;
     hal::Status poll() noexcept override;
@@ -121,7 +122,7 @@ class RemoteVoice final : public Voice {
     Block block_;
     // The caller's own.
     Seen seen_;
-    std::uint32_t timeouts_ = 0;
+    std::atomic<std::uint32_t> timeouts_{0};
     bool deaf_ = false; // A capture call was lost, so the capture is not what the caller thinks.
     // The audio task's own.
     hal::Status failure_ = hal::Status::ok; // The first one since the caller asked.
