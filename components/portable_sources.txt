@@ -41,6 +41,8 @@ components/resources/lease_owner.cpp
 components/session/limits/limits.cpp
 components/session/state/peer.cpp
 components/session/state/turn.cpp
+components/startup/health.cpp
+components/startup/startup.cpp
 components/store/record.cpp
 components/store/store.cpp
 components/ui/boot/boot.cpp

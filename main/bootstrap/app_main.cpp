@@ -1,6 +1,4 @@
 #include <array>
-#include <cinttypes>
-#include <cstdio>
 #include <cstdlib>
 #include <new>
 
@@ -34,8 +32,7 @@
 #include "mikrobi/wire/event.hpp"
 #include "mikrobi/wire/streams.hpp"
 #include "mikrobi/wss/client.hpp"
-#include "native_diagnostics.hpp"
-#include "robot.hpp"
+#include "startup/esp_machine.hpp"
 
 namespace {
 using namespace mikrobi;
@@ -51,8 +48,8 @@ void make_network(void *place, const hal::MonotonicClock &clock, host::BufferPoo
     new (place) net::HomeNetwork(clock, pool, net::built_server);
 }
 
-// Nothing starts the robot before FW-015 does. These entry points keep it and every portable source
-// in the image, which tools/build/t25s.py checks.
+// The robot does not use every portable source yet. These entry points keep them in the image,
+// which tools/build/t25s.py checks.
 bool core_linked() noexcept {
     return linked<&gate_smoke::positive, &hal::duration_us>() &&
            linked<&audio::History::push, &audio::History::read, &audio::History::wake,
@@ -86,8 +83,7 @@ bool core_linked() noexcept {
            linked<&wss::Client::start, &wss::Client::poll, &wss::Client::enqueue,
                   &wss::Client::abort, &wss::Client::stop>() &&
            linked<&net::HomeNetwork::start, &net::HomeNetwork::poll, &net::HomeNetwork::ready,
-                  &make_network>() &&
-           linked<&robot::start, &robot::stop>();
+                  &make_network>();
 }
 
 // The eyes follow the panel of the selected board, which has to suit them.
@@ -108,37 +104,39 @@ void paint(void *, std::uint16_t *pixels, std::uint16_t y, std::uint16_t rows) n
     ui::draw({pixels, image.width, y, rows}, image, ui::Face::offline);
 }
 
-// Markers for the bench until FW-007 brings its schema. Numbers only.
-void print_marker(const char *name, hal::MonotonicTime at) noexcept {
-    std::printf("marker %s %" PRIu64 " us\n", name, at.us);
+void log(const startup::Startup &start) noexcept {
+    const auto board = start.board();
+    ESP_LOGI("startup", "state %u, healthy %u", static_cast<unsigned>(start.state()),
+             start.healthy() ? 1U : 0U);
+    if (start.state() != startup::State::running) {
+        ESP_LOGE("startup", "not running: state %u, board step %u with status %u",
+                 static_cast<unsigned>(start.state()), static_cast<unsigned>(board.step),
+                 static_cast<unsigned>(board.status));
+    }
 }
 } // namespace
 
-// The main task owns the board until FW-015 starts the robot. No camera, codec or network.
+// The main task owns the board until the robot takes it over, and then only watches. All order and
+// every failure is in startup::Startup.
 extern "C" void app_main() {
     if (!core_linked()) {
         std::abort();
     }
-    diagnostics::start();
     static board::EspDriver driver{pixel_wire.size()};
     static board::Panel panel{
         driver, shape, board::jd9853_tuning, {pixel_wire.data(), pixel_wire.size()}};
     static board::BringUp bring_up{driver, panel};
+    static startup::EspMachine machine{{driver, bring_up, panel, strips}};
+    static startup::Startup start{driver, bring_up, panel, strips, machine};
 
     // Without a return from here a pixel transfer never ended. Rail and backlight are off then too.
-    const auto outcome = bring_up.start({nullptr, paint}, {strips[0].data(), strips[0].size()});
-    if (!outcome.ok()) {
-        ESP_LOGE("board", "bring-up failed in step %u with status %u",
-                 static_cast<unsigned>(outcome.step), static_cast<unsigned>(outcome.status));
-        return; // Everything is undone, with rail and backlight off. The system idles.
-    }
-    print_marker("first_display", *bring_up.markers().first_display);
-    for (bool pressed = false;; vTaskDelay(1)) {
-        bring_up.poll_button();
-        const auto &button = bring_up.markers().button;
-        if (button && !pressed) {
-            pressed = true;
-            print_marker(button->held_at_boot ? "button_held_at_boot" : "button", button->at);
+    start.run({nullptr, paint});
+    log(start);
+    for (bool healthy = false; start.poll(); vTaskDelay(pdMS_TO_TICKS(100))) {
+        if (healthy != start.healthy()) {
+            healthy = start.healthy();
+            log(start);
         }
     }
+    // Nothing runs any more, and the system idles. The USB port keeps working.
 }

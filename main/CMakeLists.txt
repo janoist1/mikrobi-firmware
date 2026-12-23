@@ -1,7 +1,7 @@
 # The host's TLS port serves both. It uses the BSD sockets and the Mbed TLS of the SDK here.
 idf_component_register(
     SRCS bootstrap/app_main.cpp board/esp_driver.cpp board/jd9853_tuning.cpp
-        audio/esp_i2s.cpp t25s/robot.cpp
+        audio/esp_i2s.cpp startup/esp_machine.cpp t25s/robot.cpp
         net/home_network.cpp net/nvs_text.cpp net/wifi_driver.cpp
         diagnostics/native_diagnostics.cpp
         ../host/platform/tcp_socket.cpp ../host/platform/tls_network.cpp

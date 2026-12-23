@@ -724,6 +724,8 @@ Show a brief thinking acknowledgement on authoritative endpoint, locally rendere
 
 **Own** `main/startup/`, `main/voice/`
 
+**Status** Reduced scope on branch `task/fw-015`: start order, failures, stop and health. Health has no input from the robot yet. Host tests pass, the target build and the robot are open, see [evidence](evidence/FW-015.md).
+
 Start pools, UI, controls, capture and wake before radio. Compose the shared voice path, health, diagnostics, self-test and local return. Add a bounded synthetic workload for FW-069 with overlapping TLS, Opus, both detectors, eyes and duplex audio.
 
 - **Accept** Both profiles ≤3.5 MiB. No shared asset writes. Simulated boot milestones and failed-health fallback pass. Keep the workload isolated from household services. No mic upload or persistent migration.

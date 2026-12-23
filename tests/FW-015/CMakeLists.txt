@@ -1,0 +1,8 @@
+get_filename_component(startup_repo "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+find_package(Threads REQUIRED)
+add_executable(startup_test main.cpp health_test.cpp startup_test.cpp)
+target_include_directories(startup_test SYSTEM PRIVATE "${startup_repo}/third_party/doctest")
+target_include_directories(startup_test PRIVATE "${startup_repo}/tests")
+target_link_libraries(startup_test PRIVATE mikrobi::startup mikrobi_board Threads::Threads)
+include("${startup_repo}/third_party/doctest/doctest.cmake")
+doctest_discover_tests(startup_test TEST_PREFIX "startup::" PROPERTIES TIMEOUT 20)

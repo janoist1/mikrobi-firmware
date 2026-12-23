@@ -1,0 +1,101 @@
+#ifndef MIKROBI_STARTUP_STARTUP_HPP
+#define MIKROBI_STARTUP_STARTUP_HPP
+
+#include <atomic>
+#include <cstdint>
+
+#include "mikrobi/board/bring_up.hpp"
+#include "mikrobi/diagnostics/recorder.hpp"
+#include "mikrobi/ports/board_clock.hpp"
+#include "mikrobi/ports/panel_display.hpp"
+#include "mikrobi/startup/health.hpp"
+#include "mikrobi/ui/boot.hpp"
+
+namespace mikrobi::startup {
+
+// What the start needs from the chip and from the tasks of the robot. It holds no order and no
+// decision.
+class Machine {
+  public:
+    virtual ~Machine() = default;
+
+    // This image ended the previous run by itself, by a crash or by `restart`.
+    virtual bool failed_before() noexcept = 0;
+    // Once. The recorder lives as long as the program.
+    virtual diag::Recorder &start_diagnostics() noexcept = 0;
+    // Takes the memory, then starts the tasks. The radio starts in here and nowhere else.
+    // False: nothing runs.
+    virtual bool start_robot() noexcept = 0;
+    // False: a part still runs, and the radio may be on.
+    virtual bool stop_robot() noexcept = 0;
+    virtual Vitals vitals() noexcept = 0;
+    // Does not return on the chip.
+    virtual void restart() noexcept = 0;
+};
+
+enum class State : std::uint8_t {
+    fresh,      // Before `run`.
+    running,    // The robot has the board.
+    held,       // The previous run failed. Dark, and nothing was started.
+    dark,       // The start failed. Rail and backlight are off, no radio.
+    error_face, // The board is up and shows the failure, but the robot did not start. No radio.
+    stopped,    // As asked. Rail and backlight are off, no radio.
+    restarting, // The robot did not stop. Rail and backlight are off, and the chip restarts.
+};
+
+// Board with visible eyes, diagnostics, robot. One attempt per boot: no failure is repeated, so
+// that nothing can loop. For one task, apart from `request_stop`. In internal RAM, because it has
+// an atomic. Nothing here writes to flash, and nothing touches the USB port.
+class Startup {
+  public:
+    Startup(board::Driver &driver, board::BringUp &bring_up, board::Panel &panel,
+            ui::StripPool &strips, Machine &machine) noexcept
+        : driver_(driver), bring_up_(bring_up), strips_(strips), machine_(machine), clock_(driver),
+          display_(panel, clock_, strips),
+          face_(display_, clock_, {panel.shape().width(), panel.shape().height()},
+                ports::PanelDisplay::pool_id, strips) {}
+    Startup(const Startup &) = delete;
+    Startup &operator=(const Startup &) = delete;
+
+    // Once. Blocks for less than a second, unless BringUp::start never returns.
+    State run(board::Painter first_picture) noexcept;
+    // Every 100 ms or so after `run`. False: there is nothing left to do.
+    bool poll() noexcept;
+    // From any task and at any time. A step that runs already ends first.
+    void request_stop() noexcept { stop_.store(true, std::memory_order_relaxed); }
+
+    State state() const noexcept { return state_; }
+    bool healthy() const noexcept { return healthy_; }
+    // The step of the board that failed, for the log.
+    board::Outcome board() const noexcept { return board_; }
+
+  private:
+    State start(board::Painter first_picture) noexcept;
+    State stop() noexcept;
+    bool show_failure() noexcept;
+    void outputs_off() noexcept;
+    void put_away() noexcept;
+    void finish(diag::Outcome outcome) noexcept;
+
+    board::Driver &driver_;
+    board::BringUp &bring_up_;
+    ui::StripPool &strips_;
+    Machine &machine_;
+    const ports::BoardClock clock_;
+    ports::PanelDisplay display_; // Only while the robot does not have the panel.
+    ui::BootDisplay face_;
+
+    std::atomic<bool> stop_{false};
+    State state_ = State::fresh;
+    board::Outcome board_{};
+    diag::Recorder *recorder_ = nullptr;
+    diag::Attempt boot_{};
+    Health health_{};
+    bool healthy_ = false;
+    bool ready_ = false;    // Marked.
+    bool finished_ = false; // The boot, in the report.
+};
+
+} // namespace mikrobi::startup
+
+#endif
