@@ -620,6 +620,8 @@ Wrap FW-050 and FW-045 with one manifest-driven session command under the [flash
 
 **Own** `components/audio/driver/`
 
+**Status** Implemented in W2, see [evidence](evidence/FW-011.md). Open: the hosted target build.
+
 Adapt ES8388 setup and implement bounded RX/TX notifications, physical slot extraction, sample timestamps, TX occupancy and actual transfer checks.
 
 - **Accept** Each 240-frame descriptor maps to 10 ms. Failed or short I/O increments distinct counters and never counts as success. Zero steady callback allocation in driver tests. FW-016 and FW-041 check physical loss.
