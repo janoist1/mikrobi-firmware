@@ -16,7 +16,7 @@ from dependencies import load, validate_actions, validate_artifacts, validate_in
 from host_tests import check_runtime, verify_inventory, verify_results
 from inventory import ROOT, Source, classify, size_check, source_kind
 from source import (
-    WARNING_FLAGS, Compile, allowed_headers, check_flags, check_pragma, check_suppressions, check_vendor, directives,
+    WARNING_FLAGS, Compile, allowed_headers, check_flags, check_pragma, check_suppressions, check_vendor, directives, host_vendor,
     header_profile, include_search, portable_include, reconcile, run_each,
     validate_deps,
 )
@@ -199,6 +199,15 @@ class GatePolicyTest(unittest.TestCase):
                             "portable", "host-release")
         with self.assertRaisesRegex(ValueError, "expected -std=c11"):
             check_flags(Compile(ROOT / "fixture.c", ROOT, flags), "portable", "host-release")
+
+    def test_a_vendor_for_the_target_only_stays_out_of_the_host(self):
+        both, target = Path("third_party/both/a.c"), Path("third_party/chip/src/b.c")
+        policy = {"vendor": {"both": {"notice": "third_party/both/LICENSE"},
+                             "chip": {"notice": "third_party/chip/LICENSE", "platform": "target"}}}
+        self.assertEqual(host_vendor({both, target}, policy), {both})
+        policy["vendor"]["chip"]["platform"] = "none"
+        with self.assertRaisesRegex(ValueError, "vendor platform"):
+            host_vendor({both, target}, policy)
 
     def test_vendor_system_paths_and_owning_target_header_profiles(self):
         flags = ["clang++", *sorted(WARNING_FLAGS), "-DNDEBUG", "-std=c++17"]

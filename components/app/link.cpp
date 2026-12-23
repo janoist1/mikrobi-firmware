@@ -596,8 +596,4 @@ bool Link::wake(session::Detector source, bool greeting) noexcept {
     return offer({session::Wake{turn_.tag(), source, greeting}, voice_.heard()});
 }
 
-bool Link::detected(session::Detector source, std::uint64_t mark) noexcept {
-    return offer({session::Wake{turn_.tag(), source, false}, mark, true});
-}
-
 } // namespace mikrobi::app

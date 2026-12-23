@@ -136,14 +136,15 @@ class ProvenanceTest(unittest.TestCase):
         self.assertEqual(entry["host_use"], "hold")
         self.assertFalse(entry["verified"])
 
-    def test_host_vendors_match_allowed_ledger_entries(self):
+    def test_vendors_match_allowed_ledger_entries(self):
         entries = {entry["id"]: entry for entry in self.entries}
         vendors = load_toml("docs/quality/host.toml")["vendor"]
         for vendor, policy in vendors.items():
             with self.subTest(vendor=vendor):
-                self.assertIn(vendor, entries, "Host vendor is missing from the ledger")
+                self.assertIn(vendor, entries, "Vendor is missing from the ledger")
                 entry = entries[vendor]
-                self.assertEqual(entry["host_use"], "allowed")
+                use = "target_use" if policy.get("platform") == "target" else "host_use"
+                self.assertEqual(entry[use], "allowed")
                 self.assertEqual(entry["disposition"], "use")
                 self.assertEqual(entry["version"], policy["version"])
                 self.assertEqual(entry["license"], policy["license"])

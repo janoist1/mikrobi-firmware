@@ -234,6 +234,16 @@ def check_profile(compiled, preset):
         raise ValueError(f"{name}: wrong NDEBUG state for {preset}")
 
 
+def host_vendor(vendor, policy):
+    """Without the vendors that say platform = "target". Only tools/build/t25s.py compiles those."""
+    platforms = {name: entry.get("platform", "all") for name, entry in policy["vendor"].items()}
+    if not set(platforms.values()) <= {"all", "target"}:
+        raise ValueError("invalid vendor platform")
+    target = {Path(entry["notice"]).parent for name, entry in policy["vendor"].items()
+              if platforms[name] == "target"}
+    return {path for path in vendor if not any(path.is_relative_to(tree) for tree in target)}
+
+
 def check_vendor(graph, vendor, authored, compiler, preset):
     """Audit what the build graph compiles besides authored code, which the lint database hides."""
     entries = [entry for entry in graph if Path(entry["file"]).suffix.lower() in TUS
@@ -446,9 +456,9 @@ def run_each(commands):
 
 def analysis(database, preset):
     policy = host_policy()
-    vendor = vendor_files(policy=policy)
+    vendor = host_vendor(vendor_files(policy=policy), policy)
     system_dirs = {ROOT / parent for path in vendor for parent in path.parents if len(parent.parts) > 1}
-    sources = inventory(vendor=vendor)
+    sources = inventory(vendor=vendor_files(policy=policy))
     expected = expected_sources(sources)
     database = database.resolve()
     compiled = reconcile(json.loads(database.read_text()), expected)

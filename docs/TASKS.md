@@ -652,6 +652,8 @@ Adapt ES8388 setup and implement bounded RX/TX notifications, physical slot extr
 
 **Own** `components/wake/`, `assets/wake/manifests/`
 
+**Status** Reduced scope on branch `task/fw-013`: detector, wake turn, target engine and a build without models. Host tests and the target build pass, the robot is open, see [evidence](evidence/FW-013.md).
+
 Bind the approved int8 models to the HAL and add cleared portable inference to the host golden tests where licensed, share features and reset thresholds and history correctly. Use declared approved asset inputs. FW-048 owns deterministic release packaging.
 
 - **Accept** Both phrases produce distinct events. No detection from stale playback features. Record actual arena, cadence and held-out false accept/reject counts. FW-044 classifies available legacy evidence. FW-057 verifies native dispatch and core load.

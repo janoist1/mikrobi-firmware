@@ -150,3 +150,41 @@ digest_list = "third_party/opus/SHA256SUMS"
 [vendor.libopus.files]
 "third_party/opus/COPYING" = "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551"
 "third_party/opus/SHA256SUMS" = "3e7a97773588e662681f48c23af062c312d26d5cd988f78ab3d68680b8486fa5"
+
+# The wake detector, for the T25S only: the files that its image links, unmodified. The host compiles
+# none of them, because the ledger clears them for the target.
+[vendor.esp-nn]
+version = "1.6.0"
+url = "https://github.com/espressif/esp-nn/tree/9f16d67ff3fd238976f39904f8afcd8f6a1f43f6"
+license = "Apache-2.0"
+notice = "third_party/esp-nn/LICENSE"
+task = "FW-013"
+platform = "target"
+digest_list = "third_party/esp-nn/SHA256SUMS"
+[vendor.esp-nn.files]
+"third_party/esp-nn/LICENSE" = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+"third_party/esp-nn/SHA256SUMS" = "c008ccf9079e35808562d2e103345898e5d5fc7aa67de1422ead53ee729b4124"
+
+[vendor.esp-tflite-micro]
+version = "1.4.4"
+url = "https://github.com/espressif/esp-tflite-micro/tree/131773e66a9860ae88a32bde952676af4615f338"
+license = "Apache-2.0 AND BSD-3-Clause"
+notice = "third_party/esp-tflite-micro/LICENSE"
+task = "FW-013"
+platform = "target"
+digest_list = "third_party/esp-tflite-micro/SHA256SUMS"
+[vendor.esp-tflite-micro.files]
+"third_party/esp-tflite-micro/LICENSE" = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+"third_party/esp-tflite-micro/SHA256SUMS" = "d289463d15d218d27148b2c71b69e3cf16b1d7ec9389b065862b7819cd8650bd"
+
+[vendor.esp-micro-speech-features]
+version = "1.2.0"
+url = "https://github.com/kahrendt/ESPMicroSpeechFeatures/tree/351c4c69530f5a802da5433581c4863afadf0a00"
+license = "Apache-2.0 AND BSD-3-Clause"
+notice = "third_party/micro-speech-features/LICENSE"
+task = "FW-013"
+platform = "target"
+digest_list = "third_party/micro-speech-features/SHA256SUMS"
+[vendor.esp-micro-speech-features.files]
+"third_party/micro-speech-features/LICENSE" = "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+"third_party/micro-speech-features/SHA256SUMS" = "8407462fd10a26d049ac22688124fbf8ca018cb7152e9e725e9f0142966e7a99"

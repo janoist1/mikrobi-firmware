@@ -791,7 +791,7 @@
   "host-tsan": [],
   "host-release": [],
   "python": {
-    "minimum": 145,
+    "minimum": 150,
     "suites": [
       "test_gate_policy.GatePolicyTest",
       "test_hosted.HostedTest",
@@ -807,7 +807,8 @@
       "test_flash.FlashTest",
       "test_flash_recovery.RecoveryTest",
       "test_flash_recovery.EsptoolTest",
-      "test_server.ServerTest"
+      "test_server.ServerTest",
+      "test_wake_models.WakeModelsTest"
     ]
   }
 }

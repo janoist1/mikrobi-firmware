@@ -36,9 +36,11 @@ if(CONFIG_STDATOMIC_S32C1I_SPIRAM_WORKAROUND)
     target_compile_definitions(resources PUBLIC MIKROBI_SDK_ATOMICS)
 endif()
 get_property(components GLOBAL PROPERTY mikrobi_components)
+add_subdirectory(wake)
 # For the link order only: the SDK's C++ runtime and atomics come after the core that uses them.
 foreach(component IN LISTS components)
     target_link_libraries(${component} INTERFACE $<LINK_ONLY:idf::cxx> $<LINK_ONLY:idf::esp_libc>)
 endforeach()
 idf_component_get_property(main_library main COMPONENT_LIB)
-target_link_libraries(${main_library} PRIVATE ${components} mikrobi_board)
+target_link_libraries(${main_library} PRIVATE ${components} mikrobi_board
+    wake_tflm wake_front_end)

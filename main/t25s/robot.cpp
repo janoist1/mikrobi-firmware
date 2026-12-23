@@ -6,10 +6,13 @@
 #include "mikrobi/net/built_server.hpp"
 #include "mikrobi/ports/board_clock.hpp"
 #include "mikrobi/ports/robot.hpp"
+#include "wake/tflm_engine.hpp"
 
+#include <algorithm>
 #include <cinttypes>
 #include <memory>
 #include <new>
+#include <optional>
 
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
@@ -42,6 +45,10 @@ constexpr Plan audio_plan{"audio", 1, 17, 28 * 1024};
 // TLS handshake computes in here, and so do the restart of the radio and the read of NVS, which
 // needs an internal stack. The compiler's frames give no bound for Mbed TLS.
 constexpr Plan session_plan{"session", 0, 7, 16 * 1024};
+// The wake phrases, if there are models. Never next to Opus, because the detector gets nothing
+// while the robot listens or speaks. The queue covers 160 ms, and a late detector only starts
+// afresh.
+constexpr Plan wake_plan{"wake", 1, 5, 8 * 1024};
 // Button and eyes. Everything else may delay a picture.
 constexpr Plan front_plan{"front", 1, 2, 6 * 1024};
 
@@ -77,6 +84,7 @@ template <const Plan &plan> struct Task {
 };
 Task<audio_plan> audio_task;
 Task<session_plan> session_task;
+Task<wake_plan> wake_task;
 Task<front_plan> front_task;
 
 // The I2S port waits for a notification of the audio task, so a ring is one more of them.
@@ -121,9 +129,12 @@ struct Parts {
     TaskBells bells;
     app::RemoteVoice remote;
     ports::Shared shared;
+    std::optional<wake::Queue> ears; // Its store is in PSRAM.
     // Of one task each, large, and in PSRAM.
     void *audio_place = nullptr;
     void *session_place = nullptr;
+    void *engine_place = nullptr;
+    void *phrases_place = nullptr;
 };
 alignas(Parts) std::byte parts_place[sizeof(Parts)];
 Parts *parts = nullptr;
@@ -135,8 +146,9 @@ template <typename Part> void *psram_for() noexcept {
 
 void run_audio(void *) {
     auto &robot = *parts;
-    auto &audio = *new (robot.audio_place) ports::AudioPart(robot.duplex, robot.clock, robot.remote,
-                                                            robot.shared, &robot.recorder);
+    auto &audio = *new (robot.audio_place)
+                      ports::AudioPart(robot.duplex, robot.clock, robot.remote, robot.shared,
+                                       &robot.recorder, robot.ears ? &*robot.ears : nullptr);
     robot.codec.attenuate(volume); // The start writes it again and checks it.
     audio.start();                 // The session reports a failure and shows it.
     const auto wait = [&robot] { robot.i2s.wait(10'000); };
@@ -222,6 +234,76 @@ void run_session(void *) {
     session_task.end();
 }
 
+unsigned thousandths(float value) noexcept { return static_cast<unsigned>(value * 1000); }
+
+// Numbers only, for the owner who tunes the cutoffs.
+void log_wake(ports::WakePart &phrases, unsigned models) noexcept {
+    for (unsigned model = 0; model < models; ++model) {
+        const auto stats = phrases.detector().take_stats(model);
+        ESP_LOGI(
+            tag,
+            "wake model %u: %" PRIu32 " runs, %" PRIu32 " failed, average %" PRIu32
+            " us, longest %" PRIu32 " us, best score 0.%03u",
+            model, stats.runs, stats.failures,
+            static_cast<std::uint32_t>(stats.total_us / std::max<std::uint32_t>(stats.runs, 1)),
+            stats.max_us, std::min(thousandths(stats.peak), 999U));
+    }
+    ESP_LOGI(tag, "wake: %" PRIu32 " blocks dropped, %" PRIu32 " fresh starts, %u B of stack left",
+             parts->ears->dropped(), phrases.detector().restarts(),
+             static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+}
+
+void run_wake(void *) {
+    auto &robot = *parts;
+    auto &engine = *new (robot.engine_place) wake::TflmEngine;
+    if (!engine.start(wake::table)) {
+        ESP_LOGE(tag, "the wake models do not start, only the button works");
+        wake_task.end(); // The queue stays full, which costs the audio task a count.
+    }
+    wake::Rules rules{};
+    for (unsigned model = 0; model < wake::table.count; ++model) {
+        rules[model] = wake::table.models[model].rule;
+        ESP_LOGI(tag, "wake model %u uses %u B of its arena", model,
+                 static_cast<unsigned>(engine.arena_used(model)));
+    }
+    auto &phrases = *new (robot.phrases_place)
+                        ports::WakePart(engine, rules, *robot.ears, robot.clock, robot.shared);
+    constexpr std::uint64_t minute_us = 60'000'000;
+    auto next = robot.clock.now().us + minute_us;
+    while (!wake_task.stopping) {
+        if (const auto hit = phrases.poll()) {
+            ESP_LOGI(tag, "wake heard: model %u, score 0.%03u", static_cast<unsigned>(hit->model),
+                     std::min(thousandths(hit->score), 999U));
+        }
+        if (robot.clock.now().us >= next) {
+            next += minute_us;
+            log_wake(phrases, wake::table.count);
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    wake_task.end();
+}
+
+// False without models or without memory. Then the robot works with the button only.
+bool prepare_wake() noexcept {
+    if (wake::table.count == 0) {
+        ESP_LOGW(tag, "no wake model in this image, only the button works");
+        return false;
+    }
+    void *const store = psram_for<wake::Queue::Store>();
+    parts->engine_place = psram_for<wake::TflmEngine>();
+    parts->phrases_place = psram_for<ports::WakePart>();
+    if (store == nullptr || parts->engine_place == nullptr || parts->phrases_place == nullptr) {
+        heap_caps_free(store);
+        heap_caps_free(parts->engine_place);
+        heap_caps_free(parts->phrases_place);
+        ESP_LOGE(tag, "no memory for the wake models, only the button works");
+        return false;
+    }
+    parts->ears.emplace(*new (store) wake::Queue::Store);
+    return true;
+}
+
 void run_front(void *) {
     auto &robot = *parts;
     static ports::FrontPart front{robot.board_.bring_up, robot.board_.panel, robot.clock,
@@ -251,7 +333,11 @@ bool start(const Board &board, diag::Recorder &recorder) noexcept {
     parts->audio_place = audio;
     parts->session_place = session;
     parts->bells.start();
+    const bool listens = prepare_wake();
     audio_task.start(run_audio); // First, because the session rings it.
+    if (listens) {
+        wake_task.start(run_wake);
+    }
     front_task.start(run_front);
     session_task.start(run_session);
     return true;
@@ -267,8 +353,9 @@ bool stop() noexcept {
     // The session last speaks through the audio task, so that one follows it.
     const bool session = session_task.stop(6000);
     const bool audio = audio_task.stop(4000);
+    const bool wake = !parts->ears || wake_task.stop(1000);
     const bool front = front_task.stop(1000);
-    return session && audio && front;
+    return session && audio && wake && front;
 }
 
 } // namespace mikrobi::robot

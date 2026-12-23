@@ -76,7 +76,9 @@ class Link final : private wss::Session, private session::Speaker {
     // An injected wake. It never comes from a detector, whatever source the scenario names.
     bool wake(session::Detector source, bool greeting) noexcept;
     // A detector heard its phrase. The upload starts at `mark` on the capture clock.
-    bool detected(session::Detector source, std::uint64_t mark) noexcept;
+    bool detected(session::Detector source, std::uint64_t mark) noexcept {
+        return offer({session::Wake{turn_.tag(), source, false}, mark, true});
+    }
 
     bool online() const noexcept { return turn_.state().online; }
     bool denied() const noexcept { return client_.state() == wss::State::denied; }
