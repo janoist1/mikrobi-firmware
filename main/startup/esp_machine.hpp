@@ -11,7 +11,7 @@ class EspMachine final : public Machine {
   public:
     explicit EspMachine(const robot::Board &board) noexcept : board_(board) {}
 
-    bool failed_before() noexcept override;
+    Reset reset_reason() noexcept override;
     diag::Recorder &start_diagnostics() noexcept override;
     bool start_robot() noexcept override;
     bool stop_robot() noexcept override { return robot::stop(); }

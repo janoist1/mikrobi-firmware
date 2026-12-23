@@ -2,29 +2,25 @@
 
 #include "diagnostics/native_diagnostics.hpp"
 
-#include "esp_log.h"
 #include "esp_system.h"
+#include "esp_wifi.h"
 
 namespace mikrobi::startup {
 
-// A trial that nobody confirmed returns to the old release at any reset. So after one of these, the
-// bootloader did not do that. The flash tool starts the app with the RTC watchdog, which is
-// ESP_RST_WDT, and the USB port has a reason of its own. Both are an ordinary start.
-bool EspMachine::failed_before() noexcept {
-    const auto reason = esp_reset_reason();
-    switch (reason) {
-    case ESP_RST_PANIC:
-    case ESP_RST_INT_WDT:
-    case ESP_RST_TASK_WDT:
-    case ESP_RST_BROWNOUT:
-    case ESP_RST_CPU_LOCKUP:
-    case ESP_RST_SW: // Only `restart` does that here.
-        ESP_LOGE("startup", "held after reset reason %u", static_cast<unsigned>(reason));
-        return true;
-    default:
-        return false;
-    }
+namespace {
+constexpr bool same(Reset reason, esp_reset_reason_t sdk) {
+    return static_cast<int>(reason) == static_cast<int>(sdk);
 }
+// The SDK numbers them without gaps, so the ones between these agree as well.
+static_assert(same(Reset::unknown, ESP_RST_UNKNOWN) && same(Reset::power_on, ESP_RST_POWERON) &&
+              same(Reset::software, ESP_RST_SW) && same(Reset::panic, ESP_RST_PANIC) &&
+              same(Reset::interrupt_watchdog, ESP_RST_INT_WDT) &&
+              same(Reset::task_watchdog, ESP_RST_TASK_WDT) &&
+              same(Reset::other_watchdog, ESP_RST_WDT) && same(Reset::brownout, ESP_RST_BROWNOUT) &&
+              same(Reset::usb, ESP_RST_USB) && same(Reset::cpu_lockup, ESP_RST_CPU_LOCKUP));
+} // namespace
+
+Reset EspMachine::reset_reason() noexcept { return static_cast<Reset>(esp_reset_reason()); }
 
 diag::Recorder &EspMachine::start_diagnostics() noexcept {
     recorder_ = &diagnostics::start();
@@ -33,6 +29,11 @@ diag::Recorder &EspMachine::start_diagnostics() noexcept {
 
 bool EspMachine::start_robot() noexcept { return robot::start(board_, *recorder_); }
 
-void EspMachine::restart() noexcept { esp_restart(); }
+// The SDK stops Wi-Fi in a shutdown handler, which waits without a limit for a lock that the
+// hanging task may hold. The reset ends the radio anyway.
+void EspMachine::restart() noexcept {
+    esp_unregister_shutdown_handler(reinterpret_cast<shutdown_handler_t>(esp_wifi_stop));
+    esp_restart();
+}
 
 } // namespace mikrobi::startup

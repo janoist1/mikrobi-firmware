@@ -672,6 +672,7 @@
     "startup::a fault or a break in the sound starts the stable time again",
     "startup::a normal start shows the eyes, then starts diagnostics and the robot last",
     "startup::every failure of the board ends dark, without a robot and without a second try",
+    "startup::only a reset by the image itself holds the next start",
     "startup::after a failed run nothing starts and everything is dark",
     "startup::a robot that does not start leaves an error face",
     "startup::an error face that cannot be shown ends dark",

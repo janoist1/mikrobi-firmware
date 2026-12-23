@@ -9,6 +9,20 @@ constexpr std::uint32_t face_limit_us = 500'000; // It takes about 0.1 s.
 constexpr std::uint32_t face_poll_us = 1000;
 } // namespace
 
+bool failed(Reset reason) noexcept {
+    switch (reason) {
+    case Reset::software: // Only Machine::restart does that.
+    case Reset::panic:
+    case Reset::interrupt_watchdog:
+    case Reset::task_watchdog:
+    case Reset::brownout:
+    case Reset::cpu_lockup:
+        return true;
+    default:
+        return false;
+    }
+}
+
 State Startup::run(board::Painter first_picture) noexcept {
     MIKROBI_REQUIRE(state_ == State::fresh);
     state_ = start(first_picture);
@@ -17,9 +31,10 @@ State Startup::run(board::Painter first_picture) noexcept {
 
 State Startup::start(board::Painter first_picture) noexcept {
     const auto entry = clock_.now();
-    // Before anything that could have been the reason. Without the return of the bootloader to the
-    // old release, this is what breaks a crash loop.
-    if (machine_.failed_before()) {
+    // Before anything that could have been the reason. If the bootloader does not return to the old
+    // release, this ends the loop of every crash that `failed` can tell.
+    reset_ = machine_.reset_reason();
+    if (failed(reset_)) {
         outputs_off();
         return State::held;
     }

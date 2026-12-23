@@ -17,9 +17,9 @@ using Log = std::vector<std::string>;
 struct FakeMachine final : startup::Machine {
     explicit FakeMachine(Spy &board) : spy(board) {}
 
-    bool failed_before() noexcept override {
+    startup::Reset reset_reason() noexcept override {
         call("ask");
-        return failed;
+        return reset;
     }
     diag::Recorder &start_diagnostics() noexcept override {
         call("diagnostics");
@@ -27,6 +27,7 @@ struct FakeMachine final : startup::Machine {
     }
     bool start_robot() noexcept override {
         call("robot");
+        robot_at = spy.time;
         return starts;
     }
     bool stop_robot() noexcept override {
@@ -44,8 +45,10 @@ struct FakeMachine final : startup::Machine {
     }
 
     Spy &spy;
-    bool failed = false, starts = true, stops = true;
+    startup::Reset reset = startup::Reset::power_on;
+    bool starts = true, stops = true;
     startup::Vitals now;
+    std::uint64_t robot_at = 0;
     std::function<void(const std::string &)> during;
     diag::Slots slots{};
     diag::Recorder recorder{&slots};
@@ -150,9 +153,32 @@ TEST_CASE("every failure of the board ends dark, without a robot and without a s
     }
 }
 
+TEST_CASE("only a reset by the image itself holds the next start") {
+    using startup::Reset;
+    const std::vector<Reset> own{Reset::software,      Reset::panic,    Reset::interrupt_watchdog,
+                                 Reset::task_watchdog, Reset::brownout, Reset::cpu_lockup};
+    // The flash tool starts the app with other_watchdog.
+    const std::vector<Reset> ordinary{
+        Reset::unknown,    Reset::power_on,    Reset::external, Reset::other_watchdog,
+        Reset::deep_sleep, Reset::sdio,        Reset::usb,      Reset::jtag,
+        Reset::efuse,      Reset::power_glitch};
+    CHECK(own.size() + ordinary.size() == static_cast<std::size_t>(Reset::cpu_lockup) + 1);
+    const auto check = [](const std::vector<Reset> &reasons, State expected) {
+        for (const auto reason : reasons) {
+            CAPTURE(static_cast<int>(reason));
+            Rig rig;
+            rig.machine.reset = reason;
+            CHECK(rig.run() == expected);
+            CHECK(rig.start.reset() == reason);
+        }
+    };
+    check(own, State::held);
+    check(ordinary, State::running);
+}
+
 TEST_CASE("after a failed run nothing starts and everything is dark") {
     Rig rig;
-    rig.machine.failed = true;
+    rig.machine.reset = startup::Reset::panic;
     CHECK(rig.run() == State::held);
     CHECK(rig.spy.log == Log{"ask", "light 0", "rail off"});
     CHECK_FALSE(rig.start.poll());
@@ -173,6 +199,10 @@ TEST_CASE("a robot that does not start leaves an error face") {
     CHECK_FALSE(rig.has("restart"));
     CHECK(rig.boot().outcome == diag::Outcome::failed);
 
+    // Nobody runs who could have said this.
+    rig.machine.now.audio = true;
+    CHECK(rig.start.poll());
+    rig.spy.time += startup::Health::stable_us;
     CHECK(rig.start.poll());
     CHECK_FALSE(rig.start.healthy());
     rig.start.request_stop();
@@ -196,6 +226,7 @@ TEST_CASE("an error face that cannot be shown ends dark") {
         rig.machine.during = [&](const std::string &name) { rig.spy.stuck = name == "robot"; };
     }
     CHECK(rig.run() == State::dark);
+    CHECK(rig.spy.time - rig.machine.robot_at <= 510'000);
     CHECK(rig.dark());
     CHECK_FALSE(rig.has("close panel")); // It could block for good.
     CHECK_FALSE(rig.start.poll());
@@ -291,12 +322,20 @@ TEST_CASE("health needs no server, ends the boot once and changes nothing else")
     CHECK_FALSE(rig.start.healthy());
     CHECK(rig.start.state() == State::running);
     CHECK(rig.spy.log.size() == calls);
-    CHECK(rig.boot().outcome == diag::Outcome::ok);
-
     rig.spy.time += startup::Health::stable_us;
     rig.start.poll();
     REQUIRE(rig.start.healthy());
     rig.start.request_stop();
     rig.start.poll();
     CHECK_FALSE(rig.start.healthy());
+
+    // Neither the fault nor the stop changes the first result.
+    std::vector<diag::Entry> ends;
+    for (diag::Entry entry; rig.machine.recorder.take(entry);) {
+        if (entry.kind == diag::Entry::Kind::finish) {
+            ends.push_back(entry);
+        }
+    }
+    REQUIRE(ends.size() == 1);
+    CHECK(ends[0].what == static_cast<std::uint8_t>(diag::Outcome::ok));
 }

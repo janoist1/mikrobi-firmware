@@ -109,9 +109,9 @@ void log(const startup::Startup &start) noexcept {
     ESP_LOGI("startup", "state %u, healthy %u", static_cast<unsigned>(start.state()),
              start.healthy() ? 1U : 0U);
     if (start.state() != startup::State::running) {
-        ESP_LOGE("startup", "not running: state %u, board step %u with status %u",
-                 static_cast<unsigned>(start.state()), static_cast<unsigned>(board.step),
-                 static_cast<unsigned>(board.status));
+        ESP_LOGE("startup", "not running: state %u, reset %u, board step %u with status %u",
+                 static_cast<unsigned>(start.state()), static_cast<unsigned>(start.reset()),
+                 static_cast<unsigned>(board.step), static_cast<unsigned>(board.status));
     }
 }
 } // namespace
