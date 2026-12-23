@@ -35,6 +35,8 @@ void draw_mark(Strip strip, Face face, int cx, int mark, int unit) noexcept {
     }
 }
 
+} // namespace
+
 // Center a square motif, with the bottom quarter reserved for the status mark.
 void draw(Strip strip, Geometry size, Face face) noexcept {
     const int unit = std::min(size.width, size.height) / 16;
@@ -66,7 +68,6 @@ void draw(Strip strip, Geometry size, Face face) noexcept {
     }
     draw_mark(strip, face, cx, mark, unit);
 }
-} // namespace
 
 std::size_t BootDisplay::in_flight() const noexcept {
     return static_cast<std::size_t>(std::count_if(

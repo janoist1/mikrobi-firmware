@@ -1,0 +1,7 @@
+get_filename_component(board_repo "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+find_package(Threads REQUIRED)
+add_executable(board_test main.cpp bring_up_test.cpp button_test.cpp i2c_test.cpp panel_test.cpp)
+target_include_directories(board_test SYSTEM PRIVATE "${board_repo}/third_party/doctest")
+target_link_libraries(board_test PRIVATE mikrobi::board mikrobi::ui_boot mikrobi_board Threads::Threads)
+include("${board_repo}/third_party/doctest/doctest.cmake")
+doctest_discover_tests(board_test TEST_PREFIX "board::" PROPERTIES TIMEOUT 20)

@@ -1,5 +1,9 @@
 components/audio/history/history.cpp
 components/audio/playout/playout.cpp
+components/board/bring_up.cpp
+components/board/button.cpp
+components/board/i2c_bus.cpp
+components/board/panel.cpp
 components/diagnostics/command.cpp
 components/diagnostics/journal.cpp
 components/diagnostics/recorder.cpp

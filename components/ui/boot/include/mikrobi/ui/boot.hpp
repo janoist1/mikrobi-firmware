@@ -19,6 +19,10 @@ struct Geometry {
     std::uint16_t height;
 };
 
+struct Strip;
+// Draw the rows of one strip of a face. At least 16 pixels per axis.
+void draw(Strip strip, Geometry size, Face face) noexcept;
+
 // Two 4 KiB slots, compatible with the storage of a reserved FW-006 RGB565 pool.
 // The second can serve a new generation while a retired transfer drains.
 using StripSlot = std::array<std::uint16_t, 2048>;
