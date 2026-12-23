@@ -144,19 +144,22 @@ TEST_CASE("a notice that comes twice is no round of the ring") {
 }
 
 TEST_CASE("a lost round counts in full although the interrupt before it was late") {
-    Rig rig;
-    rig.i2s.delay = 9'000; // The clock of the ring starts late too.
-    REQUIRE(rig.start());
-    bool right = true;
-    rig.i2s.run_blocks(1);
-    const auto before = drain(rig, right).back();
-    rig.i2s.delay = 0;
-    rig.i2s.hidden = 5;
-    rig.i2s.run_blocks(6);
-    const auto got = drain(rig, right);
-    REQUIRE(got.size() == 1);
-    CHECK(got[0].first.value == before.first.value + 6 * 240);
-    CHECK(right);
+    for (const unsigned lost : {5U, 6U, 7U, 12U}) {
+        CAPTURE(lost);
+        Rig rig;
+        rig.i2s.delay = 9'000; // The clock of the ring starts late too.
+        REQUIRE(rig.start());
+        bool right = true;
+        rig.i2s.run_blocks(1);
+        const auto before = drain(rig, right).back();
+        rig.i2s.delay = 0;
+        rig.i2s.hidden = lost;
+        rig.i2s.run_blocks(lost + 1);
+        const auto got = drain(rig, right);
+        REQUIRE(got.size() == 1);
+        CHECK(got[0].first.value == before.first.value + (lost + 1) * 240);
+        CHECK(right);
+    }
 }
 
 TEST_CASE("a late interrupt hardly moves the time of a sample") {

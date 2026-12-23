@@ -92,6 +92,7 @@ void Duplex::fade() noexcept {
     const hal::Deadline deadline{{i2s_.now().us + ramp_us}};
     for (auto now = i2s_.now(); !deadline.expired(now); now = i2s_.now()) {
         i2s_.wait(static_cast<std::uint32_t>(deadline.at.us - now.us));
+        playback_.update(sent_); // Clears what a lost notice left in the ring.
     }
 }
 

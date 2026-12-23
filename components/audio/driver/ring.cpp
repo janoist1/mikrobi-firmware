@@ -70,8 +70,8 @@ Ring::Result Ring::advance(const Notice &notice) noexcept {
     auto expected = end_.us + (skipped_ + 1) * block_us;
     if (notice.at.us > expected) {
         // The SDK reports the latest finished descriptor, so the notice is less than one block
-        // late. Everything above that is whole rounds.
-        const auto rounds = (notice.at.us - expected + block_us / 2) / round_us;
+        // late. The end of the last one may be as late. Everything above that is whole rounds.
+        const auto rounds = (notice.at.us - expected + block_us) / round_us;
         skipped_ += rounds * ring_blocks;
         expected += rounds * round_us;
     }
