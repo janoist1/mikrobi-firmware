@@ -1,5 +1,5 @@
-#ifndef MIKROBI_HOST_APP_LINK_HPP
-#define MIKROBI_HOST_APP_LINK_HPP
+#ifndef MIKROBI_APP_LINK_HPP
+#define MIKROBI_APP_LINK_HPP
 
 #include <cstdint>
 #include <deque>
@@ -8,9 +8,10 @@
 #include <string>
 #include <variant>
 
-#include "events.hpp"
-#include "line.hpp"
-#include "media.hpp"
+#include "mikrobi/app/events.hpp"
+#include "mikrobi/app/line.hpp"
+#include "mikrobi/app/marker.hpp"
+#include "mikrobi/app/voice.hpp"
 #include "mikrobi/session/limits.hpp"
 #include "mikrobi/wss/client.hpp"
 
@@ -30,6 +31,7 @@ class Link final : private wss::Session, private session::Speaker {
     struct Config {
         hal::TlsEndpoint endpoint;
         std::string bearer;
+        std::string board = "sim";
         std::string build = "sim";
         wire::Durations up_ms{{20, 60}, 2};
         wire::Durations down_ms{{20, 60}, 2};
@@ -43,10 +45,11 @@ class Link final : private wss::Session, private session::Speaker {
     struct Ports {
         hal::Network &network;
         const hal::MonotonicClock &clock;
-        Media &media;
+        Voice &voice;
         Observer &observer;
         wss::Slot tx;
         wss::Slot rx;
+        diag::Recorder *recorder = nullptr;
     };
     Link(const Ports &ports, Config config, Random random);
     ~Link() override = default;
@@ -56,6 +59,10 @@ class Link final : private wss::Session, private session::Speaker {
     // Cancel a live turn, say goodbye and close. Poll until closed.
     void stop() noexcept;
     bool closed() const noexcept;
+    // Instead of start, for a network that comes and goes. The number names one state of the way to
+    // the server, zero for none. Without a way the session ends at once, because nobody would hear
+    // a goodbye. Every other change starts over, also after a denial, and offers the session again.
+    void follow(std::uint32_t way) noexcept;
     // Lose the connection on purpose. The client reconnects on its own.
     // Like the intents below: false if it had no effect.
     bool drop() noexcept;
@@ -122,6 +129,7 @@ class Link final : private wss::Session, private session::Speaker {
               std::int64_t value = 0) noexcept;
     wss::Decision negotiate(bool binary, wss::Bytes bytes) noexcept;
     wss::Decision confirm(const wire::Event &event, const wire::Ack &ack) noexcept;
+    wire::Context context() const noexcept { return {config_.board, sid_, &caps_}; }
     static wss::Decision terminal(const wire::Event &event) noexcept;
     static wss::Decision refuse(std::uint32_t code, bool profile = false) noexcept;
     void control(wss::Bytes bytes, std::uint64_t at) noexcept;
@@ -142,6 +150,8 @@ class Link final : private wss::Session, private session::Speaker {
     void apply_reply(const session::Action &action, const wire::Event *event) noexcept;
     void apply_control(const session::Action &action) noexcept;
     void ended() noexcept;
+    void mark(diag::Event event) noexcept { marker_.mark(event, clock_.now()); }
+    void begin_marks(diag::Origin origin) noexcept;
     void abort_turn(session::Cause cause, std::uint64_t detected_us) noexcept;
 
     void send(wss::Kind kind, const wire::Event &event) noexcept;
@@ -159,8 +169,9 @@ class Link final : private wss::Session, private session::Speaker {
     bool writable() const noexcept;
 
     const hal::MonotonicClock &clock_;
-    Media &media_;
+    Voice &voice_;
     Observer &observer_;
+    Marker marker_;
     const Config config_;
     const Random random_;
     Line line_;
@@ -204,6 +215,8 @@ class Link final : private wss::Session, private session::Speaker {
     std::uint32_t sounded_ = 0;   // The last reply stream that was heard.
     std::uint32_t cancelled_ = 0; // The last turn that the robot cancelled.
     std::optional<std::uint64_t> stopping_us_;
+    std::uint32_t way_ = 0;          // As followed last.
+    std::uint32_t packets_sent_ = 0; // Before the live capture.
 };
 
 } // namespace mikrobi::app

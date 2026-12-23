@@ -1,5 +1,5 @@
-#ifndef MIKROBI_HOST_APP_LINE_HPP
-#define MIKROBI_HOST_APP_LINE_HPP
+#ifndef MIKROBI_APP_LINE_HPP
+#define MIKROBI_APP_LINE_HPP
 
 #include <array>
 #include <cstddef>
@@ -35,6 +35,8 @@ class Line final : public hal::Network {
 
     unsigned media() const noexcept { return count(true); }
     unsigned controls() const noexcept { return count(false); }
+    // Upload packets that the network has taken completely, since the start.
+    std::uint32_t packets_sent() const noexcept { return packets_sent_; }
     bool broken() const noexcept { return broken_; }
 
     hal::Status connect(hal::Request request, const hal::TlsEndpoint &endpoint,
@@ -61,6 +63,7 @@ class Line final : public hal::Network {
     std::uint64_t retired_ = 0;
     std::array<Message, 8> queue_{};
     std::size_t size_ = 0;
+    std::uint32_t packets_sent_ = 0;
     std::uint32_t left_ = 0; // Unsent bytes of the frame on the wire, zero between frames.
     bool tracked_ = false;   // That frame is queue_[0].
     bool committed_ = false; // Some of its bytes were taken.

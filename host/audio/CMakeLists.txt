@@ -1,6 +1,6 @@
-add_library(host_audio STATIC audio.cpp stream.cpp wav.cpp audio.hpp stream.hpp wav.hpp)
+add_library(host_audio STATIC audio.cpp wav.cpp audio.hpp stream.hpp wav.hpp)
 target_include_directories(host_audio PUBLIC "${repo}/host")
-target_link_libraries(host_audio PUBLIC mikrobi::hal mikrobi::contract)
+target_link_libraries(host_audio PUBLIC mikrobi::audio_stream mikrobi::hal mikrobi::contract)
 
 add_library(host_audio_sdl_object OBJECT sdl.cpp sdl.hpp)
 target_include_directories(host_audio_sdl_object SYSTEM PRIVATE "${repo}/third_party/sdl3/include")

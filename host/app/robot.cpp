@@ -8,30 +8,6 @@ using session::Phase;
 
 namespace {
 constexpr std::uint64_t audio_tick_us = audio::tick_us;
-constexpr std::uint64_t lost_shown_us = 1'000'000;
-
-Expression expression_of(const session::State &state, bool denied) noexcept {
-    if (!state.online) {
-        return denied ? Expression::error : Expression::sleeping;
-    }
-    switch (state.phase) {
-    case Phase::queued:
-    case Phase::reserved:
-        return Expression::attention;
-    case Phase::capture:
-        return Expression::listening;
-    case Phase::thinking:
-    case Phase::reply:
-        return Expression::thinking;
-    case Phase::buffering:
-        return Expression::buffering;
-    case Phase::playing:
-    case Phase::draining:
-        return Expression::speaking;
-    default:
-        return Expression::neutral;
-    }
-}
 } // namespace
 
 Robot::Robot(const Parts &parts, Config config, Link::Random random)
@@ -75,20 +51,8 @@ void Robot::quit(Outcome why) noexcept {
     }
 }
 
-// Nobody hears about lost speech from the server, so the eyes show it until something new starts.
-bool Robot::lost_speech() noexcept {
-    const auto now = clock_.now().us;
-    if (link_.counts().speech_lost != lost_seen_) {
-        lost_seen_ = link_.counts().speech_lost;
-        lost_until_us_ = now + lost_shown_us;
-    }
-    const auto phase = link_.state().phase;
-    return now < lost_until_us_ && (phase == Phase::idle || phase == Phase::waiting);
-}
-
 void Robot::show() noexcept {
-    const auto next =
-        lost_speech() ? Expression::error : expression_of(link_.state(), link_.denied());
+    const auto next = mood_.read(link_, clock_.now().us);
     if (next != expression_ || !shown_) {
         shown_ = true;
         expression_ = next;

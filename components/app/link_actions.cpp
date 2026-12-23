@@ -1,4 +1,4 @@
-#include "link.hpp"
+#include "mikrobi/app/link.hpp"
 
 #include <algorithm>
 #include <variant>
@@ -40,14 +40,16 @@ bool live(Phase phase) noexcept {
 struct Ending {
     const char *name;
     std::uint32_t Link::Counts::*count;
+    diag::Outcome outcome;
 };
 Ending ending_of(wire::Text outcome) noexcept {
     using Counts = Link::Counts;
-    return outcome == "ok"        ? Ending{"turn_ok", &Counts::completed}
-           : outcome == "empty"   ? Ending{"turn_empty", &Counts::empty}
-           : outcome == "busy"    ? Ending{"turn_busy", &Counts::busy}
-           : outcome == "expired" ? Ending{"turn_expired", &Counts::expired}
-                                  : Ending{"turn_failed", &Counts::failed};
+    using diag::Outcome;
+    return outcome == "ok"        ? Ending{"turn_ok", &Counts::completed, Outcome::ok}
+           : outcome == "empty"   ? Ending{"turn_empty", &Counts::empty, Outcome::empty}
+           : outcome == "busy"    ? Ending{"turn_busy", &Counts::busy, Outcome::busy}
+           : outcome == "expired" ? Ending{"turn_expired", &Counts::expired, Outcome::expired}
+                                  : Ending{"turn_failed", &Counts::failed, Outcome::failed};
 }
 } // namespace
 
@@ -80,7 +82,8 @@ Result Link::step(const session::Input &input, std::uint64_t detected_us,
     if (advice_) {
         const auto advice = *advice_;
         advice_.reset();
-        media_.arm_resume();
+        begin_marks(diag::Origin::resume);
+        voice_.arm_resume();
         resuming_ =
             step(session::Start{advice, session::Origin::resume}, detected_us) == Result::accept;
     }
@@ -117,9 +120,11 @@ void Link::apply_open(const session::Action &action) noexcept {
     [[maybe_unused]] const auto status = streams_.open(Sender::device, tag.turn, tag.stream,
                                                        open.pre_samples, open.mode == "manual");
     MIKROBI_ENSURE(status == wire::Status::accept);
-    media_.upload(tag.stream);
+    voice_.upload(tag.stream);
     opening_.reset();
     limit_ = false;
+    packets_sent_ = line_.packets_sent();
+    mark(diag::Event::listen_started);
     ++counts_.uploads;
     note("listen_open", tag.turn, tag.stream, open.pre_samples);
     send(open.origin == "wake" ? wss::Kind::stream_open : wss::Kind::turn_open,
@@ -148,7 +153,7 @@ void Link::apply_stop(const session::Action &action) noexcept {
     [[maybe_unused]] const auto status =
         streams_.close(Sender::device, tag.turn, tag.stream, close);
     MIKROBI_ENSURE(status == wire::Status::accept);
-    media_.close_upload();
+    voice_.close_upload();
     note("listen_stop", tag.turn, tag.stream, close.samples);
     send(wss::Kind::upload, {sid_, tag.turn, tag.stream, close});
 }
@@ -156,7 +161,7 @@ void Link::apply_stop(const session::Action &action) noexcept {
 void Link::apply_withdraw(const session::Action &action) noexcept {
     const auto &tag = action.tag;
     const auto &close = std::get<wire::ListenClose>(action.detail);
-    media_.close_upload();
+    voice_.close_upload();
     purge(tag.turn, true);
     const auto status = streams_.close(Sender::server, tag.turn, tag.stream, close);
     if (wire::close_code(status) != 0) {
@@ -176,7 +181,7 @@ void Link::apply_reply(const session::Action &action, const wire::Event *event) 
         if (const auto status = streams_.open(Sender::server, tag.turn, tag.stream);
             status != wire::Status::accept) {
             violation_ = status;
-        } else if (media_.begin(tag.stream) != hal::Status::ok) {
+        } else if (voice_.begin(tag.stream) != hal::Status::ok) {
             fault_ = session::Cause::backpressure;
         }
         note("reply", tag.turn, tag.stream);
@@ -191,7 +196,7 @@ void Link::apply_reply(const session::Action &action, const wire::Event *event) 
         receive_ = true;
         break;
     case Effect::end:
-        if (!event || media_.end(std::get<wire::MediaEnd>(event->body)) != hal::Status::ok) {
+        if (!event || voice_.end(std::get<wire::MediaEnd>(event->body)) != hal::Status::ok) {
             fault_ = session::Cause::media_gap;
         }
         break;
@@ -201,6 +206,7 @@ void Link::apply_reply(const session::Action &action, const wire::Event *event) 
         const auto next = turn_.state().next;
         const auto ending = ending_of(end ? end->outcome : "failed");
         ++(counts_.*ending.count);
+        marker_.finish(ending.outcome);
         note(ending.name, tag.turn, 0, static_cast<int>(next));
         if (config_.follow && !stopping_us_ && next == session::Next::listen) {
             advice_ = tag;
@@ -232,10 +238,13 @@ void Link::apply_control(const session::Action &action) noexcept {
         break;
     }
     case Effect::fence:
+        marker_.mark(diag::Event::abort_received, {detected_us_});
         streams_.fence();
-        media_.close_upload();
+        voice_.close_upload();
         opening_.reset();
         purge(tag.turn, false);
+        mark(diag::Event::abort_turn_fenced);
+        marker_.finish(diag::Outcome::cancelled);
         note("fence", tag.turn);
         break;
     case Effect::cancel:
@@ -276,11 +285,12 @@ void Link::apply_control(const session::Action &action) noexcept {
 
 void Link::ended() noexcept {
     previous_sid_ = sid_;
+    marker_.finish(diag::Outcome::failed);
     cancelled_ = sounded_ = 0; // The next session counts from the start again.
     previous_turn_ = turn_.state().settled;
     outbox_.clear();
     opening_.reset();
-    media_.close_upload();
+    voice_.close_upload();
     violation_.reset();
     fault_.reset();
     advice_.reset();
@@ -294,7 +304,7 @@ void Link::abort_turn(session::Cause cause, std::uint64_t detected_us) noexcept 
     step(session::Abort{turn_.tag(), cause, detected_us}, detected_us);
     if (queued) {
         opening_.reset();
-        media_.close_upload();
+        voice_.close_upload();
     }
 }
 
@@ -302,8 +312,8 @@ void Link::abort_turn(session::Cause cause, std::uint64_t detected_us) noexcept 
 
 void Link::send(wss::Kind kind, const wire::Event &event) noexcept {
     std::size_t length = 0;
-    [[maybe_unused]] const auto status = codec_.encode(Sender::device, {"sim", sid_, &caps_}, event,
-                                                       text_.data(), text_.size(), length);
+    [[maybe_unused]] const auto status =
+        codec_.encode(Sender::device, context(), event, text_.data(), text_.size(), length);
     MIKROBI_ENSURE(status == wire::Status::accept);
     const auto stream = opener(kind) ? event.stream : 0;
     outbox_.push_back({kind, event.turn, stream, detected_us_, text_.substr(0, length)});

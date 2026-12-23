@@ -1,5 +1,5 @@
-#ifndef MIKROBI_HOST_APP_EVENTS_HPP
-#define MIKROBI_HOST_APP_EVENTS_HPP
+#ifndef MIKROBI_APP_EVENTS_HPP
+#define MIKROBI_APP_EVENTS_HPP
 
 #include <cstdint>
 #include <string>

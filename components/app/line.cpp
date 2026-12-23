@@ -1,4 +1,4 @@
-#include "line.hpp"
+#include "mikrobi/app/line.hpp"
 
 #include <algorithm>
 
@@ -77,6 +77,7 @@ void Line::sent(const hal::BufferCompletion &event) noexcept {
     if (left_ != 0 || !tracked_) {
         return;
     }
+    packets_sent_ += queue_[0].kind == Kind::media ? 1U : 0U;
     drop(0);
     tracked_ = false;
 }

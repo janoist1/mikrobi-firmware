@@ -1,4 +1,4 @@
-#include "stream.hpp"
+#include "mikrobi/audio/stream.hpp"
 
 #include <algorithm>
 #include <type_traits>

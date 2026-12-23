@@ -4,9 +4,8 @@
 #include <cstdint>
 #include <random>
 
-#include "face.hpp"
-#include "link.hpp"
 #include "media.hpp"
+#include "mikrobi/app/mood.hpp"
 #include "scenario.hpp"
 #include "track.hpp"
 
@@ -66,7 +65,6 @@ class Robot {
     bool press(const Step &step) noexcept;
     bool holds(Step::For condition) const noexcept;
     void show() noexcept;
-    bool lost_speech() noexcept;
 
     const hal::MonotonicClock &clock_;
     Observer &observer_;
@@ -84,8 +82,7 @@ class Robot {
     std::uint64_t next_audio_us_ = 0;
     Outcome outcome_ = Outcome::running;
     Expression expression_ = Expression::sleeping;
-    std::uint32_t lost_seen_ = 0;
-    std::uint64_t lost_until_us_ = 0;
+    Mood mood_;
     bool shown_ = false;
 };
 

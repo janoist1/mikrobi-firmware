@@ -1,4 +1,4 @@
-#include "link.hpp"
+#include "mikrobi/app/link.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -27,7 +27,7 @@ bool outputs(Phase phase) noexcept {
 } // namespace
 
 Link::Link(const Ports &ports, Config config, Random random)
-    : clock_(ports.clock), media_(ports.media), observer_(ports.observer),
+    : clock_(ports.clock), voice_(ports.voice), observer_(ports.observer), marker_(ports.recorder),
       config_(std::move(config)), random_(std::move(random)), line_(ports.network, ports.tx.data),
       client_(line_, ports.clock, *this, config_.endpoint, ports.tx, ports.rx) {}
 
@@ -42,7 +42,7 @@ void Link::note(const char *name, std::uint32_t turn, std::uint32_t stream,
 
 wss::Bytes Link::hello() noexcept {
     offer_ = {};
-    offer_.board = "sim";
+    offer_.board = config_.board;
     offer_.build = config_.build;
     offer_.up = config_.up_ms;
     offer_.down = config_.down_ms;
@@ -53,8 +53,9 @@ wss::Bytes Link::hello() noexcept {
         }
     }
     std::size_t length = 0;
-    [[maybe_unused]] const auto status = codec_.encode(
-        Sender::device, {"sim", {}}, {{}, 0, 0, offer_}, text_.data(), text_.size(), length);
+    [[maybe_unused]] const auto status =
+        codec_.encode(Sender::device, {config_.board, {}}, {{}, 0, 0, offer_}, text_.data(),
+                      text_.size(), length);
     MIKROBI_ENSURE(status == wire::Status::accept);
     return {text_.data(), length};
 }
@@ -80,10 +81,11 @@ wss::Decision Link::refuse(std::uint32_t code, bool profile) noexcept {
 
 wss::Decision Link::before_hello(wss::Bytes bytes) noexcept {
     wire::Event event;
-    const auto context = online() ? wire::Context{"sim", sid_, &caps_} : wire::Context{};
-    const auto *error = codec_.decode(Sender::server, context, bytes, event) == wire::Status::accept
-                            ? std::get_if<wire::Error>(&event.body)
-                            : nullptr;
+    const auto expected = online() ? context() : wire::Context{};
+    const auto *error =
+        codec_.decode(Sender::server, expected, bytes, event) == wire::Status::accept
+            ? std::get_if<wire::Error>(&event.body)
+            : nullptr;
     return error && error->fatal ? terminal(event) : refuse(1002);
 }
 
@@ -106,7 +108,7 @@ wss::Decision Link::confirm(const wire::Event &event, const wire::Ack &ack) noex
     if (wire::confirm(offer_, event.sid, ack) != wire::Status::accept || !streams_.reset(ack)) {
         return refuse(1002, true);
     }
-    if (!media_.configure(ack)) {
+    if (!voice_.configure({ack.up, ack.down, ack.max_payload})) {
         return {wss::Action::retry, 1000}; // The last sound is still leaving the device.
     }
     sid_ = event.sid;
@@ -160,15 +162,14 @@ wss::Decision Link::message(bool binary, wss::Bytes bytes) noexcept {
 
 bool Link::overtakes(wss::Bytes text) noexcept {
     wire::Event event;
-    return codec_.decode(Sender::server, {"sim", sid_, &caps_}, text, event) ==
-               wire::Status::accept &&
+    return codec_.decode(Sender::server, context(), text, event) == wire::Status::accept &&
            std::holds_alternative<wire::Cancel>(event.body) && event.turn == turn_.state().turn;
 }
 
 void Link::control(wss::Bytes bytes, std::uint64_t at) noexcept {
     wire::Event event;
     const auto generation = turn_.state().generation;
-    const auto status = codec_.decode(Sender::server, {"sim", sid_, &caps_}, bytes, event);
+    const auto status = codec_.decode(Sender::server, context(), bytes, event);
     if (status != wire::Status::accept) {
         reject({generation}, status, at);
         if (const auto code = std::exchange(close_, std::nullopt); code && *code) {
@@ -226,7 +227,7 @@ void Link::media_end(const wire::Event &event, std::uint64_t at) noexcept {
 // lets the pool run down again. One that keeps it full is not pacing.
 bool Link::waits(wss::Bytes bytes) noexcept {
     wire::Header header;
-    if (!outputs(turn_.state().phase) || !media_.full() ||
+    if (!outputs(turn_.state().phase) || !voice_.full() ||
         streams_.check_packet(Sender::server, bytes, header) != wire::Status::accept) {
         return false;
     }
@@ -245,7 +246,7 @@ bool Link::waits(wss::Bytes bytes) noexcept {
 void Link::relieve() noexcept {
     const auto passed = std::min(now() - polled_us_, poll_us);
     polled_us_ = now();
-    room_us_ = media_.full() ? 0 : room_us_ + passed;
+    room_us_ = voice_.full() ? 0 : room_us_ + passed;
     if (room_us_ > relief_us) {
         full_since_us_.reset();
     }
@@ -276,12 +277,14 @@ void Link::packet(wss::Bytes bytes, std::uint64_t at) noexcept {
         return;
     }
     ++counts_.packets_down;
-    const auto taken = media_.packet(header, bytes.substr(wire::header_bytes));
+    const auto taken = voice_.packet(header, bytes.substr(wire::header_bytes));
     if (taken != hal::Status::ok) {
         abort_turn(taken == hal::Status::busy ? session::Cause::backpressure
                                               : session::Cause::media_gap,
                    now());
+        return;
     }
+    mark(diag::Event::first_downlink_accepted);
 }
 
 void Link::turn_open(wss::Time, std::uint32_t turn, wss::OpenResult result) noexcept {
@@ -306,10 +309,11 @@ void Link::written(wss::Time, wss::Kind kind, std::uint32_t, wss::Time completed
 }
 
 session::Count Link::mute(session::Tag output, session::Count reported) noexcept {
-    const auto muted = media_.mute(reported, std::min(detected_us_, now()));
+    const auto muted = voice_.mute(reported, std::min(detected_us_, now()));
     if (!muted.in_time) {
         lose(detected_us_);
     }
+    mark(diag::Event::abort_output_dropped);
     note("mute", output.turn, output.stream, muted.played);
     return muted.played;
 }
@@ -358,6 +362,9 @@ bool Link::writable() const noexcept {
 void Link::poll() noexcept {
     queued_ = false;
     client_.poll();
+    if (line_.packets_sent() != packets_sent_) {
+        mark(diag::Event::first_uplink_write);
+    }
     relieve();
     watch_transport();
     step(session::Tick{});
@@ -399,6 +406,20 @@ bool Link::closed() const noexcept {
     return stopping_us_ && (client_.state() == wss::State::off || denied());
 }
 
+void Link::follow(std::uint32_t way) noexcept {
+    if (way == way_ || stopping_us_) {
+        return;
+    }
+    if (way_ != 0) {
+        drop();
+        client_.stop();
+    }
+    way_ = way;
+    if (way_ != 0) {
+        client_.start();
+    }
+}
+
 bool Link::drop() noexcept {
     const bool acts = online();
     lose(now());
@@ -409,7 +430,7 @@ bool Link::drop() noexcept {
 // Media.
 
 void Link::playback() noexcept {
-    const auto status = media_.poll();
+    const auto status = voice_.poll();
     if (!outputs(turn_.state().phase)) {
         return;
     }
@@ -419,7 +440,7 @@ void Link::playback() noexcept {
                    now());
         return;
     }
-    if (media_.sounding() && sounded_ != turn_.tag().stream) {
+    if (voice_.sounding() && sounded_ != turn_.tag().stream) {
         // A short reply can be complete, and so draining, before its first block sounds.
         sounded_ = turn_.tag().stream;
         ++counts_.sounded;
@@ -429,7 +450,7 @@ void Link::playback() noexcept {
         }
     }
     if (writable()) {
-        if (const auto report = media_.report()) {
+        if (const auto report = voice_.report()) {
             step(session::Report{turn_.tag(), *report});
         }
     }
@@ -441,7 +462,7 @@ void Link::open_capture() noexcept {
         return;
     }
     if (!opening_) {
-        opening_ = media_.open();
+        opening_ = voice_.open();
     }
     if (opening_) {
         // The history only opens behind the acoustic tail, so a retried commit stays clean.
@@ -451,18 +472,18 @@ void Link::open_capture() noexcept {
 
 void Link::capture() noexcept {
     while (turn_.state().phase == Phase::capture && writable() && line_.media() < media_slots) {
-        if (!limit_ && media_.uploaded().samples >= session::Limits::capture_samples) {
+        if (!limit_ && voice_.uploaded().samples >= session::Limits::capture_samples) {
             limit_ = true;
-            media_.finish();
+            voice_.finish();
         }
-        const auto status = media_.encode(packet_);
+        const auto status = voice_.encode(packet_);
         if (status == audio::CaptureStatus::ok) {
             step(session::Upload{turn_.tag()});
         } else if (status != audio::CaptureStatus::wait) {
             abort_turn(session::Cause::backpressure, now());
         } else {
-            if (media_.finished()) {
-                const auto sent = media_.uploaded();
+            if (voice_.finished()) {
+                const auto sent = voice_.uploaded();
                 step(session::Stop{turn_.tag(), sent.packets, sent.samples, limit_});
             }
             return;
@@ -472,6 +493,10 @@ void Link::capture() noexcept {
 
 // Intents.
 
+void Link::begin_marks(diag::Origin origin) noexcept {
+    voice_.follow(marker_.begin(origin, clock_.now()));
+}
+
 // Turn takes a start only while idle, and a wake only with a free writer. During the short wait for
 // the settlement of a cancel the wish is kept with the tag of its observation and offered again.
 // Its mark stays at the press, so what was said while it waited is uploaded too.
@@ -480,7 +505,9 @@ bool Link::offer(const Opener &opener) noexcept {
     if (!online() || stopping_us_ || (phase != Phase::idle && phase != Phase::waiting)) {
         return false; // No voice barge-in: a wake during a turn has no effect.
     }
-    wanted_ = Wish{opener, media_.heard()};
+    begin_marks(std::holds_alternative<session::Wake>(opener) ? diag::Origin::wake
+                                                              : diag::Origin::button);
+    wanted_ = Wish{opener, voice_.heard()};
     offer_wanted();
     flush();
     settle_abort();
@@ -492,7 +519,7 @@ void Link::offer_wanted() noexcept {
         return;
     }
     const auto wish = *std::exchange(wanted_, std::nullopt);
-    media_.arm(wish.mark);
+    voice_.arm(wish.mark);
     resuming_ = false;
     const auto result = std::visit([this](const auto &input) { return step(input); }, wish.opener);
     if (result == Result::retry) {
@@ -533,13 +560,16 @@ bool Link::finish() noexcept {
         return false;
     }
     note("finish", turn_.state().turn);
-    media_.finish();
+    voice_.finish();
     return true;
 }
 
 bool Link::cancel() noexcept {
     const auto phase = turn_.state().phase;
     const bool acts = wanted_ || (phase != Phase::idle && phase != Phase::waiting);
+    if (wanted_) {
+        marker_.finish(diag::Outcome::cancelled); // It has no turn yet that could end.
+    }
     wanted_.reset();
     abort_turn(session::Cause::button, now());
     flush();

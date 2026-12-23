@@ -1,5 +1,5 @@
-#ifndef MIKROBI_HOST_APP_FACE_HPP
-#define MIKROBI_HOST_APP_FACE_HPP
+#ifndef MIKROBI_APP_FACE_HPP
+#define MIKROBI_APP_FACE_HPP
 
 #include <cstdint>
 #include <string_view>
