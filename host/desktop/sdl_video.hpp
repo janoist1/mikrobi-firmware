@@ -19,7 +19,7 @@ class SdlVideo final : public Video {
     SdlVideo &operator=(const SdlVideo &) = delete;
     ~SdlVideo() override { release(); }
 
-    bool open() noexcept;
+    bool open(Size size) noexcept;
     bool step(Desktop &desktop) noexcept;
     bool poll_window(SDL_Event &input) noexcept override;
     bool poll_event(SDL_Event &input, std::uint64_t &ticks_ns) noexcept override;

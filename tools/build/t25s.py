@@ -18,11 +18,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/gates"))
 
+import board  # noqa: E402
 from inventory import inventory  # noqa: E402
 from map_budget import allocated_elf, union_size  # noqa: E402
 from source import TUS, WARNING_FLAGS  # noqa: E402
 from toolchain import vendor_files  # noqa: E402
 
+BOARD = "t25s"
 PROFILES = ("diagnostic", "release")
 SDK = "7101770dc6db2667b3c477cc31365dd1acd6db4e"  # ESP-IDF v6.0.2
 APP_LIMIT = 3_670_016  # 3.5 MiB
@@ -166,10 +168,17 @@ def output(*command):
 
 
 def build(profile, tree):
-    defaults = [f"profiles/base/{name}.defaults" for name in ("common", profile)]
+    facts = board.load(BOARD)
+    board.check_partitions(facts, (ROOT / "profiles/base/partitions.csv").read_text())
+    generated = tree.parent / "board.defaults"
+    generated.parent.mkdir(parents=True, exist_ok=True)
+    generated.write_text(board.sdk_defaults(facts))
+    # The board comes last. If a profile contradicts it, check_config finds the lost line.
+    defaults = [*(f"profiles/base/{name}.defaults" for name in ("common", profile)), str(generated)]
     shutil.rmtree(tree, ignore_errors=True)
     # Without ccache, or the second build would only copy the objects of the first.
     subprocess.run(["idf.py", "--no-ccache", "-B", tree, f"-DSDKCONFIG={tree}/sdkconfig",
+                    f"-DMIKROBI_BOARD={BOARD}",
                     f"-DSDKCONFIG_DEFAULTS={';'.join(defaults)}", "build"], cwd=ROOT, check=True)
     check_config("\n".join((ROOT / path).read_text() for path in defaults),
                  (tree / "sdkconfig").read_text())

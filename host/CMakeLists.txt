@@ -104,6 +104,12 @@ if(MIKROBI_HOST_SDL)
 endif()
 
 if(TARGET mikrobi::hal)
+    include(cmake/board.cmake)
+    set(MIKROBI_BOARD t25s CACHE STRING "Board profile of the sim robot")
+    # The tests always run both.
+    set(boards t25s synthetic)
+    list(REMOVE_ITEM boards "${MIKROBI_BOARD}")
+    mikrobi_board("${repo}/.venv/bin/python" "${MIKROBI_BOARD}" ${boards})
     add_subdirectory(audio)
     add_subdirectory(desktop)
     add_subdirectory(platform)

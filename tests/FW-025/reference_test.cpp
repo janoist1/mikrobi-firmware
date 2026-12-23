@@ -39,7 +39,9 @@ TEST_CASE("reference pictures match on the desktop screen") {
     const std::atomic<bool> closing{false};
     const desktop::PixelPool pixels{reinterpret_cast<const std::byte *>(pool.get()), eyes_pool, 2,
                                     sizeof(StripSlot)};
-    const auto screen = std::make_unique<desktop::Screen>(clock, closing, pixels, nullptr);
+    const auto screen = std::make_unique<desktop::Screen>(
+        clock, closing, pixels, desktop::Size{reference_size.width, reference_size.height},
+        nullptr);
     EyesDisplay display{*screen, clock, *pool, Rig::config(reference_size, 25)};
     for (std::size_t i = 0; i < looks.size(); ++i) {
         CAPTURE(i);

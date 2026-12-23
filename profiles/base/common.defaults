@@ -1,11 +1,5 @@
-# Shared by both profiles. Pins, console and other board facts come with FW-070.
-CONFIG_IDF_TARGET="esp32s3"
+# Shared by both profiles. Chip, flash, PSRAM and console come from profiles/boards/.
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
-CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
-CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
-CONFIG_SPIRAM=y
-CONFIG_SPIRAM_MODE_OCT=y
-CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="profiles/base/partitions.csv"
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y

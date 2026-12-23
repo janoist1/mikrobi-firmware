@@ -9,16 +9,19 @@
 #include "console.hpp"
 #include "desktop.hpp"
 #include "eyes_face.hpp"
+#include "mikrobi/board/selected.hpp"
 #include "sdl_video.hpp"
 
 namespace mikrobi::app {
 namespace {
 constexpr unsigned device_rate = 48000;
+namespace panel = board::selected::display;
+constexpr desktop::Size panel_size{panel::width, panel::height};
 
 // Takes the keys that no robot has a switch for. Every other event reaches the desktop unchanged.
 class KeyedVideo final : public desktop::Video {
   public:
-    bool open() noexcept { return screen_.open(); }
+    bool open() noexcept { return screen_.open(panel_size); }
     bool poll_window(SDL_Event &input) noexcept override { return screen_.poll_window(input); }
     bool poll_event(SDL_Event &input, std::uint64_t &ticks_ns) noexcept override {
         while (screen_.poll_event(input, ticks_ns)) {
@@ -113,14 +116,13 @@ bool SdlConsole::open(const Options &options) {
 }
 
 void SdlConsole::open_window(std::uint32_t seed) {
-    window_ = std::make_unique<desktop::Window>(video_);
+    window_ = std::make_unique<desktop::Window>(video_, panel_size);
     const desktop::PixelPool pool{reinterpret_cast<const std::byte *>(pixels_.data()),
                                   EyesFace::pool_id, std::tuple_size_v<ui::StripPool>,
                                   sizeof(ui::StripSlot)};
-    desktop_ = std::make_unique<desktop::Desktop>(clock_, pool, window_.get());
+    desktop_ = std::make_unique<desktop::Desktop>(clock_, pool, panel_size, window_.get());
     face_ = std::make_unique<EyesFace>(desktop_->screen, clock_, pixels_,
-                                       ui::Geometry{desktop::Frame::width, desktop::Frame::height},
-                                       seed);
+                                       ui::Geometry{panel::width, panel::height}, seed);
     std::fputs("keys: space talk/stop/interrupt, w wake, g greeting, c cancel, q quit\n", stderr);
 }
 

@@ -3,6 +3,7 @@
 #include "gate_smoke.hpp"
 #include "mikrobi/audio/history.hpp"
 #include "mikrobi/audio/playout.hpp"
+#include "mikrobi/board/selected.hpp"
 #include "mikrobi/dsp/front_end.hpp"
 #include "mikrobi/hal/types.hpp"
 #include "mikrobi/opus/codec.hpp"
@@ -52,11 +53,17 @@ bool core_linked() noexcept {
            linked<&wss::Client::start, &wss::Client::poll, &wss::Client::enqueue,
                   &wss::Client::abort, &wss::Client::stop>();
 }
+
+// The eyes follow the panel of the selected board, which has to suit them.
+bool panel_supported() noexcept {
+    namespace display = board::selected::display;
+    return ui::supported({display::width, display::height});
+}
 } // namespace
 
 // Returning ends the main task and leaves the system idle.
 extern "C" void app_main() {
-    if (!core_linked()) {
+    if (!core_linked() || !panel_supported()) {
         std::abort();
     }
 }

@@ -13,6 +13,8 @@ namespace {
 using namespace mikrobi::desktop;
 using namespace mikrobi::hal;
 
+constexpr Size panel{296, 240}; // The pinned digests belong to this size.
+
 struct Clock final : MonotonicClock {
     std::uint64_t us = 0;
     MonotonicTime now() const noexcept override { return {us}; }
@@ -75,9 +77,9 @@ TEST_CASE("fixed ticks match headless and window RGB565 digests") {
     Fixture f;
     Fixture other;
     auto video = std::make_unique<Monitor>();
-    auto window = std::make_unique<Window>(*video);
-    Desktop gui(f.clock, f.pool, window.get());
-    Desktop headless(f.clock, other.pool);
+    auto window = std::make_unique<Window>(*video, panel);
+    Desktop gui(f.clock, f.pool, panel, window.get());
+    Desktop headless(f.clock, other.pool, panel);
     CHECK(headless.screen.frame().digest() == 0x0a1459c5U);
     for (unsigned tick : {1U, 2U}) {
         f.clock.us = tick * 10'000ULL;
@@ -113,7 +115,7 @@ TEST_CASE("expiry during transfer preserves the last good frame") {
         MonotonicTime now() const noexcept override { return {us++}; }
     } clock;
     Fixture f;
-    Desktop desk(clock, f.pool);
+    Desktop desk(clock, f.pool, panel);
     REQUIRE(desk.screen.present(request(1, 1, 2), f.pattern, f.transfers.receiver()) == Status::ok);
     desk.poll();
     CHECK(f.transfers.last.result.status == Status::timed_out);
@@ -127,7 +129,7 @@ TEST_CASE("expiry during transfer preserves the last good frame") {
 
 TEST_CASE("invalid strip bounds and unavailable slots never take a loan") {
     Fixture f;
-    Desktop desk(f.clock, f.pool);
+    Desktop desk(f.clock, f.pool, panel);
     std::array<DisplayStrip, 7> invalid{};
     invalid.fill(f.pattern);
     ++invalid[0].x;
@@ -147,7 +149,7 @@ TEST_CASE("invalid strip bounds and unavailable slots never take a loan") {
 
 TEST_CASE("poll returns each cancelled or expired strip exactly once") {
     Fixture f;
-    Desktop desk(f.clock, f.pool);
+    Desktop desk(f.clock, f.pool, panel);
     auto submit = [&](Request r) {
         return desk.screen.present(r, f.pattern, f.transfers.receiver());
     };
@@ -188,8 +190,8 @@ SDL_Event key_event(SDL_Scancode code, bool down, bool repeat = false) {
 TEST_CASE("script and window agree on start stop abort and volume holds") {
     Fixture f;
     Fixture other;
-    Desktop script(f.clock, f.pool);
-    Desktop gui(f.clock, other.pool);
+    Desktop script(f.clock, f.pool, panel);
+    Desktop gui(f.clock, other.pool, panel);
     struct Binding {
         Key key;
         SDL_Scancode code;
@@ -227,7 +229,7 @@ TEST_CASE("script and window agree on start stop abort and volume holds") {
 
 TEST_CASE("repeat noise and overlapping primary keys preserve physical edges") {
     Fixture f;
-    Desktop desk(f.clock, f.pool);
+    Desktop desk(f.clock, f.pool, panel);
     REQUIRE(desk.buttons.next(request(1), f.keys.receiver()) == Status::ok);
     desk.event(key_event(SDL_SCANCODE_ESCAPE, true, true));
     desk.event(key_event(SDL_SCANCODE_X, true));
@@ -254,7 +256,7 @@ TEST_CASE("repeat noise and overlapping primary keys preserve physical edges") {
 
 TEST_CASE("button reads fence old edges and report overruns") {
     Fixture f;
-    Desktop desk(f.clock, f.pool);
+    Desktop desk(f.clock, f.pool, panel);
     auto read = [&](Request r) { return desk.buttons.next(r, f.keys.receiver()); };
     desk.buttons.key(Key::up, true);
     REQUIRE(read(request(1)) == Status::ok);
@@ -300,8 +302,8 @@ struct Stalled final : Video {
 TEST_CASE("a stalled draw drops intermediate snapshots and preserves the newest") {
     Fixture f;
     auto video = std::make_unique<Monitor>();
-    auto window = std::make_unique<Window>(*video);
-    Desktop desk(f.clock, f.pool, window.get());
+    auto window = std::make_unique<Window>(*video, panel);
+    Desktop desk(f.clock, f.pool, panel, window.get());
     for (unsigned i = 1; i <= 20; ++i) {
         f.clock.us = i;
         REQUIRE(desk.screen.present(request(i), f.pattern, f.transfers.receiver()) == Status::ok);
@@ -336,8 +338,8 @@ void close_with_pending_work(Desktop &desk, Fixture &f, const Stalled &video) {
 TEST_CASE("close during presentation drains loans before one shutdown") {
     Fixture f;
     Stalled video;
-    auto window = std::make_unique<Window>(video);
-    Desktop desk(f.clock, f.pool, window.get());
+    auto window = std::make_unique<Window>(video, panel);
+    Desktop desk(f.clock, f.pool, panel, window.get());
     auto submit = [&](unsigned i) {
         return desk.screen.present(request(i), f.pattern, f.transfers.receiver());
     };
@@ -371,8 +373,8 @@ TEST_CASE("window close quit and failed draw each release video once") {
     for (auto type : {SDL_EVENT_WINDOW_CLOSE_REQUESTED, SDL_EVENT_QUIT, SDL_EVENT_FIRST}) {
         Fixture f;
         auto video = std::make_unique<Monitor>();
-        auto window = std::make_unique<Window>(*video);
-        Desktop desk(f.clock, f.pool, window.get());
+        auto window = std::make_unique<Window>(*video, panel);
+        Desktop desk(f.clock, f.pool, panel, window.get());
         REQUIRE(desk.screen.present(request(1), f.pattern, f.transfers.receiver()) == Status::ok);
         desk.poll();
         video->succeeds = false;
@@ -406,8 +408,8 @@ TEST_CASE("queued Escape survives a stall and keeps the original hold interval")
         }
     } video;
     Fixture f;
-    auto window = std::make_unique<Window>(video);
-    Desktop desk(f.clock, f.pool, window.get());
+    auto window = std::make_unique<Window>(video, panel);
+    Desktop desk(f.clock, f.pool, panel, window.get());
     REQUIRE(desk.buttons.next(request(1, 1, 6000000), f.keys.receiver()) == Status::ok);
     f.clock.us = 5'000'000;
     desk.pump();
@@ -435,12 +437,12 @@ TEST_CASE("queued Escape survives a stall and keeps the original hold interval")
 TEST_CASE("expose redraws the current snapshot without consuming a strip") {
     Fixture f;
     auto video = std::make_unique<Monitor>();
-    auto window = std::make_unique<Window>(*video);
-    Desktop desk(f.clock, f.pool, window.get());
+    auto window = std::make_unique<Window>(*video, panel);
+    Desktop desk(f.clock, f.pool, panel, window.get());
     REQUIRE(desk.screen.present(request(1), f.pattern, f.transfers.receiver()) == Status::ok);
     desk.poll();
     CHECK(desk.pump());
-    video->seen.pixels.fill(0);
+    video->seen.pixels.assign(video->seen.pixels.size(), 0);
     SDL_Event event{};
     event.type = SDL_EVENT_WINDOW_EXPOSED;
     desk.event(event);
@@ -457,8 +459,8 @@ TEST_CASE("expose redraws the current snapshot without consuming a strip") {
 TEST_CASE("undrawn snapshots count strips within one visual update") {
     Fixture f;
     auto video = std::make_unique<Monitor>();
-    auto window = std::make_unique<Window>(*video);
-    Desktop desk(f.clock, f.pool, window.get());
+    auto window = std::make_unique<Window>(*video, panel);
+    Desktop desk(f.clock, f.pool, panel, window.get());
     for (unsigned row = 0; row < 24; ++row) {
         f.pattern.y = static_cast<std::uint16_t>(row * 2);
         REQUIRE(desk.screen.present(request(row + 1), f.pattern, f.transfers.receiver()) ==
@@ -475,7 +477,7 @@ TEST_CASE("undrawn snapshots count strips within one visual update") {
 
 TEST_CASE("close from an owner callback requires a full drain pass") {
     Fixture f;
-    Desktop desk(f.clock, f.pool);
+    Desktop desk(f.clock, f.pool, panel);
     Receiver<ButtonEvent> stop{&desk, [](void *context, const ButtonEvent &) noexcept {
                                    static_cast<Desktop *>(context)->request_close();
                                }};
@@ -502,7 +504,7 @@ struct ConcurrentVideo final : Video {
         return true;
     }
     bool draw(const Frame &frame) noexcept override {
-        const auto first = frame.pixels[238 * Frame::width + 294];
+        const auto first = frame.pixels[static_cast<std::size_t>(238 * frame.width + 294)];
         ordered = ordered && first > last && frame.pixels.back() == first;
         last = first;
         ++draws;
@@ -514,8 +516,8 @@ struct ConcurrentVideo final : Video {
 TEST_CASE("concurrent draws and button reads preserve strip and edge order") {
     Fixture f;
     ConcurrentVideo video;
-    auto window = std::make_unique<Window>(video);
-    Desktop desk(f.clock, f.pool, window.get());
+    auto window = std::make_unique<Window>(video, panel);
+    Desktop desk(f.clock, f.pool, panel, window.get());
     REQUIRE(desk.buttons.next(request(1), f.keys.receiver()) == Status::ok);
     std::atomic<bool> done{false};
     std::thread presenter([&] {

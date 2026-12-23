@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
+import board_constants
 import tidy_cache
 from inventory import NATIVE, ROOT, git_paths, inventory, portable_edges, size_check
 from toolchain import TASK_ID, host_policy, vendor_files
@@ -128,6 +129,9 @@ def static_inputs():
             if path not in {Path(".clang-format"), Path(".clang-tidy")}:
                 raise ValueError(f"{path}: unapproved analysis configuration")
     files = [s.path for s in sources if s.category != "vendor" and s.path.suffix.lower() in NATIVE]
+    # Tests and tools may name a board: they check it.
+    board_constants.check([s.path for s in sources if s.category in {"portable", "host-platform", "platform"}
+                           and s.path.suffix.lower() in NATIVE])
     check_suppressions(files, tomllib.loads((ROOT / "docs/quality/suppressions.toml").read_text()))
     formattable = [path for path in files if path.suffix.lower() not in {".s", ".asm"}]
     for start in range(0, len(formattable), 32):

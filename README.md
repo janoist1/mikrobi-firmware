@@ -36,7 +36,7 @@ The script runs the debug ASan/UBSan, optimized release and TSan presets in sepa
 | `host/` | Sim robot builds, desktop and headless launchers, host drivers and N-client tests |
 | `main/` | T25S composition, HAL bindings and startup |
 | `components/` | Portable core, HAL contracts, board drivers, media, wake, session, UI, jobs and recovery |
-| `profiles/` | Reproducible diagnostic and release build inputs |
+| `profiles/` | Reproducible diagnostic and release build inputs, and the facts of each board |
 | `assets/` | Approved model and resource manifests |
 | `tests/` | Host vectors, on-device scenarios and fault tests |
 | `tools/` | Build, flash preflight, packaging and trace tooling |

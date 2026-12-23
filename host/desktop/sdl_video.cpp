@@ -7,16 +7,15 @@
 
 namespace mikrobi::desktop {
 
-bool SdlVideo::open() noexcept {
+bool SdlVideo::open(Size size) noexcept {
     MIKROBI_REQUIRE(!initialized_);
     if (initialized_ || !SDL_InitSubSystem(SDL_INIT_VIDEO)) {
         return false;
     }
     initialized_ = true;
-    if (SDL_CreateWindowAndRenderer("Mikrobi", Frame::width, Frame::height, 0, &window_,
-                                    &renderer_)) {
+    if (SDL_CreateWindowAndRenderer("Mikrobi", size.width, size.height, 0, &window_, &renderer_)) {
         texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING,
-                                     Frame::width, Frame::height);
+                                     size.width, size.height);
     }
     if (!texture_) {
         release();
@@ -57,7 +56,7 @@ bool SdlVideo::poll_event(SDL_Event &input, std::uint64_t &ticks_ns) noexcept {
 
 bool SdlVideo::draw(const Frame &frame) noexcept {
     MIKROBI_REQUIRE(texture_ && renderer_);
-    return SDL_UpdateTexture(texture_, nullptr, frame.pixels.data(), Frame::width * 2) &&
+    return SDL_UpdateTexture(texture_, nullptr, frame.pixels.data(), frame.width * 2) &&
            SDL_RenderClear(renderer_) && SDL_RenderTexture(renderer_, texture_, nullptr, nullptr) &&
            SDL_RenderPresent(renderer_);
 }

@@ -127,7 +127,7 @@ Status Screen::present(hal::Request request, hal::DisplayStrip strip,
     const auto handle = strip.pixels.handle;
     if (handle.pool != pool_.id || handle.slot >= pool_.slots ||
         strip.pixels.bytes > pool_.slot_bytes || !strip.valid_extent() ||
-        strip.x + strip.width > Frame::width || strip.y + strip.height > Frame::height) {
+        strip.x + strip.width > frame().width || strip.y + strip.height > frame().height) {
         return Status::invalid;
     }
     const auto status = pending_.admit(request, receiver);
@@ -142,7 +142,8 @@ void Screen::copy_strip(Frame &target) const noexcept {
     const auto slot = static_cast<std::size_t>(strip_.pixels.handle.slot);
     const auto *source = pool_.data + slot * pool_.slot_bytes;
     for (std::size_t row = 0; row < strip_.height; ++row) {
-        auto *dest = target.pixels.data() + (row + strip_.y) * Frame::width + strip_.x;
+        const auto line = (row + strip_.y) * static_cast<std::size_t>(target.width);
+        auto *dest = target.pixels.data() + line + strip_.x;
         std::memcpy(dest, source + row * strip_.stride_bytes, strip_.width * sizeof(*dest));
     }
 }

@@ -4,6 +4,7 @@
 #include <doctest.h>
 
 #include "../FW-058/fakes/audio.hpp"
+#include "mikrobi/board/t25s.hpp"
 #include "mikrobi/ui/eyes_display.hpp"
 
 #include <algorithm>
@@ -15,7 +16,8 @@ namespace mikrobi::test {
 
 constexpr std::uint16_t eyes_pool = 9;
 constexpr std::uint64_t frame_us = 80'000;
-constexpr ui::Geometry reference_size{296, 240};
+// The pinned digests belong to the panel of the T25S.
+constexpr ui::Geometry reference_size{board::t25s::display::width, board::t25s::display::height};
 
 struct Look {
     ui::Activity activity;

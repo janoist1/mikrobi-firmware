@@ -1,0 +1,86 @@
+# The T25S. tools/build/board.py lists every field and checks this file.
+#
+# seen:     the robot has run with this value under the legacy firmware. Not measured again here.
+# inferred: read from the legacy board notes, without an observation of its own.
+# unknown:  the notes doubt it or say nothing.
+# FW-016 confirms all of them on the device.
+version = 1
+name = "t25s"
+capabilities = ["ble", "camera"] # seen
+
+# What the SDK configuration needs. The PSRAM has 8 MB, which the SDK detects itself.
+[sdk] # seen, docs/bench/identity.md
+target = "esp32s3"
+flash_mb = 16
+flash_mode = "qio" # inferred: the chip is a quad flash, the mode is the one of the legacy build
+psram_mode = "octal"
+psram_mhz = 80
+# UART0 is no choice here: its pins 43 and 44 are camera lines.
+console = "usb_serial_jtag"
+
+# Supplies codec, amplifier and camera, so it comes first. The amplifier has no enable of its own.
+[rail]
+pin = 47           # seen
+active_low = false # seen
+
+[i2c] # seen
+sda = 1
+scl = 2
+clock_hz = 100_000
+internal_pullups = true
+users = ["audio", "camera"] # One bus on purpose.
+
+[audio] # seen
+codec = "es8388"
+i2c_address = 0x10 # 7 bits
+mclk = 38
+bclk = 14
+ws = 13
+dout = 45 # to the codec
+din = 12  # from the codec
+sample_rate_hz = 24_000 # both directions
+# In the order of the I2S frame: microphone, reference or unused. The second channel of this board
+# carries no speaker signal, only a constant full scale.
+input_slots = ["microphone", "unused"]
+
+# The glass is 240 x 296 and mounted sideways, so the image is 296 x 240. The controller has 320
+# rows of memory. The glass shows the first 296 without an offset.
+[display] # seen
+controller = "jd9853"
+format = "rgb565"
+native_width = 240
+native_height = 296
+swap_xy = true
+mirror_x = true
+mirror_y = false
+sclk = 46
+mosi = 39
+cs = 40
+dc = 41
+clock_hz = 40_000_000
+
+[backlight] # seen
+pin = 42
+active_low = true
+pwm_hz = 25_000
+
+[button] # seen
+pin = 0
+active_low = true
+
+# A resistor ladder on one ADC pin, never a digital key. unknown: whether this robot has the keys,
+# because the pin read 0 mV, and the voltage of each key.
+[volume]
+adc = 9
+
+[battery] # inferred
+sense_adc = 3     # behind a divider
+reference_adc = 4 # a fixed voltage, which also tells external power
+
+[camera] # seen
+i2c_address = 0x21
+xclk = 17
+pclk = 16
+vsync = 21
+href = 18
+data = [7, 43, 5, 6, 8, 44, 10, 15] # D0 to D7

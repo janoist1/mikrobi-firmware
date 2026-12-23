@@ -10,6 +10,8 @@ namespace {
 using namespace mikrobi::desktop;
 using namespace mikrobi::hal;
 
+constexpr Size panel{1, 1};
+
 struct Queue final : Video, MonotonicClock {
     std::uint64_t us = 10;
     std::array<SDL_Event, 5> keys{};
@@ -55,8 +57,8 @@ struct Queue final : Video, MonotonicClock {
 struct Fixture {
     Queue queue;
     std::array<std::byte, 2> pixels{};
-    std::unique_ptr<Window> window = std::make_unique<Window>(queue);
-    Desktop desk{queue, {pixels.data(), 1, 1, 2}, window.get()};
+    std::unique_ptr<Window> window = std::make_unique<Window>(queue, panel);
+    Desktop desk{queue, {pixels.data(), 1, 1, 2}, panel, window.get()};
     unsigned calls = 0;
     ButtonEvent last{};
 

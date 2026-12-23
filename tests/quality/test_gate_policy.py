@@ -305,6 +305,20 @@ class GatePolicyTest(unittest.TestCase):
                     audit_build_inputs(root, [host], vendor)
             audit_build_inputs(root, [host], vendor)
 
+    def test_only_the_board_generator_runs_at_configure_time(self):
+        own = Path("host/cmake/board.cmake")
+        text = (ROOT / own).read_text()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / own.parent).mkdir(parents=True)
+            for path, content in ((own, text.replace("board.py", "other.py")), (own, text + text),
+                                  (own, text.replace(" -I ", " ")), (own.with_name("other.cmake"), text)):
+                (root / path).write_text(content)
+                with self.assertRaisesRegex(ValueError, "undeclared CMake dependency"):
+                    audit_build_inputs(root, [path], set())
+            (root / own).write_text(text)
+            audit_build_inputs(root, [own], set())
+
     def test_vendor_digest_list_is_pinned_and_covers_each_file(self):
         def sha(data):
             return hashlib.sha256(data).hexdigest()

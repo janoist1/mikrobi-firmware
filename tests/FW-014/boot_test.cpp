@@ -2,6 +2,7 @@
 
 #include "../FW-058/fakes/audio.hpp"
 #include "desktop.hpp"
+#include "mikrobi/board/t25s.hpp"
 #include "mikrobi/resources/block_pool.hpp"
 #include "mikrobi/ui/boot.hpp"
 #include "mikrobi/ui/raster.hpp"
@@ -106,7 +107,7 @@ TEST_CASE("strip primitives clip geometry and preserve guards") {
 }
 
 TEST_CASE("four faces have distinct headless eyes and marks") {
-    using desktop::Frame;
+    constexpr desktop::Size panel{board::t25s::display::width, board::t25s::display::height};
     resources::BlockPool<std::uint16_t, StripSlot{}.size(), 2, 0> blocks;
     StripPool pool{};
     REQUIRE(blocks.initialize(&pool));
@@ -117,8 +118,9 @@ TEST_CASE("four faces have distinct headless eyes and marks") {
                                     sizeof(StripSlot)};
     test::SteppedClock clock;
     std::atomic<bool> closing{false};
-    auto screen = std::make_unique<desktop::Screen>(clock, closing, pixels, nullptr);
-    BootDisplay display{*screen, clock, {Frame::width, Frame::height}, pool_id, pool};
+    auto screen = std::make_unique<desktop::Screen>(clock, closing, pixels, panel, nullptr);
+    BootDisplay display{
+        *screen, clock, {board::t25s::display::width, board::t25s::display::height}, pool_id, pool};
     constexpr std::array faces{Face::booting, Face::offline, Face::wake_acknowledged,
                                Face::failure};
     constexpr std::array<std::uint32_t, 4> expected{0x3170ee34U, 0x96af2431U, 0x77e84e35U,
@@ -126,7 +128,7 @@ TEST_CASE("four faces have distinct headless eyes and marks") {
     std::array<std::array<unsigned, 2>, 4> lit{};
     for (std::size_t i = 0; i < faces.size(); ++i) {
         REQUIRE(display.show(faces[i], {i + 1}, due) == Status::ok);
-        for (int step = 0; step < Frame::height && !display.drained(); ++step) {
+        for (int step = 0; step < panel.height && !display.drained(); ++step) {
             display.poll();
         }
         REQUIRE(display.drained());
@@ -134,7 +136,7 @@ TEST_CASE("four faces have distinct headless eyes and marks") {
         CHECK(screen->frame().digest() == expected[i]);
         for (std::size_t p = 0; p < screen->frame().pixels.size(); ++p) {
             if (screen->frame().pixels[p] != 0) {
-                ++lit[i][p / Frame::width >= Frame::height * 11 / 16 ? 1 : 0];
+                ++lit[i][p / panel.width >= panel.height * 11 / 16 ? 1 : 0];
             }
         }
         for (std::size_t region = 0; region < 2; ++region) {

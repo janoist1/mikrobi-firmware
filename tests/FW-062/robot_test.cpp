@@ -1,7 +1,12 @@
 #include "sim.hpp"
 
 #include "desktop.hpp"
+#include "doubles/scripted_ble.hpp"
+#include "doubles/scripted_camera.hpp"
 #include "eyes_face.hpp"
+#include "mikrobi/board/synthetic.hpp"
+#include "mikrobi/board/t25s.hpp"
+#include "mikrobi/hal/absent.hpp"
 
 using namespace mikrobi;
 using namespace mikrobi::test;
@@ -12,10 +17,12 @@ constexpr std::uint64_t audio_free_digest = 14695981039346656037ULL; // FNV-1a o
 
 // The real eyes on the desktop screen, without a window.
 struct DeskFace final : app::Face {
-    explicit DeskFace(const hal::MonotonicClock &clock)
-        : desk(clock, {reinterpret_cast<const std::byte *>(pixels.data()), app::EyesFace::pool_id,
-                       2, sizeof(ui::StripSlot)}),
-          eyes(desk.screen, clock, pixels, {desktop::Frame::width, desktop::Frame::height}, 7) {}
+    DeskFace(const hal::MonotonicClock &clock, ui::Geometry size)
+        : desk(clock,
+               {reinterpret_cast<const std::byte *>(pixels.data()), app::EyesFace::pool_id, 2,
+                sizeof(ui::StripSlot)},
+               {size.width, size.height}),
+          eyes(desk.screen, clock, pixels, size, 7) {}
     void show(app::Expression expression, std::string_view caption) noexcept override {
         eyes.show(expression, caption);
     }
@@ -391,11 +398,12 @@ TEST_CASE("a media gap cancels the turn and keeps the session") {
     CHECK(sim.robot->link().online());
 }
 
-TEST_CASE("the eyes follow a turn on the desktop screen") {
+namespace {
+void check_looks(ui::Geometry size) {
     DeskFace *face = nullptr;
     Setup setup;
-    setup.make_face = [&face](const hal::MonotonicClock &clock) {
-        auto made = std::make_unique<DeskFace>(clock);
+    setup.make_face = [&face, size](const hal::MonotonicClock &clock) {
+        auto made = std::make_unique<DeskFace>(clock, size);
         face = made.get();
         return made;
     };
@@ -418,4 +426,58 @@ TEST_CASE("the eyes follow a turn on the desktop screen") {
     CHECK(feedback.refused == 0);
     CHECK(feedback.late == 0);
     CHECK(feedback.max_activity_age_us <= 50'000);
+}
+
+// What a composition does with a capability of its board.
+template <bool present, class Real, class Absent>
+using PortOf = std::conditional_t<present, Real, Absent>;
+template <bool present> using CameraOf = PortOf<present, host::ScriptedCamera, hal::AbsentCamera>;
+template <bool present> using BleOf = PortOf<present, host::ScriptedBle, hal::AbsentBle>;
+
+template <class Event> hal::Receiver<Event> counted(unsigned &events) {
+    return {&events,
+            [](void *count, const Event &) noexcept { ++*static_cast<unsigned *>(count); }};
+}
+} // namespace
+
+TEST_CASE("the eyes follow a turn on the desktop screen") {
+    check_looks({board::t25s::display::width, board::t25s::display::height});
+}
+
+TEST_CASE("the robot runs a second board with another display and without camera and BLE") {
+    namespace other = board::synthetic;
+    static_assert(other::display::width != board::t25s::display::width &&
+                  other::display::height != board::t25s::display::height);
+    check_looks({other::display::width, other::display::height});
+
+    static_assert(!other::has_camera);
+    static_assert(!other::has_ble);
+    static_assert(std::is_same_v<CameraOf<board::t25s::has_camera>, host::ScriptedCamera> &&
+                  std::is_same_v<BleOf<board::t25s::has_ble>, host::ScriptedBle>);
+    CameraOf<other::has_camera> camera;
+    BleOf<other::has_ble> ble;
+    hal::Camera &camera_port = camera;
+    hal::BleCentral &ble_port = ble;
+    host::BufferPool pool(1, 1, 64);
+    const auto buffer = pool.buffer(0);
+    const hal::Request request{{{1}, 1}, {{1'000'000}}};
+    unsigned events = 0;
+    const auto transfer = counted<hal::BufferCompletion>(events);
+    const auto done = counted<hal::Completion>(events);
+    for (const auto status :
+         {camera_port.capture(request, buffer, counted<hal::CameraFrame>(events)),
+          ble_port.scan(request, counted<hal::BleScanResult>(events)),
+          ble_port.connect(request, {}, done), ble_port.read(request, {}, buffer, transfer),
+          ble_port.write(request, {}, buffer, transfer),
+          ble_port.set_notifications(request, {}, true, done),
+          ble_port.next_notification(request, {}, buffer, transfer),
+          ble_port.disconnect(request, {1}, done)}) {
+        CHECK(status == hal::Status::unavailable);
+    }
+    camera_port.cancel({1});
+    ble_port.cancel({1});
+    camera_port.poll();
+    ble_port.poll();
+    CHECK(events == 0);
+    CHECK_FALSE(pool.loaned(buffer.handle));
 }

@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #include "mikrobi/contract/contract.hpp"
 #include "mikrobi/hal/buttons.hpp"
@@ -15,10 +16,20 @@ union SDL_Event;
 
 namespace mikrobi::desktop {
 
+struct Size {
+    int width;
+    int height;
+};
+
+// The storage is allocated once, with the size. Copies between frames of one size reuse it.
 struct Frame {
-    static constexpr int width = 296;
-    static constexpr int height = 240;
-    std::array<std::uint16_t, width * height> pixels{};
+    Frame() = default;
+    explicit Frame(Size size)
+        : width(size.width), height(size.height),
+          pixels(static_cast<std::size_t>(size.width) * static_cast<std::size_t>(size.height)) {}
+    int width = 0;
+    int height = 0;
+    std::vector<std::uint16_t> pixels;
     hal::MonotonicTime at{};
 
     // FNV-1a 32 over the whole raster in row order, low byte first per RGB565 word.
@@ -54,7 +65,8 @@ class Video {
 // ownership. A new complete snapshot supersedes an unread one, never the active draw.
 class Window {
   public:
-    explicit Window(Video &video) noexcept : video_(video) {}
+    Window(Video &video, Size size)
+        : video_(video), frames_{Frame(size), Frame(size), Frame(size)} {}
     // One snapshot per HAL strip, with no visual frame boundary. Count superseded
     // snapshots, failed initial draws and the unread snapshot discarded on close.
     std::uint64_t undrawn_strip_snapshots() const noexcept { return undrawn_.load(); }
@@ -69,7 +81,7 @@ class Window {
     void discard() noexcept;
 
     Video &video_;
-    std::array<Frame, 3> frames_{};
+    std::array<Frame, 3> frames_;
     static constexpr unsigned ready = 4;
     unsigned writer_ = 0;
     unsigned reader_ = 1;
@@ -108,9 +120,11 @@ template <class Event> class Pending {
 
 class Screen final : public hal::Display {
   public:
+    // A window has to have the same size.
     Screen(const hal::MonotonicClock &clock, const std::atomic<bool> &closing, PixelPool pool,
-           Window *window) noexcept
-        : pending_(clock, closing), clock_(clock), pool_(pool), window_(window) {
+           Size size, Window *window)
+        : pending_(clock, closing), clock_(clock), pool_(pool), window_(window),
+          frames_{Frame(size), Frame(size)} {
         MIKROBI_REQUIRE(pool.data && pool.slots && pool.slot_bytes);
     }
     hal::Status present(hal::Request request, hal::DisplayStrip strip,
@@ -126,7 +140,7 @@ class Screen final : public hal::Display {
     PixelPool pool_;
     Window *window_;
     hal::DisplayStrip strip_{};
-    std::array<Frame, 2> frames_{};
+    std::array<Frame, 2> frames_;
     unsigned current_ = 0;
     void copy_strip(Frame &target) const noexcept;
 };
@@ -179,8 +193,8 @@ class Desktop {
     Window *window_;
 
   public:
-    Desktop(const hal::MonotonicClock &clock, PixelPool pool, Window *window = nullptr) noexcept
-        : window_(window), screen(clock, closing_, pool, window), buttons(clock, closing_) {}
+    Desktop(const hal::MonotonicClock &clock, PixelPool pool, Size size, Window *window = nullptr)
+        : window_(window), screen(clock, closing_, pool, size, window), buttons(clock, closing_) {}
     Screen screen;
     Keyboard buttons;
 

@@ -31,6 +31,9 @@ adapters. The HAL has no wire schema changes.
 | Power | Supply measurement or authorized power transition, monotonic deadlines | Timestamped supply state or transition result |
 | Wake inference | Read-only consecutive mono PCM16, generation-local sample clock | Decision through the end of the block, with detector `none`, `model_a` or `model_b` |
 
+A board without a camera or BLE gets the ports of `mikrobi/hal/absent.hpp`, which refuse every
+submission with `unavailable`. The capability list of its [profile](../profiles/boards/) decides.
+
 ## Scheduling and ownership
 
 - The component that owns a port calls its methods serially in one owner

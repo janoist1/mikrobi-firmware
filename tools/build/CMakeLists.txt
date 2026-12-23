@@ -1,6 +1,9 @@
 # The portable core as plain static libraries, through the same leaf registration as the host.
 get_filename_component(repo "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 include("${repo}/host/cmake/portable.cmake")
+include("${repo}/host/cmake/board.cmake")
+idf_build_get_property(python PYTHON)
+mikrobi_board("${python}" "${MIKROBI_BOARD}")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -38,4 +41,4 @@ foreach(component IN LISTS components)
     target_link_libraries(${component} INTERFACE $<LINK_ONLY:idf::cxx> $<LINK_ONLY:idf::esp_libc>)
 endforeach()
 idf_component_get_property(main_library main COMPONENT_LIB)
-target_link_libraries(${main_library} PRIVATE ${components})
+target_link_libraries(${main_library} PRIVATE ${components} mikrobi_board)

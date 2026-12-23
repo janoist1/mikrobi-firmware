@@ -505,6 +505,7 @@
     "sim::a press during the wait of an advised capture makes it the user's own",
     "sim::a wake right after a reply opens behind the acoustic tail",
     "sim::the eyes follow a turn on the desktop screen",
+    "sim::the robot runs a second board with another display and without camera and BLE",
     "sim::a media gap cancels the turn and keeps the session",
     "sim::a lost connection mutes, reconnects and resumes the settled turn",
     "sim::a blocked writer ends the session within the abort budget of a cancel",
@@ -588,7 +589,7 @@
   "host-tsan": [],
   "host-release": [],
   "python": {
-    "minimum": 86,
+    "minimum": 96,
     "suites": [
       "test_gate_policy.GatePolicyTest",
       "test_hosted.HostedTest",
@@ -598,7 +599,8 @@
       "test_nested_components.NestedComponentTest",
       "test_trace.TraceTest",
       "test_bench.BenchTest",
-      "test_t25s_build.T25sBuildTest"
+      "test_t25s_build.T25sBuildTest",
+      "test_board.BoardTest"
     ]
   }
 }

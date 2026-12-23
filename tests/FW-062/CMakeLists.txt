@@ -13,7 +13,7 @@ add_executable(sim_test robot_test.cpp outcome_test.cpp failure_test.cpp input_t
     limits_test.cpp stall_test.cpp sim.hpp memory_network.hpp)
 target_include_directories(sim_test SYSTEM PRIVATE "${repo}/third_party/doctest")
 target_link_libraries(sim_test PRIVATE sim_test_main sim_peer host_app host_platform
-    mikrobi_desktop)
+    mikrobi_desktop mikrobi_board)
 doctest_discover_tests(sim_test TEST_PREFIX "sim::" PROPERTIES TIMEOUT 60)
 
 # These cases open loopback sockets and start the robot as a child process.

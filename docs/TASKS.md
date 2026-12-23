@@ -514,6 +514,8 @@ From the first target revision run both profiles, FW-065 and the [package and ma
 
 **Own** `profiles/boards/`
 
+**Status** In review.
+
 Describe the T25S in one versioned profile: pins, buses, codec, display size and pixel format, buttons, power, audio slots, flash and PSRAM, and a capability list. The build selects exactly one profile and generates typed constants for the adapters and the sim robot. Phase 1 ships the T25S only.
 
 - **Accept** Drivers and the portable core contain no pin number, panel size or board name of their own. Eye geometry follows the profile's display size. An absent capability gives the port's defined unavailable result. The sim robot runs the T25S profile and a synthetic second profile with another display size and no camera or BLE.

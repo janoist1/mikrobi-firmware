@@ -1,0 +1,65 @@
+# No real board. Tests and the sim use it to prove that nothing depends on the T25S: another
+# display size and rotation, no camera, no BLE. Every value is invented.
+version = 1
+name = "synthetic"
+capabilities = []
+
+[sdk]
+target = "esp32s3"
+flash_mb = 8
+flash_mode = "dio"
+psram_mode = "quad"
+psram_mhz = 40
+console = "uart0"
+
+[rail]
+pin = 5
+active_low = true
+
+[i2c]
+sda = 6
+scl = 7
+clock_hz = 400_000
+internal_pullups = false
+users = ["audio"]
+
+[audio]
+codec = "synthetic"
+i2c_address = 0x18
+mclk = 11
+bclk = 12
+ws = 13
+dout = 14
+din = 15
+sample_rate_hz = 24_000
+input_slots = ["microphone", "microphone", "reference", "unused"]
+
+[display]
+controller = "synthetic"
+format = "rgb565"
+native_width = 160
+native_height = 128
+swap_xy = false
+mirror_x = false
+mirror_y = true
+sclk = 16
+mosi = 17
+cs = 18
+dc = 21
+clock_hz = 20_000_000
+
+[backlight]
+pin = 38
+active_low = false
+pwm_hz = 5_000
+
+[button]
+pin = 39
+active_low = false
+
+[volume]
+adc = 8
+
+[battery]
+sense_adc = 9
+reference_adc = 10

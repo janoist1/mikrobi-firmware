@@ -17,7 +17,7 @@ target_link_libraries(host_app PUBLIC host_audio mikrobi::wss mikrobi::session_l
 # Always type-check the interactive devices, even on machines without SDL.
 add_library(app_sdl_console OBJECT sdl_console.cpp)
 target_include_directories(app_sdl_console SYSTEM PRIVATE "${repo}/third_party/sdl3/include")
-target_link_libraries(app_sdl_console PRIVATE host_app mikrobi_desktop)
+target_link_libraries(app_sdl_console PRIVATE host_app mikrobi_desktop mikrobi_board)
 
 add_executable(mikrobi_sim main.cpp no_console.cpp console.hpp)
 target_link_libraries(mikrobi_sim PRIVATE host_app host_platform)
