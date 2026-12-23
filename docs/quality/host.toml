@@ -36,6 +36,7 @@ sdk = []
 "components/store" = ["components/contract", "components/hal"]
 "components/ui/boot" = ["components/contract", "components/hal"]
 "components/ui/eyes" = ["components/contract", "components/hal", "components/ui/boot"]
+"components/wake" = ["components/contract", "components/hal"]
 "components/wire" = ["components/contract"]
 
 [vendor.doctest]

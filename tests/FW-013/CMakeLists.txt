@@ -1,0 +1,8 @@
+get_filename_component(wake_repo "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+find_package(Threads REQUIRED)
+add_executable(wake_test detector_test.cpp)
+target_include_directories(wake_test SYSTEM PRIVATE "${wake_repo}/third_party/doctest")
+target_include_directories(wake_test PRIVATE "${wake_repo}/tests/FW-061")
+target_link_libraries(wake_test PRIVATE mikrobi::wake platform_test_main Threads::Threads)
+include("${wake_repo}/third_party/doctest/doctest.cmake")
+doctest_discover_tests(wake_test TEST_PREFIX "wake::" PROPERTIES TIMEOUT 20)

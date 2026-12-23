@@ -737,7 +737,20 @@
     "board_robot::one turn gives the time from the end of speech to the first sound",
     "board_robot::speech with a pause still has one end, because the endpoint is known",
     "board_robot::the user who ends the capture sets the endpoint",
-    "board_robot::an abort and the turn that the server asks for have their own records"
+    "board_robot::an abort and the turn that the server asks for have their own records",
+    "wake::a full window above the cutoff is one hit of its model",
+    "wake::each model has its own window and cutoff",
+    "wake::a mean at the cutoff is no hit",
+    "wake::one low step lowers the mean until it leaves the window",
+    "wake::nothing from before a gap counts",
+    "wake::a hit is followed by a deaf second and a fresh start",
+    "wake::a failed model gives no hit and loses its window",
+    "wake::the gain saturates and only the engine gets it",
+    "wake::the numbers of each model start anew after a look",
+    "wake::an engine with one model never asks for the second",
+    "wake::a full queue drops the newest block and the detector sees the gap",
+    "wake::two tasks share the queue without a torn block",
+    "wake::the detector allocates nothing after its start"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",
@@ -763,6 +776,7 @@
     "tests/FW-005/board_test": "board::",
     "tests/FW-011/audio_driver_test": "audio_driver::",
     "tests/FW-015/startup_test": "startup::",
+    "tests/FW-013/wake_test": "wake::",
     "tests/FW-067/board_robot_test": "board_robot::",
     "tests/FW-067/ports_test": "ports::"
   },
