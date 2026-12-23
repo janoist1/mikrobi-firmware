@@ -58,8 +58,10 @@ class BringUp {
     BringUp(const BringUp &) = delete;
     BringUp &operator=(const BringUp &) = delete;
 
-    // Blocks until done, about 0.3 s. On a failure everything is undone in reverse order: rail off,
-    // backlight dark, parts closed. Then it may be tried again. Call it no more after a success.
+    // Blocks until done, about 0.3 s. On a failure everything is undone: backlight dark, rail off,
+    // parts closed, the panel last. Then it may be tried again. Call it no more after a success.
+    // If a pixel transfer never ends, closing the panel may block, and this never returns.
+    // The button is sampled once in here, so a tap that ends before the return is lost.
     Outcome start(Painter painter, Canvas canvas) noexcept;
     // After a successful start, every 10 ms or so.
     std::optional<Edge> poll_button() noexcept;

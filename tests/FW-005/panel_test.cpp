@@ -97,14 +97,20 @@ TEST_CASE("windows follow the rotation and the glass") {
 }
 
 TEST_CASE("every pixel of the image has its own place on the glass") {
-    for (const auto &shape : {test::t25s_shape, test::synthetic_shape}) {
+    // Both glasses in all eight orientations.
+    for (int i = 0; i < 16; ++i) {
+        CAPTURE(i);
+        auto shape = i < 8 ? test::t25s_shape : test::synthetic_shape;
+        shape.swap_xy = (i & 1) != 0;
+        shape.mirror_x = (i & 2) != 0;
+        shape.mirror_y = (i & 4) != 0;
         Rig rig{shape};
         rig.ready();
         const int width = shape.width();
         const int height = shape.height();
         std::vector<std::uint16_t> pixels(static_cast<std::size_t>(width * height));
-        for (std::size_t i = 0; i < pixels.size(); ++i) {
-            pixels[i] = static_cast<std::uint16_t>(i * 40503U);
+        for (std::size_t at = 0; at < pixels.size(); ++at) {
+            pixels[at] = static_cast<std::uint16_t>(at * 40503U);
         }
         REQUIRE(rig.panel.begin(strip(0, 0, width, height), bytes(pixels)) == Status::ok);
         REQUIRE(rig.finish() == Status::ok);

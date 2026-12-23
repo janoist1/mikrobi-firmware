@@ -22,6 +22,11 @@ constexpr auto light_resolution = LEDC_TIMER_10_BIT;
 constexpr std::uint32_t light_full = 1U << 10;
 constexpr std::uint32_t tick_us = 1'000'000 / configTICK_RATE_HZ;
 
+// The ticks that last at least this long. The first one may come at once.
+constexpr TickType_t ticks(std::uint32_t us) {
+    return us == 0 ? 0 : us / tick_us + (us % tick_us != 0 ? 1 : 0) + 1;
+}
+
 constexpr gpio_num_t gpio(Pin number) { return static_cast<gpio_num_t>(number); }
 
 Status status_of(esp_err_t error) {
@@ -105,6 +110,7 @@ void EspDriver::close(Part part) noexcept {
     case Part::i2c:
         i2c_master_bus_rm_device(device_);
         i2c_del_master_bus(bus_);
+        float_i2c();
         device_ = nullptr;
         bus_ = nullptr;
         break;
@@ -186,6 +192,12 @@ bool EspDriver::sent(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *,
     return false;
 }
 
+// The SDK leaves its pull-ups on. They would feed codec and camera while the rail is off.
+void EspDriver::float_i2c() noexcept {
+    gpio_set_pull_mode(gpio(selected::i2c::sda), GPIO_FLOATING);
+    gpio_set_pull_mode(gpio(selected::i2c::scl), GPIO_FLOATING);
+}
+
 esp_err_t EspDriver::open_i2c() noexcept {
     i2c_master_bus_config_t config{};
     config.i2c_port = I2C_NUM_0;
@@ -196,6 +208,7 @@ esp_err_t EspDriver::open_i2c() noexcept {
     config.flags.enable_internal_pullup = selected::i2c::internal_pullups ? 1 : 0;
     auto error = i2c_new_master_bus(&config, &bus_);
     if (error != ESP_OK) {
+        float_i2c();
         return error;
     }
     // One handle for all devices. Each transfer sets its address, under the lock.
@@ -206,13 +219,14 @@ esp_err_t EspDriver::open_i2c() noexcept {
     error = i2c_master_bus_add_device(bus_, &device, &device_);
     if (error != ESP_OK) {
         i2c_del_master_bus(bus_);
+        float_i2c();
         bus_ = nullptr;
     }
     return error;
 }
 
 bool EspDriver::lock_i2c(std::uint32_t timeout_us) noexcept {
-    return xSemaphoreTake(i2c_lock_, timeout_us / tick_us) == pdTRUE;
+    return xSemaphoreTake(i2c_lock_, ticks(timeout_us)) == pdTRUE;
 }
 
 void EspDriver::unlock_i2c() noexcept { xSemaphoreGive(i2c_lock_); }
@@ -223,8 +237,8 @@ Status EspDriver::transfer_i2c(std::uint8_t address, const std::uint8_t *out, st
     if (device_ == nullptr) {
         return Status::unavailable;
     }
-    // Whole ticks, at least one. The driver takes zero for no wait at all.
-    const auto limit_ms = static_cast<int>((timeout_us + tick_us - 1) / tick_us * tick_us / 1000);
+    // The SDK applies this limit to each of its waits.
+    const auto limit_ms = static_cast<int>(pdTICKS_TO_MS(ticks(timeout_us)));
     auto error = i2c_master_device_change_address(device_, address, limit_ms);
     if (error == ESP_OK) {
         if (in_bytes == 0) {
@@ -247,7 +261,7 @@ void EspDriver::wait_us(std::uint32_t us) noexcept {
     if (us < tick_us) {
         esp_rom_delay_us(us);
     } else {
-        vTaskDelay(us / tick_us + 1); // The first tick may come at once.
+        vTaskDelay(ticks(us));
     }
 }
 

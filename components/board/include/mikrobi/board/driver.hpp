@@ -23,7 +23,8 @@ class Driver {
     virtual hal::Status set_backlight(std::uint8_t percent) noexcept = 0;
 
     // Open takes the whole part or, on an error, nothing. Close follows a successful open only.
-    // Closing the panel waits until the driver has stopped reading pixels.
+    // Closing the panel waits, without a limit, until the driver has stopped reading pixels.
+    // Closing I2C also takes the pull-ups off, which would feed devices without supply.
     virtual hal::Status open(Part part) noexcept = 0;
     virtual void close(Part part) noexcept = 0;
 
@@ -39,7 +40,8 @@ class Driver {
     virtual bool sending() noexcept = 0;
 
     // Any task may call these. Only the holder of the lock may transfer or unlock. A transfer
-    // writes first, then reads after a repeated start. Either half may be empty.
+    // writes first, then reads after a repeated start. Either half may be empty. A transfer that
+    // ran into its limit may report io_error.
     virtual bool lock_i2c(std::uint32_t timeout_us) noexcept = 0;
     virtual void unlock_i2c() noexcept = 0;
     virtual hal::Status transfer_i2c(std::uint8_t address, const std::uint8_t *out,

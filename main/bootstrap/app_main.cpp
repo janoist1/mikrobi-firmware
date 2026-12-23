@@ -119,11 +119,12 @@ extern "C" void app_main() {
         driver, shape, board::jd9853_tuning, {pixel_wire.data(), pixel_wire.size()}};
     static board::BringUp bring_up{driver, panel};
 
+    // Without a return from here a pixel transfer never ended. Rail and backlight are off then too.
     const auto outcome = bring_up.start({nullptr, paint}, {canvas.data(), canvas.size()});
     if (!outcome.ok()) {
         ESP_LOGE("board", "bring-up failed in step %u with status %u",
                  static_cast<unsigned>(outcome.step), static_cast<unsigned>(outcome.status));
-        return; // Rail off and backlight dark. The system idles.
+        return; // Everything is undone, with rail and backlight off. The system idles.
     }
     print_marker("first_display", *bring_up.markers().first_display);
     for (bool pressed = false;; vTaskDelay(1)) {

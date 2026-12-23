@@ -40,6 +40,7 @@ class EspDriver final : public Driver {
   private:
     esp_err_t open_button() noexcept;
     esp_err_t open_i2c() noexcept;
+    static void float_i2c() noexcept;
     esp_err_t open_panel() noexcept;
     static bool sent(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *self);
 

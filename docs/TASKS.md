@@ -530,7 +530,7 @@ Describe the T25S in one versioned profile: pins, buses, codec, display size and
 
 **Own** `components/board/`
 
-**Status** Implemented in W2, see [evidence](evidence/FW-005.md). Open: the hosted target build, and the owner's decision about the panel tuning before the first flash.
+**Status** Implemented in W2, see [evidence](evidence/FW-005.md). Open: the owner's decision about the panel tuning before the first flash.
 
 Adapt reviewed pin and rail timing, I²C serialization, LCD strip, button and amplifier-safe defaults. Expose a minimal offline boot indication.
 

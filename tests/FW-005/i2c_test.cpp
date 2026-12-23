@@ -62,6 +62,20 @@ class LateLock final : public test::Spy {
     const std::uint64_t waits_;
 };
 
+// Fails after a time.
+class SlowDevice final : public test::Spy {
+  public:
+    explicit SlowDevice(std::uint64_t takes) : takes_(takes) {}
+    Status transfer_i2c(std::uint8_t, const std::uint8_t *, std::size_t, std::uint8_t *,
+                        std::size_t, std::uint32_t) noexcept override {
+        time += takes_;
+        return Status::io_error;
+    }
+
+  private:
+    const std::uint64_t takes_;
+};
+
 const std::uint8_t out[]{1, 2};
 } // namespace
 
@@ -94,6 +108,13 @@ TEST_CASE("the wait for the other user counts against the limit") {
     CHECK(board::I2cBus{later}.transfer(0x10, out, 2, nullptr, 0, 1000) == Status::timed_out);
     CHECK(later.limit == 0); // No transfer.
     CHECK(later.unlocks == 1);
+}
+
+TEST_CASE("an error after the limit is a timeout and an earlier one is not") {
+    SlowDevice slow{999};
+    CHECK(board::I2cBus{slow}.transfer(0x10, out, 2, nullptr, 0, 1000) == Status::io_error);
+    SlowDevice slower{1000};
+    CHECK(board::I2cBus{slower}.transfer(0x10, out, 2, nullptr, 0, 1000) == Status::timed_out);
 }
 
 TEST_CASE("bad transfers never reach the bus") {

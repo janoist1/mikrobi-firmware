@@ -91,14 +91,13 @@ Status BringUp::draw(Painter painter, Canvas canvas) noexcept {
     return Status::ok;
 }
 
-// Reverse order. A failed open left nothing to close. A failed output has an unknown level, so it
-// is switched off as well. There is nothing left to try when that fails too.
+// Reverse order, but the panel comes last: its close can block for good behind a transfer that
+// never ends, and by then everything else has to be off. A failed open left nothing to close. A
+// failed output has an unknown level, so it is switched off as well. Nothing is left to try if that
+// fails.
 void BringUp::undo(Step failed) noexcept {
     if (failed >= Step::backlight_on) {
         driver_.set_backlight(0);
-    }
-    if (failed > Step::panel_bus) {
-        driver_.close(Part::panel);
     }
     if (failed > Step::i2c) {
         driver_.close(Part::i2c);
@@ -108,6 +107,9 @@ void BringUp::undo(Step failed) noexcept {
     }
     if (failed > Step::button) {
         driver_.close(Part::button);
+    }
+    if (failed > Step::panel_bus) {
+        driver_.close(Part::panel);
     }
 }
 

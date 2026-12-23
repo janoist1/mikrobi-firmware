@@ -620,6 +620,7 @@
     "board::the point where a 32-bit microsecond timer wraps changes nothing",
     "board::each transfer holds the lock and gives it back, also after an error",
     "board::the wait for the other user counts against the limit",
+    "board::an error after the limit is a timeout and an earlier one is not",
     "board::bad transfers never reach the bus",
     "board::codec and camera on two threads never overlap",
     "board::the panel starts with the standard commands around the tuning",

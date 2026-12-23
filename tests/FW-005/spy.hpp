@@ -51,7 +51,12 @@ class Spy : public board::Driver {
         return call("light " + std::to_string(percent));
     }
     Status open(board::Part part) noexcept override { return call("open " + name(part)); }
-    void close(board::Part part) noexcept override { call("close " + name(part)); }
+    void close(board::Part part) noexcept override {
+        call("close " + name(part));
+        if (part == board::Part::panel && sending()) {
+            log.push_back("blocked"); // The real one would not return.
+        }
+    }
     bool button_down() noexcept override { return down; }
 
     Status command(std::uint8_t code, const std::uint8_t *data,

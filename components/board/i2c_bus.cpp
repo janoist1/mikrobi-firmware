@@ -19,6 +19,10 @@ Status I2cBus::transfer(std::uint8_t address, const std::uint8_t *out, std::size
     if (waited < timeout_us) {
         const auto left = static_cast<std::uint32_t>(timeout_us - waited);
         status = driver_.transfer_i2c(address, out, out_bytes, in, in_bytes, left);
+        // The SDK does not tell a timeout from a missing answer, the clock does.
+        if (status == Status::io_error && driver_.now().us - start >= timeout_us) {
+            status = Status::timed_out;
+        }
     }
     driver_.unlock_i2c();
     return status;

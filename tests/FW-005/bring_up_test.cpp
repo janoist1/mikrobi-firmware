@@ -99,7 +99,7 @@ TEST_CASE("each failed step has its own error and an exact undo") {
         Step step;
         Log undo;
     };
-    const Log from_panel{"close panel", "close i2c", "rail off", "close button"};
+    const Log from_panel{"close i2c", "rail off", "close button", "close panel"};
     const std::vector<Case> cases{
         {"rail off", Step::rail_off, {}},
         {"light 0", Step::backlight_dark, {}},
@@ -112,7 +112,7 @@ TEST_CASE("each failed step has its own error and an exact undo") {
         {"send 2c 3552", Step::first_frame, from_panel},
         {"light 100",
          Step::backlight_on,
-         {"light 0", "close panel", "close i2c", "rail off", "close button"}},
+         {"light 0", "close i2c", "rail off", "close button", "close panel"}},
     };
     for (const auto &item : cases) {
         CAPTURE(item.call);
@@ -169,7 +169,11 @@ TEST_CASE("a frame that never ends times out in the dark") {
     CHECK(outcome.step == Step::first_frame);
     CHECK(outcome.status == Status::timed_out);
     CHECK(index_of(rig.spy.log, "light 100") == static_cast<int>(rig.spy.log.size()));
-    CHECK(rig.spy.log.back() == "close button");
+    // Closing the panel never returns on the device, so everything else is off before it.
+    const Log end{"close i2c", "rail off", "close button", "close panel", "blocked"};
+    REQUIRE(rig.spy.log.size() > end.size());
+    CHECK(std::equal(end.rbegin(), end.rend(), rig.spy.log.rbegin()));
+    CHECK(index_of(rig.spy.log, "blocked") == static_cast<int>(rig.spy.log.size()) - 1);
 }
 
 TEST_CASE("a canvas below one row fails the frame step") {
