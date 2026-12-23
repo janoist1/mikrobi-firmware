@@ -689,6 +689,7 @@
     "ports::the front shows what the session wants and counts the presses",
     "ports::every call crosses to the audio task and back",
     "ports::a call that hangs fails in time, and its late answer reaches nobody",
+    "ports::a capture that was never armed does not open",
     "ports::a playback failure waits for the caller, but not for the next reply",
     "board_robot::the board and the sim tell the same story of a turn, an abort and a lost network",
     "board_robot::one turn on the board: faces, marks and no allocation in the audio task",
@@ -698,9 +699,10 @@
     "board_robot::an audio task that hangs fails the turn in a bounded time and not the robot",
     "board_robot::a transfer that stands still ends the turn, and the driver starts again",
     "board_robot::a codec that is dead at the start does not keep the robot silent for good",
-    "board_robot::stopping ends within its limit, even if the server never closes",
+    "board_robot::stopping ends within its limit, even if the network never gives anything back",
     "board_robot::one turn gives the time from the end of speech to the first sound",
     "board_robot::speech with a pause still has one end, because the endpoint is known",
+    "board_robot::the user who ends the capture sets the endpoint",
     "board_robot::an abort and the turn that the server asks for have their own records"
   ],
   "doctest_prefixes": {

@@ -22,6 +22,37 @@ struct ChipClock final : hal::MonotonicClock {
     const Chip &chip_;
 };
 
+// The network of the sim, until it hangs: then no operation ever ends.
+struct HangingNetwork final : hal::Network {
+    explicit HangingNetwork(hal::Network &port) : port_(port) {}
+    hal::Status connect(hal::Request request, const hal::TlsEndpoint &endpoint,
+                        hal::Receiver<hal::ConnectResult> receiver) noexcept override {
+        return port_.connect(request, endpoint, receiver);
+    }
+    hal::Status send(hal::Request request, hal::Buffer input,
+                     hal::Receiver<hal::BufferCompletion> receiver) noexcept override {
+        return port_.send(request, input, receiver);
+    }
+    hal::Status receive(hal::Request request, hal::Buffer output,
+                        hal::Receiver<hal::BufferCompletion> receiver) noexcept override {
+        return port_.receive(request, output, receiver);
+    }
+    hal::Status abort(hal::Request request, hal::Generation through,
+                      hal::Receiver<hal::Completion> receiver) noexcept override {
+        return port_.abort(request, through, receiver);
+    }
+    void cancel(hal::Generation through) noexcept override { port_.cancel(through); }
+    void poll() noexcept override {
+        if (!hangs) {
+            port_.poll();
+        }
+    }
+    bool hangs = false;
+
+  private:
+    hal::Network &port_;
+};
+
 // The parts of the robot on spies of the drivers and in one thread. A call to the audio task is
 // carried out at once, unless the test makes that task deaf.
 struct BoardRobot final : app::Bells {
@@ -36,7 +67,7 @@ struct BoardRobot final : app::Bells {
         rig.chip.answers_at = codec_at;
         REQUIRE(audio.start().ok() == (codec_at == 0));
         talk = std::make_unique<ports::Conversation>(
-            app::Link::Ports{network, clock, remote, log, slot(0), slot(1), &recorder}, link,
+            app::Link::Ports{port, clock, remote, log, slot(0), slot(1), &recorder}, link,
             [engine = std::minstd_rand(7)](std::uint8_t *out, std::size_t size) mutable {
                 for (std::size_t i = 0; i < size; ++i) {
                     out[i] = static_cast<std::uint8_t>(engine() >> 8U);
@@ -47,7 +78,7 @@ struct BoardRobot final : app::Bells {
     }
     ~BoardRobot() override {
         talk->stop();
-        until([this] { return talk->stopped(); });
+        until([this] { return talk->link().closed(); });
         CHECK(talk->link().closed());
         audio.stop([this] { rig.i2s.wait(10'000); });
         CHECK(audio.closed());
@@ -121,6 +152,7 @@ struct BoardRobot final : app::Bells {
     SyntheticServer server;
     host::BufferPool buffers{2, 2, wss::send_capacity};
     MemoryNetwork network{server, buffers, clock};
+    HangingNetwork port{network};
     app::EventLog log;
     ports::Shared shared;
     std::unique_ptr<ports::Conversation> talk;

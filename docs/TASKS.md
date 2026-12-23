@@ -402,7 +402,7 @@ Exercise stack high-water checks on host workers. Prepare linker-map accounting,
 
 **Needs** FW-017, FW-022, FW-062 · **Lane** Audio
 
-**Own** the receive path of `components/net/wss/` and `host/app/link.cpp`
+**Own** the receive path of `components/net/wss/` and `components/app/link.cpp`
 
 **Status** Implemented in W1, see [evidence](evidence/FW-072.md).
 
@@ -685,6 +685,8 @@ Adapt FreeRTOS events, timers, storage, DMA, panel, controls, power, connectivit
 - **Accept** The T25S links the same session, wire, DSP, eyes and playout sources as the sim robot. No duplicated turn logic. ISR boundaries transfer owned block IDs and preserve timestamps.
 - **Verify** Compare event and error traces with the host contract tests and inspect includes and allocations. FW-016 and FW-023 qualify the physical path.
 - **Source** FW-058 contract and FW-004 target composition.
+
+**Status** Reduced scope on branch `task/fw-067`: audio, display, button, clock and network ports, the shared turn and three tasks. Host tests pass, the target build and the robot are open, see [evidence](evidence/FW-067.md).
 
 ### FW-071 · Run one contract suite against every HAL adapter
 

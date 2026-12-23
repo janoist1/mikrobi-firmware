@@ -153,7 +153,6 @@ void Link::apply_stop(const session::Action &action) noexcept {
     [[maybe_unused]] const auto status =
         streams_.close(Sender::device, tag.turn, tag.stream, close);
     MIKROBI_ENSURE(status == wire::Status::accept);
-    marker_.endpoint(clock_.now());
     voice_.close_upload();
     note("listen_stop", tag.turn, tag.stream, close.samples);
     send(wss::Kind::upload, {sid_, tag.turn, tag.stream, close});

@@ -178,15 +178,14 @@ TEST_CASE("a codec that is dead at the start does not keep the robot silent for 
     REQUIRE(robot.reaches(Phase::idle));
 }
 
-TEST_CASE("stopping ends within its limit, even if the server never closes") {
-    Plan plan;
-    plan.answers_close = false;
-    BoardRobot robot{plan};
+TEST_CASE("stopping ends within its limit, even if the network never gives anything back") {
+    BoardRobot robot;
     REQUIRE(robot.online());
-    robot.press();
-    REQUIRE(robot.reaches(Phase::playing));
+    robot.port.hangs = true;
     const auto start = robot.clock.now().us;
     robot.talk->stop();
     REQUIRE(robot.until([&robot] { return robot.talk->stopped(); }));
+    CHECK_FALSE(robot.talk->link().closed());
     CHECK(robot.clock.now().us - start < 2'100'000);
+    robot.port.hangs = false;
 }

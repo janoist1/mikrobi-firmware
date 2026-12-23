@@ -183,6 +183,16 @@ TEST_CASE("a call that hangs fails in time, and its late answer reaches nobody")
     CHECK(remote.begin(2) == Status::ok);
 }
 
+TEST_CASE("a capture that was never armed does not open") {
+    WallTime clock;
+    Pair bells;
+    app::RemoteVoice remote{bells, clock}; // Nobody serves it.
+    remote.arm(1);
+    CHECK(remote.timeouts() == 1);
+    CHECK_FALSE(remote.open().has_value());
+    CHECK(remote.timeouts() == 1); // It did not even ask.
+}
+
 TEST_CASE("a playback failure waits for the caller, but not for the next reply") {
     WallTime clock;
     Pair bells;

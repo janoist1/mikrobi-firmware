@@ -123,6 +123,30 @@ TEST_CASE("speech with a pause still has one end, because the endpoint is known"
     CHECK(end > robot.at(0, Event::button_received) + 400'000);
 }
 
+TEST_CASE("the user who ends the capture sets the endpoint") {
+    test::Plan plan;
+    test::TurnPlan patient;
+    patient.endpoint_after = 0;
+    plan.turns = {patient};
+    Marked robot{plan};
+    REQUIRE(robot.until([&robot] { return robot.link->online(); }));
+    REQUIRE(robot.link->talk());
+    const auto wait = [&robot](std::uint64_t us) {
+        robot.until(
+            [&robot, end = robot.clock.now().us + us] { return robot.clock.now().us >= end; });
+    };
+    for (int i = 0; i < 2; ++i) {
+        robot.say(100);
+        wait(300'000);
+    }
+    const auto endpoint = robot.clock.now().us;
+    REQUIRE(robot.link->finish());
+    robot.say(50); // Noise after it.
+    REQUIRE(robot.reaches(Phase::playing));
+    REQUIRE(robot.reaches(Phase::idle));
+    CHECK(robot.at(0, Event::vad_ended) < endpoint);
+}
+
 TEST_CASE("an abort and the turn that the server asks for have their own records") {
     test::Plan plan;
     test::TurnPlan first;
