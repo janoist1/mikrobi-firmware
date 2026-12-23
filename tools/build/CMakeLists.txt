@@ -25,10 +25,13 @@ if(NOT CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE)
 endif()
 
 mikrobi_add_portable_core()
-# With PSRAM the SDK replaces inline atomics by functions, because S32C1I fails on PSRAM addresses.
-# They use the instruction in internal RAM and a spinlock with interrupts off in PSRAM. Neither
-# sleeps, but the compiler no longer calls them lock-free.
-target_compile_definitions(resources PUBLIC MIKROBI_SDK_ATOMICS)
+# S32C1I fails on PSRAM addresses, so with PSRAM the SDK replaces atomic read-modify-write by
+# functions that never sleep, and the compiler no longer calls atomics lock-free. In internal RAM
+# they use the instruction. In PSRAM they take a spinlock that a plain store ignores, so a store
+# can be lost. Rule: an atomic object lives in internal RAM only.
+if(CONFIG_STDATOMIC_S32C1I_SPIRAM_WORKAROUND)
+    target_compile_definitions(resources PUBLIC MIKROBI_SDK_ATOMICS)
+endif()
 get_property(components GLOBAL PROPERTY mikrobi_components)
 # For the link order only: the SDK's C++ runtime and atomics come after the core that uses them.
 foreach(component IN LISTS components)

@@ -66,11 +66,14 @@ class T25sBuildTest(unittest.TestCase):
                 t25s.compiled_sources(entries, wrong)
         path = "components/hal/types.cpp"
         t25s.compiled_sources([entry(path, FLAGS + " -Wno-error=extra -Werror=extra")], {path})
-        for flags in (FLAGS.replace("-Wextra", ""), FLAGS + " -Wno-unused-parameter"):
+        for flags in (FLAGS.replace("-Wextra", ""), FLAGS + " -Wno-unused-parameter", FLAGS + " -w",
+                      FLAGS + " -Werror=extra -Wno-extra", FLAGS + " -Wno-error"):
             with self.assertRaisesRegex(ValueError, "missing or relaxed"):
                 t25s.compiled_sources([entry(path, flags)], {path})
-        with self.assertRaisesRegex(ValueError, "platform include"):
-            t25s.compiled_sources([entry(path, FLAGS + " -I/opt/esp/idf/components/freertos")], {path})
+        for option in ("-I", "-I ", "-isystem", "-isystem "):
+            flags = f"{FLAGS} {option}/opt/esp/idf/components/freertos"
+            with self.assertRaisesRegex(ValueError, "platform include"):
+                t25s.compiled_sources([entry(path, flags)], {path})
 
     def test_source_dropped_by_the_linker_fails(self):
         objects = t25s.linked_objects(MAP)
@@ -94,16 +97,18 @@ class T25sBuildTest(unittest.TestCase):
         lines = (ROOT / "profiles/base/partitions.csv").read_text().splitlines()
         ours = [[field.strip() for field in line.split(",")] for line in lines if line[0] != "#"]
         page = (ROOT / "docs/bench/identity.md").read_text()
-        installed = re.findall(r"^\| `(\w+)` \| (\w+)\S* \| `(\w+)` \| `(\w+)` \|", page, re.MULTILINE)
+        installed = re.findall(r"^\| `(\w+)` \| (\S+) \| `(\w+)` \| `(\w+)` \|", page, re.MULTILINE)
         self.assertEqual(len(installed), 7)
-        self.assertEqual([(name, kind, int(offset, 16), int(size, 16))
-                          for name, kind, _, offset, size, _ in ours],
-                         [(name, kind, int(offset, 16), int(size, 16))
-                          for name, kind, offset, size in installed])
+        # The page gives an app no subtype. It is the name of its slot.
+        self.assertEqual([(name, f"{kind}/{subtype}", int(offset, 16), int(size, 16))
+                          for name, kind, subtype, offset, size, _ in ours],
+                         [(name, f"app/{name}" if kind == "app" else kind.replace("`", ""),
+                           int(offset, 16), int(size, 16)) for name, kind, offset, size in installed])
         slots = [(0, 16 + i, *slot, b"ota") for i, slot in enumerate(t25s.SLOTS)]
         self.assertEqual(len(t25s.partitions(table(slots))), 2)
-        with self.assertRaisesRegex(ValueError, "app slots differ"):
-            t25s.partitions(table(slots[:1]))
+        for wrong in (slots[:1], [slots[0], (0, 0x20, *t25s.SLOTS[1], b"test")]):
+            with self.assertRaisesRegex(ValueError, "app slots differ"):
+                t25s.partitions(table(wrong))
 
     def test_hosted_job_builds_both_profiles_from_a_pinned_sdk(self):
         text = (ROOT / ".github/workflows/t25s.yml").read_text()

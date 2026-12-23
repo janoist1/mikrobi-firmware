@@ -79,6 +79,22 @@ def linked_objects(map_text):
     return members
 
 
+def relaxed(flags):
+    """Whether a warning is off or no error after the last flag that names it."""
+    last = {}
+    for flag in flags:
+        if match := re.fullmatch("-W(no-)?(?:error=)?(.+)", flag):
+            last[match[2]] = match[1]
+    return "-w" in flags or any(last.values())
+
+
+def include_directories(flags):
+    """Of -I and -isystem, joined to their path or not."""
+    for flag, following in zip(flags, [*flags[1:], ""]):
+        if match := re.match("-I|-isystem", flag):
+            yield Path(flag[match.end():] or following)
+
+
 def compiled_sources(entries, expected):
     """Map each authored source to its archive member, after checking the list and the warnings."""
     found = {}
@@ -94,13 +110,10 @@ def compiled_sources(entries, expected):
         name = target.removeprefix("__idf_")
         found[path] = (f"{folder}/lib{name}.a", Path(member).name)
         flags = shlex.split(entry["command"])
-        relaxed = {re.sub("^-Wno-(error=)?", "", flag) for flag in flags if flag.startswith("-Wno-")}
-        if not WARNING_FLAGS <= set(flags) or relaxed - {
-            flag.removeprefix("-Werror=") for flag in flags if flag.startswith("-Werror=")
-        }:
+        if not WARNING_FLAGS <= set(flags) or relaxed(flags):
             raise ValueError(f"{path}: warnings are missing or relaxed")
         if path.startswith("components/") and any(
-            flag.startswith("-I") and not Path(flag[2:]).is_relative_to(ROOT) for flag in flags
+            not directory.is_relative_to(ROOT) for directory in include_directories(flags)
         ):
             raise ValueError(f"{path}: portable code sees a platform include directory")
     if found.keys() != expected:
@@ -130,7 +143,8 @@ def partitions(table):
             break
         rows.append({"name": label.rstrip(b"\0").decode(), "type": kind, "subtype": subtype,
                      "offset": offset, "size": size})
-    if [(row["offset"], row["size"]) for row in rows if row["type"] == 0] != SLOTS:
+    slots = [(row["subtype"], row["offset"], row["size"]) for row in rows if row["type"] == 0]
+    if slots != [(0x10 + index, *slot) for index, slot in enumerate(SLOTS)]:  # ota_0, ota_1
         raise ValueError("app slots differ from the installed layout")
     return rows
 
