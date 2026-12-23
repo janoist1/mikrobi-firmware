@@ -28,18 +28,7 @@ endif()
 
 get_filename_component(repo "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 include(cmake/portable.cmake)
-file(GLOB_RECURSE leaves RELATIVE "${repo}" CONFIGURE_DEPENDS
-    "${repo}/components/CMakeLists.txt")
-list(SORT leaves)
-foreach(leaf IN LISTS leaves)
-    get_filename_component(directory "${leaf}" DIRECTORY)
-    add_subdirectory("${repo}/${directory}" "${directory}")
-endforeach()
-
-# Keep the original portable quality fixture available for the FW-049 regressions.
-mikrobi_component(NAME gate_smoke SOURCES ../components/gate_smoke/gate_smoke.cpp DEPENDS)
-target_include_directories(gate_smoke PUBLIC "${repo}/components/gate_smoke")
-mikrobi_check_portable_sources("${repo}/components/portable_sources.txt")
+mikrobi_add_portable_core()
 
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)

@@ -255,7 +255,8 @@ Status Playout::refill() noexcept {
                 return fail(status);
             }
             MIKROBI_REQUIRE(decoded_.direction == down && decoded_.first.value == submitted_);
-            MIKROBI_REQUIRE(decoded_.valid.value == std::min(frame_, valid_ - submitted_));
+            MIKROBI_REQUIRE(decoded_.valid.value ==
+                            std::min<wire::Count>(frame_, valid_ - submitted_));
             MIKROBI_REQUIRE(decoded_.generation.value == stream_.generation.value);
         }
         const auto status = submit();

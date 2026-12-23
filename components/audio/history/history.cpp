@@ -132,7 +132,7 @@ Read History::read(hal::Generation id, SpeechBlock &out) noexcept {
     MIKROBI_REQUIRE(state_ == State::reading && cursor_ < next_);
     const auto first = cursor_;
     const auto count = static_cast<std::size_t>(std::min<std::uint64_t>(out.size(), next_ - first));
-    const auto offset = first % ring_.size();
+    const auto offset = static_cast<std::size_t>(first % ring_.size());
     const auto contiguous = std::min<std::size_t>(count, ring_.size() - offset);
     std::copy_n(ring_.data() + offset, contiguous, out.data());
     std::copy_n(ring_.data(), count - contiguous, out.data() + contiguous);

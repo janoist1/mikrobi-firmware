@@ -588,7 +588,7 @@
   "host-tsan": [],
   "host-release": [],
   "python": {
-    "minimum": 80,
+    "minimum": 86,
     "suites": [
       "test_gate_policy.GatePolicyTest",
       "test_hosted.HostedTest",
@@ -597,7 +597,8 @@
       "test_provenance.ProvenanceTest",
       "test_nested_components.NestedComponentTest",
       "test_trace.TraceTest",
-      "test_bench.BenchTest"
+      "test_bench.BenchTest",
+      "test_t25s_build.T25sBuildTest"
     ]
   }
 }

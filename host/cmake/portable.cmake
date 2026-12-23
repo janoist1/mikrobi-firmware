@@ -1,5 +1,5 @@
-# The target adapter shares this registration signature. Paths in SOURCES are
-# relative to the leaf directory, and DEPENDS names other portable targets.
+# Host and target share this registration. Paths in SOURCES are relative to the
+# leaf directory, and DEPENDS names other portable targets.
 function(mikrobi_component)
     cmake_parse_arguments(PARSE_ARGV 0 component "" "NAME" "SOURCES;DEPENDS")
     if(NOT "${component_NAME}" MATCHES "^[A-Za-z0-9_.+-]+$" OR TARGET "${component_NAME}"
@@ -23,6 +23,7 @@ function(mikrobi_component)
     endif()
 
     add_library(mikrobi::${component_NAME} ALIAS ${component_NAME})
+    set_property(GLOBAL APPEND PROPERTY mikrobi_components mikrobi::${component_NAME})
     target_include_directories(${component_NAME} ${visibility} "${CMAKE_CURRENT_SOURCE_DIR}/include")
     if(component_DEPENDS)
         list(TRANSFORM component_DEPENDS PREPEND "mikrobi::")
@@ -41,4 +42,20 @@ function(mikrobi_check_portable_sources manifest)
             "Portable source manifest differs from registered sources\n"
             "  Manifest: ${frozen}\n  Registered: ${registered}")
     endif()
+endfunction()
+
+# Every leaf below components/, checked against the frozen source list.
+function(mikrobi_add_portable_core)
+    file(GLOB_RECURSE leaves RELATIVE "${repo}" CONFIGURE_DEPENDS
+        "${repo}/components/CMakeLists.txt")
+    list(SORT leaves)
+    foreach(leaf IN LISTS leaves)
+        get_filename_component(directory "${leaf}" DIRECTORY)
+        add_subdirectory("${repo}/${directory}" "${directory}")
+    endforeach()
+
+    # Keep the original portable quality fixture available for the FW-049 regressions.
+    mikrobi_component(NAME gate_smoke SOURCES "${repo}/components/gate_smoke/gate_smoke.cpp" DEPENDS)
+    target_include_directories(gate_smoke PUBLIC "${repo}/components/gate_smoke")
+    mikrobi_check_portable_sources("${repo}/components/portable_sources.txt")
 endfunction()

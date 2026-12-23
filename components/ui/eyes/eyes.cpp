@@ -289,7 +289,8 @@ void Eyes::draw_mark(Layer &layer, std::uint64_t elapsed) const noexcept {
     case Activity::sleeping: {
         std::size_t begin = 0;
         const std::string_view snore{"z z z"};
-        const auto text = decode_text(snore.substr(0, 1 + 2 * (elapsed / 1200 % 3)));
+        const auto breaths = static_cast<std::size_t>(elapsed / 1200 % 3);
+        const auto text = decode_text(snore.substr(0, 1 + 2 * breaths));
         auto line = take_line(text, begin, area.width / layout_.text_scale);
         if (area.height >= glyph_height * layout_.text_scale) {
             place_line(line, area, layout_.text_scale, tint);

@@ -1,0 +1,3 @@
+# SDK assertions still abort, without their text. Portable contracts are off, as in host-release.
+CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
+CONFIG_LOG_DEFAULT_LEVEL_WARN=y

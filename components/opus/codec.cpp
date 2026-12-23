@@ -102,7 +102,8 @@ void Codec::cancel(Direction direction, Generation through) noexcept {
     current.generation = through;
     current.active = false;
     current.sealed = false;
-    current.head = current.count = current.burst = 0;
+    current.head = current.count = 0;
+    current.burst = 0;
     if (direction == Direction::down) {
         waiting_ = false;
         received_ = {};
@@ -239,7 +240,7 @@ void Codec::record(Lane &current, Usage before, std::uint64_t age, unsigned byte
     stats.max_cpu_us = std::max(stats.max_cpu_us, elapsed);
     stats.max_age_us = std::max(stats.max_age_us, age);
     stats.peak_stack_bytes = std::max(stats.peak_stack_bytes, after.stack_bytes);
-    stats.peak_packet_bytes = std::max(stats.peak_packet_bytes, bytes);
+    stats.peak_packet_bytes = std::max<std::uint32_t>(stats.peak_packet_bytes, bytes);
     stats.longest_burst = std::max(stats.longest_burst, ++current.burst);
     ++stats.packets;
 }
