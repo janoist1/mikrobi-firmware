@@ -572,6 +572,8 @@ Integrate bootloader state, local watchdog, settings/resource checks and DMA/wak
 
 **Own** `tools/flash/`, `docs/bench/layout.md`
 
+**Status** Implemented in W2 and tested on a fake robot, see [evidence](evidence/FW-045.md). The esptool backend never met a device. The owner decisions in [identity](bench/identity.md#open-for-the-owner) still block the first write.
+
 Compare manifest geometry with the app-only layout. Implement a read-only inspector and an explicitly invoked app-only writer. Validate live slot, offsets, power, rollback support, recovery, manifest and bounds before each authorized write. Document the exception path.
 
 - **Accept** A dry run shows exact allowed ranges without private metadata. Active slot, incompatible bootloader/layout, missing rescue, wrong image and erase/whole-chip requests fail closed. No writer runs by default or from CI. Preserve installed NVS, OTA metadata outside the sanctioned selection operation, models and assets.
