@@ -1,3 +1,8 @@
+components/audio/driver/capture.cpp
+components/audio/driver/duplex.cpp
+components/audio/driver/es8388.cpp
+components/audio/driver/playback.cpp
+components/audio/driver/ring.cpp
 components/audio/history/history.cpp
 components/audio/playout/playout.cpp
 components/board/bring_up.cpp

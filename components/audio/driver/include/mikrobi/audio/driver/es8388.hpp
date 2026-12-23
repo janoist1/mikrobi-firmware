@@ -1,0 +1,38 @@
+#ifndef MIKROBI_AUDIO_DRIVER_ES8388_HPP
+#define MIKROBI_AUDIO_DRIVER_ES8388_HPP
+
+#include "mikrobi/board/i2c_bus.hpp"
+
+#include <cstdint>
+
+namespace mikrobi::audio::driver {
+
+// Set-up of the ES8388 as I2S slave with 16 bits and a master clock of 256 times the sample rate.
+// Every call blocks on I2C, so none of them is for a running audio task. One task at a time.
+class Es8388 {
+  public:
+    static constexpr std::uint8_t max_attenuation = 192; // In half dB: -96 dB.
+
+    Es8388(board::I2cBus &bus, std::uint8_t address) noexcept : bus_(bus), address_(address) {}
+
+    // ok if the chip answers.
+    hal::Status probe() noexcept;
+    // Sets everything and powers both directions up. The output stays muted.
+    hal::Status start() noexcept;
+    // Mutes and powers down. Tries every step and returns the first error.
+    hal::Status stop() noexcept;
+    hal::Status mute(bool on) noexcept;
+    // Volume in half dB below full scale. `start` keeps it.
+    hal::Status attenuate(std::uint8_t half_db) noexcept;
+
+  private:
+    hal::Status write(std::uint8_t number, std::uint8_t value) noexcept;
+
+    board::I2cBus &bus_;
+    const std::uint8_t address_;
+    std::uint8_t attenuation_ = max_attenuation; // As after a reset of the chip.
+};
+
+} // namespace mikrobi::audio::driver
+
+#endif

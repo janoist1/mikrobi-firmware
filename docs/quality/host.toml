@@ -12,6 +12,7 @@ compiler = ["Ubuntu clang version 18.1.3", "Ubuntu clang version 18.1.8"]
 sdk = []
 
 [portable]
+"components/audio/driver" = ["components/board", "components/contract", "components/hal"]
 "components/audio/history" = ["components/contract", "components/hal"]
 "components/audio/playout" = ["components/contract", "components/hal", "components/opus", "components/wire"]
 "components/board" = ["components/contract", "components/hal"]

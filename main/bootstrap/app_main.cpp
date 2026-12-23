@@ -12,6 +12,7 @@
 #include "freertos/task.h"
 #include "gate_smoke.hpp"
 #include "home_network.hpp"
+#include "mikrobi/audio/driver/duplex.hpp"
 #include "mikrobi/audio/history.hpp"
 #include "mikrobi/audio/playout.hpp"
 #include "mikrobi/board/bring_up.hpp"
@@ -59,6 +60,9 @@ bool core_linked() noexcept {
            linked<&audio::Playout::begin, &audio::Playout::packet, &audio::Playout::end,
                   &audio::Playout::poll, &audio::Playout::report, &audio::Playout::cancel,
                   &audio::Playout::cancelled>() &&
+           linked<&audio::driver::Duplex::start, &audio::driver::Duplex::poll,
+                  &audio::driver::Duplex::read, &audio::driver::Duplex::write,
+                  &audio::driver::Duplex::take, &audio::driver::Duplex::cancel>() &&
            linked<&diag::CommandLine::push, &diag::Journal::poll,
                   static_cast<void (*)(const diag::Output &, const diag::Journal &,
                                        std::uint32_t) noexcept>(&diag::report)>() &&

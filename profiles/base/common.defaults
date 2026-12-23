@@ -24,3 +24,5 @@ CONFIG_LWIP_SO_LINGER=y
 # CONFIG_MBEDTLS_CLIENT_SSL_SESSION_TICKETS is not set
 # The record buffers are 20 KiB. Internal RAM is for audio and the radio.
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# The audio interrupt also runs while flash is written. It turns sent sound into silence.
+CONFIG_I2S_ISR_IRAM_SAFE=y
