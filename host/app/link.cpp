@@ -80,7 +80,8 @@ wss::Decision Link::refuse(std::uint32_t code, bool profile) noexcept {
 
 wss::Decision Link::before_hello(wss::Bytes bytes) noexcept {
     wire::Event event;
-    const auto *error = codec_.decode(Sender::server, {}, bytes, event) == wire::Status::accept
+    const auto context = online() ? wire::Context{"sim", sid_, &caps_} : wire::Context{};
+    const auto *error = codec_.decode(Sender::server, context, bytes, event) == wire::Status::accept
                             ? std::get_if<wire::Error>(&event.body)
                             : nullptr;
     return error && error->fatal ? terminal(event) : refuse(1002);

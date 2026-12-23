@@ -56,7 +56,8 @@ struct Session {
     virtual Bytes hello() noexcept = 0;
     // A receive callback before the final hello write callback is early,
     // even on the same clock tick. Validate without installing an ack.
-    // Only a fatal error may select a terminal outcome.
+    // Only a fatal error may select a terminal outcome. Also called for the text that
+    // was read behind a held message when a write has failed. It carries the live sid.
     virtual Decision before_hello(Bytes bytes) noexcept = 0;
     // For this generation's new turn, consume its IDs on the first socket
     // byte or release them on local withdrawal. Transport loss ends all IDs.
@@ -236,6 +237,8 @@ class Client {
     void keep(Bytes bytes) noexcept;
     // One look at the rest of the read behind the first held message.
     void look_ahead() noexcept;
+    // Our write failed. Look for the end of the session behind the held message.
+    void verdict() noexcept;
     // Every WebSocket close goes through here, whoever decided it. Retire
     // session timers and the handshake power override. A committed suffix and
     // close share one flush budget, under the write and local abort limits.

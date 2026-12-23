@@ -187,3 +187,50 @@ TEST_CASE("an endless hold ends with the pong and leaves nothing for the next se
     CHECK(r.client.state() == State::ready);
     CHECK(r.app.messages.empty());
 }
+
+TEST_CASE("a failed write behind a held message cannot hide the verdict of the peer") {
+    const auto error = [](const char *rest) {
+        return packet(129, std::string(R"({"v":1,"type":"error","fatal":true,"code":)") + rest);
+    };
+    const auto policy = packet(136, "\x03\xf0");
+    const auto overload = error(R"("overload","retry_ms":90000})");
+    struct Case {
+        std::string behind;
+        State state;
+        Time least; // Until the next attempt.
+    };
+    for (const auto &item :
+         {Case{policy, State::denied, 0}, Case{error(R"("policy"})"), State::denied, 0},
+          Case{overload + packet(136, "\x03\xf5"), State::waiting, 90'000'000},
+          Case{packet(130, "two") + packet(129, "end") + policy, State::denied, 0},
+          Case{packet(129, "end") + packet(136, "\x03\xe8"), State::waiting, 500'000},
+          Case{packet(131, "") + policy, State::waiting, 500'000}}) {
+        for (const std::string way : {"completion", "prefix", "submission"}) {
+            CAPTURE(item.behind.size());
+            CAPTURE(way);
+            Robot r;
+            r.ready();
+            r.app.full = true;
+            r.peer.input = packet(130, "one") + item.behind;
+            r.pump();
+            REQUIRE(r.client.state() == State::ready);
+            REQUIRE(r.client.enqueue(r.client.generation(), Kind::control, "report") == Status::ok);
+            if (way == "prefix") {
+                r.peer.write_chunk = 1;
+                r.pump(2);
+                REQUIRE_FALSE(r.peer.output.empty());
+            }
+            if (way == "submission") {
+                r.peer.admission = Status::disconnected;
+            } else {
+                r.peer.write_status = Status::disconnected;
+            }
+            const auto failed = r.peer.clock.now().us;
+            r.pump();
+            CHECK(r.client.state() == item.state);
+            CHECK(r.client.retry_at() >= (item.least ? failed + item.least : 0));
+            CHECK(r.peer.aborts == 1);
+            CHECK(r.app.messages.empty()); // The turn is lost. Only the verdict counts.
+        }
+    }
+}

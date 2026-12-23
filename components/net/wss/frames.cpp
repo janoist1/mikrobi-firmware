@@ -261,6 +261,24 @@ void Client::look_ahead() noexcept {
     decoder_.reset();
 }
 
+// The turn is lost with the held message, so its other messages mean nothing any more. A
+// refusal or a delay for the next attempt still does.
+void Client::verdict() noexcept {
+    held_.reset();
+    while (fed_ < reading_.value.bytes && state_ == State::ready) {
+        const auto event = decoder_.feed(rx_.data[fed_++], packet_cap_);
+        if (event.error || event.code == Opcode::close) {
+            dispatch(event);
+        } else if (event.code == Opcode::text) {
+            const auto last = session_.before_hello(event.data);
+            if (last.action == Action::deny || last.retry_ms) {
+                close(last.close_code, last.action == Action::deny ? State::denied : State::waiting,
+                      Time{last.retry_ms} * 1000);
+            }
+        }
+    }
+}
+
 void Client::dispatch(detail::Frame event) noexcept {
     if (event.error) {
         close(event.error, State::waiting);

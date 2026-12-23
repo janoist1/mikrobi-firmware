@@ -125,6 +125,12 @@ void Client::connect() noexcept {
 }
 
 void Client::fail(Status status) noexcept {
+    if (held_) {
+        verdict();
+        if (!live(state_)) {
+            return;
+        }
+    }
     // Past ready the peer and the profile have proven themselves.
     const bool denied = !ready_at_ && (status == Status::verification_failed ||
                                        status == Status::unsupported || status == Status::invalid);
@@ -330,7 +336,6 @@ void Client::completions() noexcept {
     // A peer may send a final policy close and disconnect in the same
     // poll. Preserve that verdict even when our concurrent write failed.
     if (writing_.done && live(state_)) {
-        writing_.done = false;
         fail(writing_.value.result.status);
     }
 }

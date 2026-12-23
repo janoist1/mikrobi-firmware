@@ -23,6 +23,7 @@ class MemoryNetwork final : public hal::Network {
 
     bool refuse = false;             // Fail the next connects.
     bool blocked = false;            // The peer takes no bytes.
+    bool deaf = false;               // Our writes fail. What has landed can still be read.
     std::uint64_t down_us = 0;       // Latency on the way to the robot.
     bool stalled = false;            // Nothing arrives. All of it lands at once afterwards.
     std::uint32_t chunk = 1U << 20U; // Bytes per transfer.
@@ -76,6 +77,9 @@ class MemoryNetwork final : public hal::Network {
             }
             const auto status = refuse ? hal::Status::io_error : hal::Status::ok;
             connects_.finish(*entry, status, now, {{entry->request.operation, status}, {}});
+        }
+        if (deaf) {
+            fail(sends_);
         }
         if (auto *entry = sends_.pending(); entry && !blocked && !broken_) {
             const auto bytes = std::min(chunk, entry->buffer.bytes);

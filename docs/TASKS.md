@@ -1,6 +1,6 @@
 # Firmware work breakdown
 
-**72 firmware tasks** · 47 h 5 min of agent effort. [Device calendar](SCHEDULE.md) · [Server and shared tasks](../../mikrobi-server/docs/TASKS.md) · [Protocol](../../mikrobi-server/docs/PROTOCOL.md) · [Measurement and rollback](../../mikrobi-server/docs/MIGRATION.md).
+**73 firmware tasks** · 47 h 35 min of agent effort. [Device calendar](SCHEDULE.md) · [Server and shared tasks](../../mikrobi-server/docs/TASKS.md) · [Protocol](../../mikrobi-server/docs/PROTOCOL.md) · [Measurement and rollback](../../mikrobi-server/docs/MIGRATION.md).
 
 ## How to take one task
 
@@ -411,6 +411,22 @@ A stall of the network ends with all late packets at once. Leave what the playba
 - **Accept** A stall of 250–400 ms at the start or in the middle of a reply costs a pause and no sample. A local cancel mutes at once. A server that never paces ends in `backpressure`.
 - **Verify** Stall and burst on the sim in virtual time, with the end, a cancel of either side and a lost connection behind the full pool. SV-068 repeats the stall between the real server and the sim robot.
 - **Source** The stalled replies that the PR-017 relay found.
+
+### FW-073 · Keep the last word of the server and listen only when asked
+
+**S · 30 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
+
+**Needs** FW-020, FW-062, FW-072 · **Lane** Network
+
+**Own** the write failure path of `components/net/wss/`
+
+**Status** Implemented in W1, see [evidence](evidence/FW-073.md).
+
+Check three open findings before the first conversation on a robot: whether a close 1007 or 1009 disables the robot, whether a failed write hides a verdict behind a held packet, and whether a late timeout or a second stop changes who may listen.
+
+- **Accept** After 1007 or 1009 the robot reconnects with growing backoff. A close 1008 or the `retry_ms` of an overload counts although our write failed while a packet was held. A late failure keeps the resume advice, and no wake older than the last stop opens the capture.
+- **Verify** Repeat each fault on the sim in virtual time. Fail the write as a completion, behind a written prefix and at submission. Restore the old turn rules and see the FW-020 tests fail.
+- **Source** The FW-072 review and the open findings of FW-017 and FW-020.
 
 ## W2 · Target builds and one risk probe
 

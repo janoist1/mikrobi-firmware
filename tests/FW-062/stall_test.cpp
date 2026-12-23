@@ -194,6 +194,50 @@ TEST_CASE("a lost connection behind a full pool is noticed and replaced") {
     CHECK(sim.robot->link().counts().sessions == 2);
 }
 
+TEST_CASE("a failed write behind a full pool keeps the verdict of the server") {
+    const std::string policy =
+        R"({"type":"error","v":1,"sid":"session-1","code":"policy","fatal":true})";
+    const std::string overload = R"({"type":"error","v":1,"sid":"session-1","code":"overload",)"
+                                 R"("fatal":true,"retry_ms":20000})";
+    const std::string revoked{"\x88\x02\x03\xf0", 4};
+    struct Case {
+        std::string text, close;
+        bool denied{};
+    };
+    for (const auto &item :
+         {Case{policy, revoked, true}, Case{{}, revoked, true}, Case{overload, {}, false}}) {
+        // The write fails while packet 21 is held. If that is the last one, the end of the stream
+        // comes next. Its count cannot match any more, but that is no fault of the server.
+        for (const unsigned packets : {21U, 25U}) {
+            CAPTURE(item.text);
+            CAPTURE(packets);
+            VirtualSim sim(reply_of(480 * packets));
+            start(sim);
+            REQUIRE(sim.until([&] { return sim.robot->link().counts().packets_down >= 3; }));
+            sim.network.stalled = true;
+            sim.run(700);
+            if (!item.text.empty()) {
+                sim.server.send_text(item.text);
+            }
+            sim.server.output += item.close;
+            sim.pass();
+            sim.network.stalled = false;
+            sim.network.deaf = true;
+            REQUIRE(sim.until([&] { return !sim.robot->link().online(); }, 400));
+            REQUIRE(sim.saw("full"));
+            REQUIRE(sim.robot->link().counts().packets_down == 20);
+            sim.network.deaf = false;
+            sim.run(19'000);
+            CHECK((sim.robot->outcome() == app::Outcome::denied) == item.denied);
+            CHECK(sim.network.connects == 1);
+            CHECK(sim.robot->link().counts().broken == 1);
+            if (!item.denied) {
+                CHECK(sim.online());
+            }
+        }
+    }
+}
+
 TEST_CASE("the budget of a fault behind waiting packets starts when it is found") {
     auto setup = reply_of(240'000);
     setup.plan.turns[0].gap_after = 31; // The last of the late packets.

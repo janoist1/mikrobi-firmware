@@ -165,6 +165,33 @@ TEST_CASE("a broken or fatal message ends the session, only a refusal denies the
     }
 }
 
+TEST_CASE("bad encoding and size cost the session but never the server") {
+    // The robot finds the fault, or the server closes for one that it found.
+    std::string encoding("\x81\x02\xc1\x80", 4), size("\x81\x7e\x20\x01", 4);
+    const std::string closes[]{{"\x88\x02\x03\xef", 4}, {"\x88\x02\x03\xf1", 4}};
+    for (const auto &fault : {encoding, size, closes[0], closes[1]}) {
+        CAPTURE(static_cast<int>(fault.back()));
+        Setup setup;
+        VirtualSim sim(setup);
+        std::uint64_t window_us = 1'000'000;
+        for (int i = 0; i < 6; ++i) {
+            REQUIRE(sim.until([&] { return sim.robot->link().online(); }, 40'000));
+            sim.server.output += fault;
+            REQUIRE(sim.until([&] { return !sim.robot->link().online(); }, 100));
+            const auto lost_us = sim.clock.now().us;
+            const auto connects = sim.network.connects;
+            REQUIRE(sim.until([&] { return sim.network.connects > connects; }, 40'000));
+            const auto waited_us = sim.clock.now().us - lost_us;
+            CHECK(waited_us + 5'000 >= window_us / 2);
+            CHECK(waited_us <= window_us + 5'000);
+            window_us = std::min<std::uint64_t>(30'000'000, window_us * 2);
+        }
+        REQUIRE(sim.online());
+        sim.robot->link().talk();
+        REQUIRE(sim.until([&] { return sim.robot->link().counts().completed == 1; }));
+    }
+}
+
 TEST_CASE("speech lost behind a slow writer is shown and reported before the cancel") {
     Setup setup;
     setup.plan.turns[0].endpoint_after = 0;
