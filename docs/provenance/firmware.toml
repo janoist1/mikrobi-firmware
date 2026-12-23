@@ -237,7 +237,7 @@ verification_step = "FW-031 pins an unmodified upstream ISC release or maps the 
 
 [[component]]
 id = "recovered-initialization"
-source = "firmware/boards/ai-chatbot-t25s/README.md and ai_chatbot_t25s.cc (vendor pin mapping and JD9853 initialization)"
+source = "firmware/boards/ai-chatbot-t25s/README.md and ai_chatbot_t25s.cc (JD9853 initialization and other vendor sequences)"
 version = "Stock 1.0.6 recovery described in the board README"
 owner = "Unconfirmed"
 license = "Unverified"
@@ -246,12 +246,30 @@ target_use = "hold"
 commercial_distribution = "hold"
 notice = "Withhold the material until rights and notice duties are documented."
 disposition = "hold"
-replacement = "Independently verify pin and timing facts, then write initialization from the panel vendor documentation and a licensed driver."
+replacement = "Write initialization from the panel vendor documentation and a licensed driver."
 tasks = ["FW-004","FW-005","FW-067"]
 evidence = ["legacy:firmware/boards/ai-chatbot-t25s/README.md:3-6","legacy:firmware/boards/ai-chatbot-t25s/README.md:35-38","legacy:firmware/xiaozhi-esp32/main/boards/espressif/ai-chatbot-t25s/ai_chatbot_t25s.cc:42"]
 approval = "pending-owner"
 verified = false
-verification_step = "Owner provides original vendor terms and confirms which board facts and command tables can be used or independently derived."
+verification_step = "Owner provides original vendor terms and confirms which command tables can be used or independently derived."
+
+[[component]]
+id = "t25s-board-facts"
+source = "firmware/boards/ai-chatbot-t25s/config.h and README.md (pin numbers, addresses, clocks, panel size and polarity)"
+version = "Values in profiles/boards/t25s.toml, read from stock 1.0.6 by disassembly"
+owner = "Unconfirmed"
+license = "None. Owner decision for facts, without a vendor grant"
+host_use = "allowed"
+target_use = "allowed"
+commercial_distribution = "hold"
+notice = "Facts only. No vendor code, table or sequence comes with them. The owner allowed them in the public repository on 2026-12-23."
+disposition = "use"
+replacement = "Measure the values on the board."
+tasks = ["FW-005","FW-070"]
+evidence = ["legacy:firmware/boards/ai-chatbot-t25s/README.md:3-6","legacy:firmware/boards/ai-chatbot-t25s/config.h:1-90"]
+approval = "owner-approved"
+verified = true
+verification_step = "FW-016 confirms the values on the device. A review of rights precedes any sale."
 
 [[component]]
 id = "jd9853-driver"

@@ -17,6 +17,8 @@ The owner approved ports of MIT-licensed fork code on 2026-12-21, with the notic
 
 On 2026-12-22, the [31 pending `use` records](../evidence/FW-003.md#w1-owner-decision) including SDL3 and its host audio API were approved by the owner. The ledger marks them `owner-approved` for their listed platforms only. All notice duties and commercial distribution decisions remain unchanged.
 
+On 2026-12-23 the owner allowed the pin mapping and the other hardware facts of the T25S in this public repository, as `t25s-board-facts`. Its verified terms are this decision and its scope. No vendor grant was seen or claimed. The vendor code and the initialization table of the display stay on hold, and so does the commercial decision.
+
 Wake models and manifests, extracted art, fonts, media and other items with unclear rights stay on hold. Espressif-only libraries stay forbidden on the host. These decisions remain due:
 
 1. Provide a per-file author and grant record for the eyes, earcon code, local ES8388 setup, bag, QR and scheduler sources. Identify any imported code. For recovered initialization, obtain the vendor terms or approve an independent implementation from verified hardware facts and published documentation.
