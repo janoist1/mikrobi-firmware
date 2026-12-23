@@ -6,6 +6,10 @@ function(mikrobi_component)
        OR component_UNPARSED_ARGUMENTS OR component_NAME IN_LIST component_DEPENDS)
         message(FATAL_ERROR "Invalid portable component registration")
     endif()
+    # The ESP-IDF project has targets of these names, which only the T25S build would notice.
+    if(component_NAME MATCHES "^(app|flash|monitor|size|bootloader|menuconfig)$")
+        message(FATAL_ERROR "ESP-IDF owns the target name ${component_NAME}")
+    endif()
 
     if(component_SOURCES)
         foreach(source IN LISTS component_SOURCES)

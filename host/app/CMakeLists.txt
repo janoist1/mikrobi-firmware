@@ -7,7 +7,7 @@ add_library(host_app STATIC
     scenario.cpp scenario.hpp
     track.cpp track.hpp)
 target_include_directories(host_app PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(host_app PUBLIC host_audio mikrobi::app mikrobi::hal)
+target_link_libraries(host_app PUBLIC host_audio mikrobi::app_core mikrobi::hal)
 
 # Always type-check the interactive devices, even on machines without SDL.
 add_library(app_sdl_console OBJECT sdl_console.cpp)
