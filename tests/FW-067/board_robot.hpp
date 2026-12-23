@@ -4,6 +4,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <random>
 #include <string>
@@ -52,6 +53,25 @@ struct HangingNetwork final : hal::Network {
 
   private:
     hal::Network &port_;
+};
+
+// Knows no speech. The test says how sure each model is.
+struct ToldEngine final : wake::Engine {
+    unsigned models() const noexcept override { return 2; }
+    bool hear(const wake::Block &pcm) noexcept override {
+        last = pcm;
+        ++blocks;
+        return blocks % 3 == 0;
+    }
+    bool infer(unsigned model, float &probability) noexcept override {
+        probability = says.at(model);
+        return true;
+    }
+    void reset() noexcept override { ++resets; }
+
+    std::array<float, 2> says{};
+    wake::Block last{};
+    unsigned blocks = 0, resets = 0;
 };
 
 // The parts of the robot on spies of the drivers and in one thread. A call to the audio task is
@@ -109,6 +129,9 @@ struct BoardRobot final : app::Bells {
         if (rig.i2s.blocks != blocks) {
             serve();
         }
+        if (const auto hit = phrases.poll()) {
+            hits.push_back(*hit);
+        }
         talk->poll(way);
         journal.poll(recorder);
         const auto now = shared.expression.load();
@@ -159,7 +182,12 @@ struct BoardRobot final : app::Bells {
     diag::Journal journal;
     app::RemoteVoice remote{*this, clock};
     ports::Shared shared;
-    ports::AudioPart audio{rig.duplex, clock, remote, shared, &recorder};
+    wake::Queue::Store ears_store{};
+    wake::Queue ears{ears_store};
+    ToldEngine engine;
+    ports::WakePart phrases{engine, {{{0.9F, 3}, {0.9F, 3}}}, ears, clock, shared};
+    std::vector<wake::Hit> hits;
+    ports::AudioPart audio{rig.duplex, clock, remote, shared, &recorder, &ears};
     SyntheticServer server;
     host::BufferPool buffers{2, 2, wss::send_capacity};
     MemoryNetwork network{server, buffers, clock};

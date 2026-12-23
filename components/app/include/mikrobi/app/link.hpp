@@ -75,6 +75,8 @@ class Link final : private wss::Session, private session::Speaker {
     void fail() noexcept;
     // An injected wake. It never comes from a detector, whatever source the scenario names.
     bool wake(session::Detector source, bool greeting) noexcept;
+    // A detector heard its phrase. The upload starts at `mark` on the capture clock.
+    bool detected(session::Detector source, std::uint64_t mark) noexcept;
 
     bool online() const noexcept { return turn_.state().online; }
     bool denied() const noexcept { return client_.state() == wss::State::denied; }
@@ -85,6 +87,7 @@ class Link final : private wss::Session, private session::Speaker {
         std::uint32_t sessions{}, resumed{}, disconnects{}, completed{}, settled_cancels{};
         std::uint32_t cancels{}, peer_cancels{}, uploads{}, packets_up{}, packets_down{};
         std::uint32_t transcripts{}, scripted_wakes{}, withdrawn_opens{}, aborts{}, recoverable{};
+        std::uint32_t detector_wakes{};
         std::uint32_t speech_lost{}; // Captures that ended because the writer was too slow.
         std::uint32_t last_close{};  // The code of the last close that the robot decided.
         // `completed` counts the outcome ok only. The others ended by turn_end as well.
@@ -107,7 +110,8 @@ class Link final : private wss::Session, private session::Speaker {
     using Opener = std::variant<session::Start, session::Wake>;
     struct Wish {
         Opener opener;
-        std::uint64_t mark{}; // Where speech starts, on the capture clock.
+        std::uint64_t mark{};  // Where speech starts, on the capture clock.
+        bool detected = false; // By a detector.
     };
 
     // wss::Session
@@ -166,7 +170,7 @@ class Link final : private wss::Session, private session::Speaker {
     void watch_transport() noexcept;
     void lose(std::uint64_t detected_us) noexcept;
     void settle_abort() noexcept;
-    bool offer(const Opener &opener) noexcept;
+    bool offer(const Wish &wish) noexcept;
     void offer_wanted() noexcept;
     void playback() noexcept;
     void open_capture() noexcept;
@@ -205,6 +209,7 @@ class Link final : private wss::Session, private session::Speaker {
     wss::Decision decision_;
 
     std::optional<Wish> wanted_; // A start that waits for the last turn to settle.
+    bool detected_ = false;      // Of the wake that is being sent.
     bool resuming_ = false;      // The queued start came from advice, not from the user.
     std::deque<Message> outbox_;
     session::Tag cancel_tag_, cancelled_tag_;

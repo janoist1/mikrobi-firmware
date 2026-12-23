@@ -234,8 +234,8 @@ void Link::apply_control(const session::Action &action) noexcept {
     switch (action.effect) {
     case Effect::reserve:
     case Effect::greeting:
-        ++counts_.scripted_wakes;
-        note("wake_scripted", tag.turn);
+        ++(detected_ ? counts_.detector_wakes : counts_.scripted_wakes);
+        note(detected_ ? "wake" : "wake_scripted", tag.turn);
         send(wss::Kind::turn_open, {tag.generation, tag.turn}, action.detail);
         break;
     case Effect::report: {

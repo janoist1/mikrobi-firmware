@@ -11,15 +11,21 @@
 #include "mikrobi/ports/board_audio.hpp"
 #include "mikrobi/ports/button_port.hpp"
 #include "mikrobi/ports/panel_display.hpp"
+#include "mikrobi/wake/detector.hpp"
+#include "mikrobi/wake/queue.hpp"
 
-// The robot in three parts, one for each task: the session, the audio and what a person sees and
-// presses. Each part has one owner. They share nothing but RemoteVoice and Shared.
+// The robot in four parts, one for each task: the session, the audio, the wake phrases and what a
+// person sees and presses. Each part has one owner. They share nothing but RemoteVoice, wake::Queue
+// and Shared.
 namespace mikrobi::ports {
 
 // What the parts tell each other. In internal RAM, because it is atomic.
 struct Shared {
     std::atomic<app::Expression> expression{app::Expression::sleeping};
     std::atomic<std::uint32_t> presses{0}; // Since the start.
+    // The latest wake that the session has not taken: twice the block that ended it, plus the
+    // model. Zero for none. 32 bits, because the chip has no larger atomics. The block may wrap.
+    std::atomic<std::uint32_t> wake{0};
     enum class Sound : std::uint8_t { off, running, failed };
     std::atomic<Sound> sound{Sound::off};
     // Where the start failed, or `done` for a transfer that stopped later. Written before `failed`.
@@ -47,8 +53,8 @@ Vitals vitals(const Shared &shared, const app::RemoteVoice &remote,
 bool radio_may_start(const Shared &shared, hal::MonotonicTime since,
                      hal::MonotonicTime now) noexcept;
 
-// The session on a network that comes and goes. The button is the only way to start a turn,
-// because there is no wake detector.
+// The session on a network that comes and goes. A turn starts with the button or
+// with a wake phrase. The phrase itself is not uploaded, but what follows it is.
 class Conversation {
   public:
     // Without a bearer it never connects and shows an error. Without sound it shows an error too,
@@ -72,9 +78,17 @@ class Conversation {
     const app::Link &link() const noexcept { return link_; }
 
   private:
+    // The upload starts this long before the end of the block that made the hit. A hit comes 185 to
+    // 445 ms after the end of the phrase (docs/evidence/FW-013.md). Who speaks on without a pause
+    // loses at most a few sounds, and the end of the phrase may be heard too, which the server
+    // ignores as a name. An upload can go back 500 ms at most.
+    static constexpr std::uint64_t reach = 16 * 400;
+
     void watch_sound(Shared::Sound sound) noexcept;
+    void take_wake(std::uint32_t wake) noexcept;
 
     const hal::MonotonicClock &clock_;
+    const app::Voice &voice_;
     app::Observer &observer_;
     Shared &shared_;
     const bool allowed_;
@@ -91,9 +105,10 @@ class Conversation {
 class AudioPart {
   public:
     AudioPart(audio::driver::Duplex &duplex, const hal::MonotonicClock &clock,
-              app::RemoteVoice &remote, Shared &shared, diag::Recorder *recorder) noexcept
+              app::RemoteVoice &remote, Shared &shared, diag::Recorder *recorder,
+              wake::Queue *ears = nullptr) noexcept
         : duplex_(duplex), clock_(clock), remote_(remote), shared_(shared), sound_(duplex, clock),
-          voice_(clock, sound_, tail, recorder) {}
+          voice_(clock, sound_, tail, recorder, ears) {}
 
     // Blocks for up to 1.5 s. After a failure `poll` tries again every 5 s.
     audio::driver::Outcome start() noexcept;
@@ -125,6 +140,28 @@ class AudioPart {
     BoardSound sound_;
     app::VoicePath voice_;
     std::uint64_t restart_us_ = 0;
+};
+
+// The wake phrases. It only exists if there are models.
+class WakePart {
+  public:
+    // The models learned the level of the old firmware: three times the microphone, saturated and
+    // without noise suppression. The capture comes without the speech gain, so a new speech gain
+    // does not change what the models hear.
+    static constexpr unsigned gain = 3;
+
+    WakePart(wake::Engine &engine, const wake::Rules &rules, wake::Queue &ears,
+             const hal::MonotonicClock &clock, Shared &shared) noexcept
+        : ears_(ears), detector_(engine, rules, gain, clock), shared_(shared) {}
+
+    // Takes what has come, up to the first hit, and gives the hit to the session.
+    std::optional<wake::Hit> poll() noexcept;
+    wake::Detector &detector() noexcept { return detector_; }
+
+  private:
+    wake::Queue &ears_;
+    wake::Detector detector_;
+    Shared &shared_;
 };
 
 // Button and eyes. The board is up and lit already.

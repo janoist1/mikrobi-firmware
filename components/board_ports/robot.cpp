@@ -1,5 +1,7 @@
 #include "mikrobi/ports/robot.hpp"
 
+#include <algorithm>
+#include <tuple>
 #include <utility>
 
 namespace mikrobi::ports {
@@ -9,7 +11,8 @@ namespace {
 constexpr std::uint64_t doubt_again_us = 300'000'000;
 constexpr std::uint64_t stop_limit_us = 2'000'000;
 constexpr std::uint64_t audio_limit_us = 3'000'000; // A start of the audio takes 1.5 s at most.
-constexpr std::uint32_t still_ms = 200;             // Of the audio task, which passes every 10 ms.
+constexpr std::uint32_t block = std::tuple_size_v<wake::Block>;
+constexpr std::uint32_t still_ms = 200; // Of the audio task, which passes every 10 ms.
 
 std::uint32_t milliseconds(std::uint64_t us) noexcept {
     return static_cast<std::uint32_t>(us / 1000);
@@ -39,7 +42,7 @@ bool radio_may_start(const Shared &shared, hal::MonotonicTime since,
 
 Conversation::Conversation(const app::Link::Ports &ports, const app::Link::Config &config,
                            app::Link::Random random, Shared &shared)
-    : clock_(ports.clock), observer_(ports.observer), shared_(shared),
+    : clock_(ports.clock), voice_(ports.voice), observer_(ports.observer), shared_(shared),
       allowed_(!config.bearer.empty()), link_(ports, config, std::move(random)) {}
 
 void Conversation::watch_sound(Shared::Sound sound) noexcept {
@@ -52,6 +55,16 @@ void Conversation::watch_sound(Shared::Sound sound) noexcept {
                     broken_ ? static_cast<int>(step) : 0});
 }
 
+// The session trails the capture clock by a pass, so the wake may be a little ahead of it.
+void Conversation::take_wake(std::uint32_t wake) noexcept {
+    constexpr std::uint32_t blocks = UINT32_MAX / 2; // Where the number of a block wraps.
+    const auto heard = voice_.heard();
+    const auto passed = (static_cast<std::uint32_t>(heard / block) - wake / 2) & blocks;
+    const auto back = reach + (passed > blocks / 2 ? 0 : std::uint64_t{passed} * block);
+    link_.detected(wake % 2 == 0 ? session::Detector::model_a : session::Detector::model_b,
+                   heard - std::min(heard, back));
+}
+
 void Conversation::poll(std::uint32_t way) noexcept {
     link_.follow(allowed_ ? way : 0);
     const auto sound = shared_.sound.load(std::memory_order_acquire);
@@ -62,6 +75,11 @@ void Conversation::poll(std::uint32_t way) noexcept {
         if (sound == Shared::Sound::running) {
             link_.talk();
         }
+    }
+    // What the session cannot take now is forgotten, because a late start surprises.
+    const auto wake = shared_.wake.exchange(0, std::memory_order_relaxed);
+    if (wake != 0 && sound == Shared::Sound::running) {
+        take_wake(wake);
     }
     if (sound != Shared::Sound::running) {
         link_.fail(); // Also a turn that the server asked for.
@@ -132,6 +150,19 @@ void AudioPart::poll() noexcept {
     duplex_.stop();
     sound_.playback().poll(); // The driver starts only after all its results are taken.
     start();
+}
+
+std::optional<wake::Hit> WakePart::poll() noexcept {
+    std::optional<wake::Hit> hit;
+    for (const wake::Queue::Heard *heard = nullptr; !hit && (heard = ears_.front()) != nullptr;) {
+        hit = detector_.hear(heard->first, heard->pcm);
+        ears_.pop();
+    }
+    if (hit) {
+        shared_.wake.store(static_cast<std::uint32_t>(hit->end / block) * 2 + hit->model,
+                           std::memory_order_relaxed);
+    }
+    return hit;
 }
 
 void FrontPart::pressed(const hal::ButtonEvent &event) noexcept {

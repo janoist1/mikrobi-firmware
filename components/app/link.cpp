@@ -509,14 +509,14 @@ void Link::begin_marks(diag::Origin origin) noexcept {
 // Turn takes a start only while idle, and a wake only with a free writer. During the short wait for
 // the settlement of a cancel the wish is kept with the tag of its observation and offered again.
 // Its mark stays at the press, so what was said while it waited is uploaded too.
-bool Link::offer(const Opener &opener) noexcept {
+bool Link::offer(const Wish &wish) noexcept {
     const auto phase = turn_.state().phase;
     if (!online() || stopping_us_ || (phase != Phase::idle && phase != Phase::waiting)) {
         return false; // No voice barge-in: a wake during a turn has no effect.
     }
-    begin_marks(std::holds_alternative<session::Wake>(opener) ? diag::Origin::wake
-                                                              : diag::Origin::button);
-    wanted_ = Wish{opener, voice_.heard()};
+    begin_marks(std::holds_alternative<session::Wake>(wish.opener) ? diag::Origin::wake
+                                                                   : diag::Origin::button);
+    wanted_ = wish;
     offer_wanted();
     flush();
     settle_abort();
@@ -530,6 +530,7 @@ void Link::offer_wanted() noexcept {
     const auto wish = *std::exchange(wanted_, std::nullopt);
     voice_.arm(wish.mark);
     resuming_ = false;
+    detected_ = wish.detected;
     const auto result = std::visit([this](const auto &input) { return step(input); }, wish.opener);
     if (result == Result::retry) {
         wanted_ = wish;
@@ -555,7 +556,7 @@ bool Link::talk() noexcept {
     case Phase::waiting:
         if (!wanted_) {
             note("talk");
-            return offer(session::Start{turn_.tag()});
+            return offer({session::Start{turn_.tag()}, voice_.heard()});
         }
         [[fallthrough]]; // The second press takes the first one back.
     default:
@@ -592,7 +593,11 @@ bool Link::give_up(session::Cause cause) noexcept {
 }
 
 bool Link::wake(session::Detector source, bool greeting) noexcept {
-    return offer(session::Wake{turn_.tag(), source, greeting});
+    return offer({session::Wake{turn_.tag(), source, greeting}, voice_.heard()});
+}
+
+bool Link::detected(session::Detector source, std::uint64_t mark) noexcept {
+    return offer({session::Wake{turn_.tag(), source, false}, mark, true});
 }
 
 } // namespace mikrobi::app

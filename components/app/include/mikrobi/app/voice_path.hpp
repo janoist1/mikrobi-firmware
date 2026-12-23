@@ -10,6 +10,7 @@
 #include "mikrobi/app/voice.hpp"
 #include "mikrobi/audio/stream.hpp"
 #include "mikrobi/opus/codec.hpp"
+#include "mikrobi/wake/queue.hpp"
 
 namespace mikrobi::app {
 
@@ -19,8 +20,10 @@ namespace mikrobi::app {
 class VoicePath : public Voice, private opus::Meter {
   public:
     // `tail` is the acoustic tail after playback in 16 kHz samples. Everything is borrowed.
+    // `ears` gets the capture before the speech gain, but nothing while an upload is open, while
+    // the robot speaks and in the tail after it. There is no interruption by voice.
     VoicePath(const hal::MonotonicClock &clock, Sound &sound, hal::SampleDuration tail,
-              diag::Recorder *recorder = nullptr) noexcept;
+              diag::Recorder *recorder = nullptr, wake::Queue *ears = nullptr) noexcept;
     ~VoicePath() override = default;
     VoicePath(const VoicePath &) = delete;
     VoicePath &operator=(const VoicePath &) = delete;
@@ -74,6 +77,7 @@ class VoicePath : public Voice, private opus::Meter {
     Marker marker_;
     dsp::EnergyVad vad_;
     dsp::FrontEnd front_;
+    wake::Queue *const ears_;
     audio::History history_;
     opus::Storage storage_;
     std::optional<opus::Codec> codec_;

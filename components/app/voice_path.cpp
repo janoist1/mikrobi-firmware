@@ -23,10 +23,10 @@ constexpr std::uint64_t history_reach = 8000; // PROTOCOL.md: at most 500 ms bef
 } // namespace
 
 VoicePath::VoicePath(const hal::MonotonicClock &clock, Sound &sound, hal::SampleDuration tail,
-                     diag::Recorder *recorder) noexcept
+                     diag::Recorder *recorder, wake::Queue *ears) noexcept
     : clock_(clock), sound_(sound), marker_(recorder),
-      front_(vad_, {sound.source(), dsp::Mode::speech, sound.gain_q8()}), history_(tail),
-      tail_(tail.value) {}
+      front_(vad_, {sound.source(), dsp::Mode::speech, sound.gain_q8()}), ears_(ears),
+      history_(tail), tail_(tail.value) {}
 
 bool VoicePath::configure(const Format &format) noexcept {
     close_upload();
@@ -90,6 +90,9 @@ void VoicePath::captured(const hal::CapturedAudio &event) noexcept {
     dsp::Frame frame;
     if (listen({capture_base_ + event.first.value}, transfer.buffer, frame) == Status::ok) {
         mark_speech(frame.voiced);
+        if (ears_ != nullptr && !uploading_ && !audible_ && frame.first.value >= clean_) {
+            ears_->push(frame.first.value, frame.wake);
+        }
         [[maybe_unused]] const auto pushed =
             history_.push(frame.first, frame.speech, frame.discontinuity);
         MIKROBI_ENSURE(pushed == Status::ok);

@@ -109,7 +109,7 @@ void report(const app::Robot &robot, std::uint64_t elapsed_us, int code) {
         {"peer_cancels", link.peer_cancels},
         {"recoverable_errors", link.recoverable},
         {"scripted_wakes", link.scripted_wakes},
-        {"detector_wakes", 0}, // No detector is linked, so this can never be anything else.
+        {"detector_wakes", link.detector_wakes}, // The sim links no detector, so it stays 0.
         {"speech_lost", link.speech_lost},
         {"withdrawn_opens", link.withdrawn_opens},
         {"transport_aborts", link.aborts},
