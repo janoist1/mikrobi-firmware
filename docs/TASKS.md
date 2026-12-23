@@ -438,6 +438,8 @@ Check three open findings before the first conversation on a robot: whether a cl
 
 **Own** `docs/bench/identity.md`
 
+**Status** Reviewed offline in W2, see [evidence](evidence/FW-001.md). Open: the owner's confirmation, and the blocking rows for FW-045 in [identity](bench/identity.md#unknowns-and-contradictions).
+
 Reconcile the owner's approved manifests and existing filtered observations for A, slot roles, SDK, models, board source, partition geometry, rollback and local rescue. Record drift without touching the T25S.
 
 - **Accept** Identify app, bootloader, partitions, archived binary, matching add-on, assets and operator return procedure. Flag unknowns for FW-045. Every live preflight must confirm the installed state before writing. Stock is dispensable.
