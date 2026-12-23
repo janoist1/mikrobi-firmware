@@ -25,6 +25,10 @@ tools/ci.sh
 
 The script runs the debug ASan/UBSan, optimized release and TSan presets in separate build directories. Run `tools/ci.sh --fast` for pre-commit checks. [Host toolchain](docs/quality/host.toml) · [Gate proof](docs/quality/GATE_PROOF.md)
 
+## Build the T25S image
+
+`.github/workflows/t25s.yml` builds both profiles with ESP-IDF v6.0.2 on a hosted runner, on `main`, `gate/**`, `target/**` and pull requests. In an ESP-IDF v6.0.2 environment `tools/build/t25s.py release` does the same. It builds twice from nothing, compares and checks the images and writes `build/t25s-release/manifest.json`. It never talks to a device.
+
 ## Planned layout
 
 | Path | Responsibility |

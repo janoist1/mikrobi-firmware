@@ -388,7 +388,7 @@ Orchestrate N isolated instances of the actual sim robot against one selected v1
 
 **Own** `tools/resource_budget/`
 
-**Status** Moved to W2 in reduced form by the owner's decision of 2026-12-22. Open.
+**Status** Moved to W2 in reduced form by the owner's decision of 2026-12-22. Open. FW-004 landed the app limit and the static RAM numbers from the target map.
 
 Exercise stack high-water checks on host workers. Prepare linker-map accounting, baseline ceilings and synthetic fixtures for the W2 ESP32-S3 profiles. Extend the FW-050 scenario through its test interfaces with concurrent conversation, BLE, camera and OTA demand, using doubles for missing capabilities.
 
@@ -468,6 +468,8 @@ Check `CONFIG_NN_OPTIMIZED=y` and `CONFIG_ESP_TFLITE_MICRO_USE_ESP_NN=y` against
 
 **Own** `profiles/base/`, `CMakeLists.txt`, `tools/build/`, `main/CMakeLists.txt`, `main/bootstrap/`, `idf_component.yml`, `dependencies.lock`
 
+**Status** Implemented in W2 for the first real conversation, see [evidence](evidence/FW-004.md). Nothing ran on a chip or in QEMU yet.
+
 Consume the FW-058 core list. Pin IDF, compiler, components, exact target and two distinct output profiles. Supply build-only entry points, local CMake registration and an image/map manifest. Cross-build on the Mac against the reviewed layout manifest. FW-045 checks installed geometry separately. Start size, map, stack and FW-065 boot checks with the first build.
 
 - **Accept** Two clean builds per profile produce identical app and layout digests, with map and toolchain manifest. Keep per-device inputs and write commands outside the build. Strip reproducibility-sensitive timestamps or derive them from pinned inputs.
@@ -495,6 +497,8 @@ Use the first FW-004 build on the Mac. Pin the IDF v6.0.2 `qemu-xtensa` fork and
 **Needs** FW-004, FW-049, FW-065, FW-068 · **Lane** Target CI
 
 **Own** `.github/workflows/t25s.yml`, `tools/target_quality/`
+
+**Status** Started by FW-004: the hosted workflow, the app limit, the source list and the static RAM report. Open: ceilings, stack, boot, notices and lint.
 
 From the first target revision run both profiles, FW-065 and the [package and map checks](QUALITY.md#required-ci-on-every-commit) on the Mac and in CI. Freeze static internal SRAM, DRAM and IRAM ceilings per profile. Enforce partition fit and notices. Check compiler stack-usage reports and worst call paths against task budgets as drivers and features land.
 

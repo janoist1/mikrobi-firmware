@@ -25,7 +25,7 @@ template <auto Entry> const volatile auto root = Entry;
 template <auto... Entries> bool linked() noexcept { return (... && (root<Entries> != nullptr)); }
 
 // Nothing runs the core before the adapters exist. These entry points keep every portable source
-// in the image, which tools/build/t25s.py checks. The composition of FW-011 replaces them.
+// in the image, which tools/build/t25s.py checks. FW-067 replaces them.
 bool core_linked() noexcept {
     return linked<&gate_smoke::positive, &hal::duration_us>() &&
            linked<&audio::History::push, &audio::History::read, &audio::History::wake,

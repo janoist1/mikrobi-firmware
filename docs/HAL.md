@@ -95,7 +95,7 @@ operations when that handler returns.
    Use a unique valid CMake target name and paths relative to the leaf.
    Leave `SOURCES` empty for a header-only component. The host discovers the
    leaves recursively and rejects any mismatch against `components/portable_sources.txt`.
-   FW-004 will supply the target helper behind the same leaf call.
+   The target build runs the same registration and check through `tools/build/CMakeLists.txt`.
 3. Register the source paths in `components/portable_sources.txt` and direct
    portable dependency edges in `docs/quality/host.toml`. Use the host
    test inventory for new required cases.
