@@ -51,6 +51,7 @@ class RemoteVoice final : public Voice {
     void arm(std::uint64_t mark) noexcept override;
     void arm_resume() noexcept override;
     std::optional<wire::Count> open() noexcept override;
+    bool deaf() const noexcept override { return deaf_; }
     void upload(wire::Count stream) noexcept override;
     audio::CaptureStatus encode(Upload &out) noexcept override;
     void finish() noexcept override;

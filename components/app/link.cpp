@@ -464,6 +464,14 @@ void Link::open_capture() noexcept {
     if (!opening_) {
         opening_ = voice_.open();
     }
+    if (!opening_ && voice_.deaf()) {
+        if (phase == Phase::queued) { // The turn owner reports only the loss in an open turn.
+            ++counts_.speech_lost;
+            note("speech_lost");
+        }
+        abort_turn(session::Cause::backpressure, now());
+        return;
+    }
     if (opening_) {
         // The history only opens behind the acoustic tail, so a retried commit stays clean.
         step(session::Commit{turn_.tag(), true, config_.manual, *opening_});
@@ -566,14 +574,18 @@ bool Link::finish() noexcept {
     return true;
 }
 
-bool Link::cancel() noexcept {
+bool Link::cancel() noexcept { return give_up(session::Cause::button); }
+
+void Link::fail() noexcept { give_up(session::Cause::media_gap); }
+
+bool Link::give_up(session::Cause cause) noexcept {
     const auto phase = turn_.state().phase;
     const bool acts = wanted_ || (phase != Phase::idle && phase != Phase::waiting);
     if (wanted_) {
         marker_.finish(diag::Outcome::cancelled); // It has no turn yet that could end.
     }
     wanted_.reset();
-    abort_turn(session::Cause::button, now());
+    abort_turn(cause, now());
     flush();
     settle_abort();
     return acts;

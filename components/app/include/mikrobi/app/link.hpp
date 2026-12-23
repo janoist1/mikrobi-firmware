@@ -71,6 +71,8 @@ class Link final : private wss::Session, private session::Speaker {
     bool talk() noexcept;
     bool finish() noexcept;
     bool cancel() noexcept;
+    // The microphone or the speaker is gone, so whatever turn there is ends.
+    void fail() noexcept;
     // An injected wake. It never comes from a detector, whatever source the scenario names.
     bool wake(session::Detector source, bool greeting) noexcept;
 
@@ -152,9 +154,11 @@ class Link final : private wss::Session, private session::Speaker {
     void ended() noexcept;
     void mark(diag::Event event) noexcept { marker_.mark(event, clock_.now()); }
     void begin_marks(diag::Origin origin) noexcept;
+    bool give_up(session::Cause cause) noexcept;
     void abort_turn(session::Cause cause, std::uint64_t detected_us) noexcept;
 
     void send(wss::Kind kind, const wire::Event &event) noexcept;
+    void send(wss::Kind kind, session::Tag tag, const session::Detail &detail) noexcept;
     void flush() noexcept;
     bool submit(const Message &item) noexcept;
     void purge(std::uint32_t turn, bool upload_only) noexcept;

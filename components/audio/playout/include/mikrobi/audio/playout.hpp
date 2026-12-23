@@ -35,9 +35,10 @@ struct PlaybackPool {
     // underrun silence, and can accept the next generation.
     virtual bool idle() const noexcept = 0;
     virtual std::uint64_t underruns() const noexcept = 0;
-    // Samples the device has consumed, silence included, at any rate or origin.
-    // Must move within a block, which hal-v1.0 completions cannot show, and only
-    // when the device does. For the host port: counts().host_frames - queued(false).
+    // Samples the device has consumed, at any rate or origin. Must move at least once
+    // per 10 ms block, and only when the device does. A device that sends silence while a
+    // block waits must leave it out, or a reply that never sounds looks like progress.
+    // For the host port: counts().host_frames - queued(false).
     virtual std::uint64_t consumed() const noexcept = 0;
 };
 

@@ -70,6 +70,7 @@ struct Script final : app::Voice {
         uploading = true;
         return static_cast<wire::Count>(mark);
     }
+    bool deaf() const noexcept override { return false; }
     void upload(wire::Count) noexcept override {}
     CaptureStatus encode(app::Upload &out) noexcept override {
         ++calls;

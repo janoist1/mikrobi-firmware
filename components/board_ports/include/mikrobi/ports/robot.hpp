@@ -19,13 +19,19 @@ namespace mikrobi::ports {
 struct Shared {
     std::atomic<app::Expression> expression{app::Expression::sleeping};
     std::atomic<std::uint32_t> presses{0}; // Since the start.
+    enum class Sound : std::uint8_t { starting, running, failed };
+    std::atomic<Sound> sound{Sound::starting};
+    // Where the start failed, or `done` for a transfer that stopped later. Written before `failed`.
+    std::atomic<audio::driver::Step> fault{};
 };
 
 // The session on a network that comes and goes. The button is the only way to start a turn,
 // because there is no wake detector.
 class Conversation {
   public:
-    // Without a bearer it never connects and shows an error.
+    // Without a bearer it never connects and shows an error. Without sound it shows an error too,
+    // refuses the button and ends the turn. The observer hears of each change once: `audio_failed`
+    // with the step, and `audio_back`.
     Conversation(const app::Link::Ports &ports, const app::Link::Config &config,
                  app::Link::Random random, Shared &shared);
 
@@ -44,9 +50,13 @@ class Conversation {
     const app::Link &link() const noexcept { return link_; }
 
   private:
+    void watch_sound(Shared::Sound sound) noexcept;
+
     const hal::MonotonicClock &clock_;
+    app::Observer &observer_;
     Shared &shared_;
     const bool allowed_;
+    bool broken_ = false; // The sound, as last told.
     app::Link link_;
     app::Mood mood_;
     std::uint32_t presses_ = 0;
@@ -59,11 +69,12 @@ class Conversation {
 class AudioPart {
   public:
     AudioPart(audio::driver::Duplex &duplex, const hal::MonotonicClock &clock,
-              app::RemoteVoice &remote, diag::Recorder *recorder) noexcept
-        : duplex_(duplex), clock_(clock), remote_(remote), sound_(duplex, clock),
+              app::RemoteVoice &remote, Shared &shared, diag::Recorder *recorder) noexcept
+        : duplex_(duplex), clock_(clock), remote_(remote), shared_(shared), sound_(duplex, clock),
           voice_(clock, sound_, tail, recorder) {}
 
-    audio::driver::Outcome start() noexcept { return duplex_.start(); }
+    // Blocks for up to 1.5 s. After a failure `poll` tries again every second or so.
+    audio::driver::Outcome start() noexcept;
     // After each wait on the I2S port.
     void poll() noexcept;
     // Blocks for up to 0.3 s. The session has to be stopped, because its calls fail from here on.
@@ -85,6 +96,7 @@ class AudioPart {
     audio::driver::Duplex &duplex_;
     const hal::MonotonicClock &clock_;
     app::RemoteVoice &remote_;
+    Shared &shared_;
     BoardSound sound_;
     app::VoicePath voice_;
     std::uint64_t restart_us_ = 0;

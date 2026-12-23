@@ -45,6 +45,8 @@ class Voice {
     virtual void arm_resume() noexcept = 0;
     // The size of the clean prefix once the armed capture is open. Call until it has a value.
     virtual std::optional<wire::Count> open() noexcept = 0;
+    // The capture is lost: it cannot open, or go on, before it is armed again.
+    virtual bool deaf() const noexcept = 0;
     virtual void upload(wire::Count stream) noexcept = 0;
     // ok fills one packet, wait needs more speech, everything else ends the capture.
     virtual audio::CaptureStatus encode(Upload &out) noexcept = 0;

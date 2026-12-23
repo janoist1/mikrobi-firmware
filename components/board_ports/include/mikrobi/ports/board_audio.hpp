@@ -44,6 +44,8 @@ class BoardPlayback final : public hal::AudioPlayback, public audio::Stream<hal:
 
     std::uint64_t accepted() const noexcept { return accepted_; }
     std::uint64_t written() const noexcept { return written_; }
+    // Of live jobs, when the DMA has sent their block. Silence is not in it.
+    std::uint64_t rendered() const noexcept { return rendered_; }
 
   private:
     void collect() noexcept;
@@ -52,9 +54,9 @@ class BoardPlayback final : public hal::AudioPlayback, public audio::Stream<hal:
     void purge(hal::Status reason) noexcept;
 
     audio::driver::Duplex &duplex_;
-    std::uint64_t accepted_ = 0, written_ = 0; // Samples since the start.
-    unsigned in_driver_ = 0;                   // Writes of live jobs.
-    unsigned abandoned_ = 0;                   // Writes before them whose jobs have ended.
+    std::uint64_t accepted_ = 0, written_ = 0, rendered_ = 0; // Samples since the start.
+    unsigned in_driver_ = 0;                                  // Writes of live jobs.
+    unsigned abandoned_ = 0; // Writes before them whose jobs have ended.
     bool sealed_ = false;
 };
 
@@ -81,7 +83,7 @@ class BoardSound final : public app::Sound {
     std::uint64_t underruns() const noexcept override {
         return duplex_.playback().counts().underruns;
     }
-    std::uint64_t consumed() const noexcept override { return duplex_.playback().sent(); }
+    std::uint64_t consumed() const noexcept override { return playback_.rendered(); }
 
   private:
     audio::driver::Duplex &duplex_;

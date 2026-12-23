@@ -1,6 +1,7 @@
 #include "mikrobi/app/link.hpp"
 
 #include <algorithm>
+#include <type_traits>
 #include <variant>
 
 #include "mikrobi/contract/contract.hpp"
@@ -226,7 +227,7 @@ void Link::apply_control(const session::Action &action) noexcept {
     case Effect::greeting:
         ++counts_.scripted_wakes;
         note("wake_scripted", tag.turn);
-        send(wss::Kind::turn_open, {sid_, tag.turn, 0, std::get<wire::WakeEvent>(action.detail)});
+        send(wss::Kind::turn_open, {tag.generation, tag.turn}, action.detail);
         break;
     case Effect::report: {
         const auto &report = std::get<wire::Playout>(action.detail);
@@ -235,7 +236,7 @@ void Link::apply_control(const session::Action &action) noexcept {
         if (report.drained) {
             note("drained", tag.turn, tag.stream, report.played);
         }
-        send(wss::Kind::control, {sid_, tag.turn, tag.stream, report});
+        send(wss::Kind::control, tag, action.detail);
         break;
     }
     case Effect::fence:
@@ -257,13 +258,13 @@ void Link::apply_control(const session::Action &action) noexcept {
         }
         cancel_tag_ = tag;
         note("cancel", tag.turn);
-        send(wss::Kind::cancel, {sid_, tag.turn, 0, std::get<wire::Cancel>(action.detail)});
+        send(wss::Kind::cancel, {tag.generation, tag.turn}, action.detail);
         break;
     case Effect::cancelled:
         cancelled_tag_ = tag;
         // Crossed cancels end the same turn. Only the first one says why.
         counts_.broken += cancelled_ != tag.turn ? 1U : 0U;
-        send(wss::Kind::cancelled, {sid_, tag.turn, 0, std::get<wire::Cancelled>(action.detail)});
+        send(wss::Kind::cancelled, {tag.generation, tag.turn}, action.detail);
         break;
     case Effect::close:
         close_ = std::get<session::Count>(action.detail);
@@ -277,7 +278,7 @@ void Link::apply_control(const session::Action &action) noexcept {
         break;
     case Effect::retry_capture: // The turn is fenced, so the error names none (ERR-3).
         note("retry_capture");
-        send(wss::Kind::control, {sid_, 0, 0, std::get<wire::Error>(action.detail)});
+        send(wss::Kind::control, {}, action.detail);
         break;
     default: // No tools, hints or notices are offered. Disconnect has no work of its own.
         break;
@@ -319,6 +320,20 @@ void Link::send(wss::Kind kind, const wire::Event &event) noexcept {
     MIKROBI_ENSURE(status == wire::Status::accept);
     const auto stream = opener(kind) ? event.stream : 0;
     outbox_.push_back({kind, event.turn, stream, detected_us_, text_.substr(0, length)});
+}
+
+// One event on the stack, where every caller would have its own.
+void Link::send(wss::Kind kind, session::Tag tag, const session::Detail &detail) noexcept {
+    wire::Event event{sid_, tag.turn, tag.stream, {}};
+    std::visit(
+        [&event](const auto &body) {
+            using Part = std::decay_t<decltype(body)>;
+            if constexpr (!std::is_same_v<Part, session::Count>) {
+                event.body.emplace<Part>(body);
+            }
+        },
+        detail);
+    send(kind, event);
 }
 
 bool Link::submit(const Message &item) noexcept {

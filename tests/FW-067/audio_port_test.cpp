@@ -5,6 +5,7 @@
 
 #include "FW-011/fakes.hpp"
 #include "allocation.hpp"
+#include "mikrobi/audio/playout.hpp"
 #include "mikrobi/ports/absent.hpp"
 #include "mikrobi/ports/board_audio.hpp"
 
@@ -251,6 +252,80 @@ TEST_CASE("a copy that the DMA overtakes is repeated and does not end the stream
         CHECK(desk.played.events[i].rendered.value == (i == 0 ? 240 : 120));
     }
     CHECK(desk.sound.idle());
+}
+
+TEST_CASE("only samples of the reply count as consumed, once their block is sent") {
+    Desk desk;
+    desk.run(3);
+    REQUIRE(desk.rig.duplex.playback().sent() > 0);
+    CHECK(desk.sound.consumed() == 0); // Silence so far.
+    REQUIRE(desk.say(1, 1, 0) == Status::ok);
+    desk.poll();
+    while (desk.played.events.empty()) {
+        CHECK(desk.sound.consumed() == 0);
+        desk.run(1);
+    }
+    CHECK(desk.sound.consumed() == 240);
+
+    // Every copy comes too late, so only silence goes out.
+    REQUIRE(desk.say(1, 2, 1) == Status::ok);
+    const auto sent = desk.rig.duplex.playback().sent();
+    desk.rig.i2s.read_cost = 12'000;
+    for (int i = 0; i < 20; ++i) {
+        desk.sound.playback().poll();
+    }
+    desk.rig.i2s.read_cost = 0;
+    CHECK(desk.rig.duplex.playback().counts().late > 5);
+    CHECK(desk.rig.duplex.playback().sent() > sent + 5 * 240);
+    CHECK(desk.sound.consumed() == 240);
+}
+
+TEST_CASE("a reply whose every block comes too late ends after one second") {
+    // Time passes only inside the poll of the port, so each of its copies takes too long.
+    struct Late final : hal::AudioPlayback, opus::Meter {
+        explicit Late(Desk &owner) : desk(owner) {}
+        Status play(hal::Request request, hal::AudioBlock block,
+                    hal::Receiver<hal::PlayedAudio> receiver) noexcept override {
+            return desk.sound.playback().play(request, block, receiver);
+        }
+        void poll() noexcept override {
+            desk.rig.i2s.read_cost = slow ? 12'000 : 0;
+            desk.sound.playback().poll();
+            desk.rig.i2s.read_cost = 0;
+        }
+        void cancel(hal::Generation through) noexcept override {
+            desk.sound.playback().cancel(through);
+        }
+        opus::Usage read() const noexcept override { return {}; }
+        Desk &desk;
+        bool slow = true;
+    };
+    Desk desk;
+    Late port{desk};
+    opus::Storage storage;
+    opus::Codec codec{storage, desk.clock, port, {20, 20}};
+    audio::Playout player{codec, 20, desk.clock, port, desk.sound, {1, 4}};
+    const audio::PlaybackStream stream{{1}, 2};
+    REQUIRE(player.begin(stream) == Status::ok);
+    for (wire::Count i = 0; i < 4; ++i) {
+        REQUIRE(player.packet(stream.generation, {stream.id, i, 480 * i, false}, {{0x08}, 1}) ==
+                Status::ok);
+    }
+    const auto start = desk.rig.chip.time;
+    auto status = Status::ok;
+    while (status == Status::ok && desk.rig.chip.time - start < 3'000'000) {
+        desk.rig.i2s.run_blocks(1);
+        status = player.poll();
+    }
+    CHECK(status == Status::timed_out);
+    CHECK(desk.rig.chip.time - start < 1'200'000);
+    CHECK(desk.rig.duplex.playback().counts().late > 5);
+    port.slow = false;
+    for (int i = 0; i < 20; ++i) {
+        desk.rig.i2s.run_blocks(1);
+        player.poll();
+    }
+    CHECK(player.cancelled(stream)->played == 0);
 }
 
 TEST_CASE("a dead speaker ends all blocks, and the port refuses new ones") {

@@ -3,6 +3,7 @@
 
 #include <doctest.h>
 
+#include <algorithm>
 #include <memory>
 #include <random>
 #include <string>
@@ -130,6 +131,11 @@ struct BoardRobot final : app::Bells {
         return until([this] { return talk->link().online(); });
     }
     void press() { ++shared.presses; }
+    std::size_t noted(const std::string &name) const {
+        return static_cast<std::size_t>(
+            std::count_if(log.events.begin(), log.events.end(),
+                          [&name](const app::Event &event) { return event.name == name; }));
+    }
     // As the sim lists them: the prefix of an upload depends on the time of the pass.
     std::vector<std::string> decisions() const {
         std::vector<std::string> out;
@@ -148,13 +154,13 @@ struct BoardRobot final : app::Bells {
     diag::Recorder recorder{&slots};
     diag::Journal journal;
     app::RemoteVoice remote{*this, clock};
-    ports::AudioPart audio{rig.duplex, clock, remote, &recorder};
+    ports::Shared shared;
+    ports::AudioPart audio{rig.duplex, clock, remote, shared, &recorder};
     SyntheticServer server;
     host::BufferPool buffers{2, 2, wss::send_capacity};
     MemoryNetwork network{server, buffers, clock};
     HangingNetwork port{network};
     app::EventLog log;
-    ports::Shared shared;
     std::unique_ptr<ports::Conversation> talk;
     std::vector<app::Expression> faces;
     std::uint32_t way = 1;

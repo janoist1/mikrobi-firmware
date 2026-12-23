@@ -169,13 +169,87 @@ TEST_CASE("a transfer that stands still ends the turn, and the driver starts aga
     CHECK(robot.rig.duplex.stalls() == 1);
 }
 
-TEST_CASE("a codec that is dead at the start does not keep the robot silent for good") {
+TEST_CASE("a codec that is dead at the start shows an error and refuses turns until it is back") {
     BoardRobot robot{{}, "synthetic", 5'000'000};
-    REQUIRE(robot.until([&robot] { return robot.rig.chip.time > 8'000'000; }));
+    REQUIRE(robot.online());
+    robot.press();
+    robot.run(200);
+    REQUIRE(robot.rig.chip.time < 5'000'000);
+    CHECK(robot.talk->link().state().phase == Phase::idle);
+    CHECK(robot.faces == std::vector{app::Expression::error});
+    CHECK(robot.noted("talk") == 0);
+    CHECK(robot.noted("audio_failed") == 1);
+
+    REQUIRE(robot.until([&robot] { return robot.noted("audio_back") != 0; }));
+    robot.run(3000);
+    CHECK(robot.noted("audio_failed") == 1); // Once, not once per attempt.
+    CHECK(robot.noted("audio_back") == 1);
+    CHECK(robot.faces.back() == app::Expression::neutral);
+    CHECK(robot.noted("talk") == 0); // The press is forgotten.
+    robot.press();
+    REQUIRE(robot.reaches(Phase::playing));
+    REQUIRE(robot.reaches(Phase::idle));
+}
+
+TEST_CASE("a microphone that stands still ends the turn and the listening face") {
+    BoardRobot robot;
+    REQUIRE(robot.online());
+    robot.press();
+    REQUIRE(robot.reaches(Phase::capture));
+    robot.run(100);
+    robot.rig.i2s.rx_dead = robot.rig.i2s.tx_dead = true;
+    const auto start = robot.clock.now().us;
+    REQUIRE(robot.until([&robot] { return robot.faces.back() == app::Expression::error; }));
+    CHECK(robot.clock.now().us - start < 200'000);
+    robot.run(3000);
+    CHECK(robot.faces.back() == app::Expression::error);
+    CHECK(robot.talk->link().state().phase == Phase::idle);
+    CHECK(robot.noted("audio_failed") == 1);
+    robot.rig.i2s.rx_dead = robot.rig.i2s.tx_dead = false;
+    REQUIRE(robot.until([&robot] { return robot.noted("audio_back") == 1; }));
+    REQUIRE(robot.online());
+    robot.run(100); // The microphone starts a new clock, and no turn may reach across it.
+    robot.press();
+    REQUIRE(robot.reaches(Phase::playing));
+    REQUIRE(robot.reaches(Phase::idle));
+}
+
+TEST_CASE("a start that the audio task never saw ends at once") {
+    BoardRobot robot;
+    REQUIRE(robot.online());
+    robot.deaf = true;
+    robot.press();
+    robot.run(1);
+    robot.deaf = false;
+    robot.run(5);
+    CHECK(robot.noted("talk") == 1);
+    CHECK(robot.talk->link().state().phase == Phase::idle);
+    CHECK(robot.faces.back() == app::Expression::error); // For a second, as for any lost speech.
+    robot.run(1200);
+    CHECK(robot.faces.back() == app::Expression::neutral);
     REQUIRE(robot.online());
     robot.press();
     REQUIRE(robot.reaches(Phase::playing));
     REQUIRE(robot.reaches(Phase::idle));
+}
+
+TEST_CASE("the first sound is marked when the DMA has sent the first block of the reply") {
+    BoardRobot robot;
+    REQUIRE(robot.online());
+    robot.press();
+    const auto &heard = robot.rig.i2s.heard;
+    const auto sounds = [&heard] {
+        return std::any_of(heard.begin(), heard.end(), [](std::int16_t s) { return s != 0; });
+    };
+    REQUIRE(robot.until(sounds));
+    // The DMA began with this block at most one pass ago.
+    const auto began = robot.clock.now().us;
+    REQUIRE(robot.reaches(Phase::idle));
+    robot.run(10);
+    const auto marked = robot.journal[0].at_us(diag::Event::tx_progress);
+    REQUIRE(marked.has_value());
+    CHECK(*marked >= began + 9'000);
+    CHECK(*marked <= began + 11'000);
 }
 
 TEST_CASE("stopping ends within its limit, even if the network never gives anything back") {

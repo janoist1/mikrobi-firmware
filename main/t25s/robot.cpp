@@ -29,15 +29,18 @@ struct Plan {
     UBaseType_t priority;
     std::uint32_t stack;
 };
-// Alone on its core apart from the front, and above it: the DMA holds 60 ms at most. DSP and Opus
-// run in this task too, because one turn is either capture or playback. Opus needs 24 KiB
+// The DMA holds 60 ms at most, so this is above everything on its core but two SDK tasks. `ipc1`
+// (24) runs short calls that core 0 makes, for example to set up an interrupt or write flash.
+// lwIP (18) would run on either core, so common.defaults pins it to core 0, where Wi-Fi, esp_timer,
+// the event loop and the main task are too. The timer service (1) may come, below the front. DSP
+// and Opus run in this task too, because one turn is either capture or playback. Opus needs 24 KiB
 // (ARCHITECTURE), and the legacy firmware had only 2.5 KiB of that left. The rest is for the calls
 // around it.
 constexpr Plan audio_plan{"audio", 1, 17, 28 * 1024};
 // Wi-Fi, TLS, WebSocket and the turn. Below the tasks of the radio and of lwIP, which feed it. The
 // TLS handshake computes in here, and so do the restart of the radio and the read of NVS, which
-// needs an internal stack.
-constexpr Plan session_plan{"session", 0, 7, 12 * 1024};
+// needs an internal stack. The compiler's frames give no bound for Mbed TLS.
+constexpr Plan session_plan{"session", 0, 7, 16 * 1024};
 // Button and eyes. Everything else may delay a picture.
 constexpr Plan front_plan{"front", 1, 2, 6 * 1024};
 
@@ -124,16 +127,17 @@ struct Parts {
 alignas(Parts) std::byte parts_place[sizeof(Parts)];
 Parts *parts = nullptr;
 
+// The heap itself only aligns to 4 bytes.
+template <typename Part> void *psram_for() noexcept {
+    return heap_caps_aligned_alloc(alignof(Part), sizeof(Part), MALLOC_CAP_SPIRAM);
+}
+
 void run_audio(void *) {
     auto &robot = *parts;
-    auto &audio = *new (robot.audio_place)
-                      ports::AudioPart(robot.duplex, robot.clock, robot.remote, &robot.recorder);
+    auto &audio = *new (robot.audio_place) ports::AudioPart(robot.duplex, robot.clock, robot.remote,
+                                                            robot.shared, &robot.recorder);
     robot.codec.attenuate(volume); // The start writes it again and checks it.
-    const auto outcome = audio.start();
-    if (!outcome.ok()) { // It tries again every second or so.
-        ESP_LOGE(tag, "audio failed in step %u with status %u", static_cast<unsigned>(outcome.step),
-                 static_cast<unsigned>(outcome.status));
-    }
+    audio.start();                 // The session reports a failure and shows it.
     const auto wait = [&robot] { robot.i2s.wait(10'000); };
     while (!audio_task.stopping) {
         wait();
@@ -226,8 +230,8 @@ void run_front(void *) {
 
 bool start(const Board &board, diag::Recorder &recorder) noexcept {
     MIKROBI_REQUIRE(parts == nullptr);
-    void *const audio = heap_caps_malloc(sizeof(ports::AudioPart), MALLOC_CAP_SPIRAM);
-    void *const session = heap_caps_malloc(sizeof(ports::Conversation), MALLOC_CAP_SPIRAM);
+    void *const audio = psram_for<ports::AudioPart>();
+    void *const session = psram_for<ports::Conversation>();
     if (audio == nullptr || session == nullptr) {
         heap_caps_free(audio);
         heap_caps_free(session);

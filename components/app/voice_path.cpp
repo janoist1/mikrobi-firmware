@@ -139,7 +139,7 @@ Status VoicePath::poll() noexcept {
     }
     if (audible_ && sounding()) {
         mark(diag::Event::first_pcm_submitted);
-        if (sound_.consumed() != unheard_) {
+        if (sound_.consumed() != unheard_) { // On the board after the whole first block.
             mark(diag::Event::tx_progress);
         }
     }

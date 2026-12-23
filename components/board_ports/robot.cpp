@@ -12,19 +12,36 @@ constexpr std::uint64_t stop_limit_us = 2'000'000;
 
 Conversation::Conversation(const app::Link::Ports &ports, const app::Link::Config &config,
                            app::Link::Random random, Shared &shared)
-    : clock_(ports.clock), shared_(shared), allowed_(!config.bearer.empty()),
-      link_(ports, config, std::move(random)) {}
+    : clock_(ports.clock), observer_(ports.observer), shared_(shared),
+      allowed_(!config.bearer.empty()), link_(ports, config, std::move(random)) {}
+
+void Conversation::watch_sound(Shared::Sound sound) noexcept {
+    if (sound == Shared::Sound::starting || broken_ == (sound == Shared::Sound::failed)) {
+        return;
+    }
+    broken_ = !broken_;
+    const auto step = shared_.fault.load(std::memory_order_relaxed);
+    observer_.note({clock_.now().us, broken_ ? "audio_failed" : "audio_back", 0, 0,
+                    broken_ ? static_cast<int>(step) : 0});
+}
 
 void Conversation::poll(std::uint32_t way) noexcept {
     link_.follow(allowed_ ? way : 0);
+    const auto sound = shared_.sound.load(std::memory_order_acquire);
+    watch_sound(sound);
     const auto presses = shared_.presses.load(std::memory_order_relaxed);
     if (presses != presses_) {
         presses_ = presses; // Two presses in one pass are one.
-        link_.talk();
+        if (sound == Shared::Sound::running) {
+            link_.talk();
+        }
+    }
+    if (sound != Shared::Sound::running) {
+        link_.fail(); // Also a turn that the server asked for.
     }
     link_.poll();
     const auto expression = mood_.read(link_, clock_.now().us);
-    shared_.expression.store(allowed_ ? expression : app::Expression::error,
+    shared_.expression.store(allowed_ && !broken_ ? expression : app::Expression::error,
                              std::memory_order_relaxed);
 }
 
@@ -49,19 +66,35 @@ bool Conversation::stopped() const noexcept {
     return stopping_ && (link_.closed() || clock_.now().us - stop_us_ >= stop_limit_us);
 }
 
+audio::driver::Outcome AudioPart::start() noexcept {
+    const auto outcome = duplex_.start();
+    if (!outcome.ok()) {
+        shared_.fault.store(outcome.step, std::memory_order_relaxed);
+    }
+    shared_.sound.store(outcome.ok() ? Shared::Sound::running : Shared::Sound::failed,
+                        std::memory_order_release);
+    restart_us_ = clock_.now().us + retry_us;
+    return outcome;
+}
+
 // A transfer that stands still only comes back with a restart. That blocks for up to 1.7 s, but
 // there is no sound to disturb.
 void AudioPart::poll() noexcept {
     remote_.serve(voice_);
-    const auto now = clock_.now().us;
-    if (duplex_.poll() == Status::ok || now < restart_us_ || !sound_.idle() ||
-        !sound_.capture_idle()) {
+    const auto health = duplex_.poll();
+    if (health == Status::ok) {
+        return;
+    }
+    if (health == Status::io_error) {
+        shared_.fault.store(audio::driver::Step::done, std::memory_order_relaxed);
+        shared_.sound.store(Shared::Sound::failed, std::memory_order_release);
+    }
+    if (clock_.now().us < restart_us_ || !sound_.idle() || !sound_.capture_idle()) {
         return;
     }
     duplex_.stop();
     sound_.playback().poll(); // The driver starts only after all its results are taken.
-    duplex_.start();
-    restart_us_ = clock_.now().us + retry_us;
+    start();
 }
 
 void FrontPart::pressed(const hal::ButtonEvent &event) noexcept {

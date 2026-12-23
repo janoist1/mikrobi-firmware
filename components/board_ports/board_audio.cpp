@@ -119,6 +119,7 @@ void BoardPlayback::collect() noexcept {
         --in_driver_;
         for (std::size_t i = 0; i < size_; ++i) {
             if (!jobs_[i].terminal) {
+                rendered_ += played->rendered;
                 finish(jobs_[i], played->status, played->rendered);
                 break;
             }
