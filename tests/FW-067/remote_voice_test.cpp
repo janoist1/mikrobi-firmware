@@ -4,7 +4,9 @@
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <string>
 #include <thread>
+#include <utility>
 
 #include "mikrobi/app/remote_voice.hpp"
 #include "mikrobi/hal/monotonic_clock.hpp"
