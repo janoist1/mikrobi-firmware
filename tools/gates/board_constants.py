@@ -6,13 +6,17 @@ import tomllib
 from inventory import ROOT
 
 COMMENT = re.compile(r'"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*.*?\*/', re.DOTALL)
+# Names of a pin: `lcd_pin`, `mosi_io_num`, `sda`, `pin_xclk`. The count and the mask are none.
+PIN = (r"\b(?:(?:\w+_)?(?:pin|gpio|sda|scl|mosi|miso|sclk|mclk|bclk|dout|din|io_num)"
+       r"(?:_(?:pin|gpio|num|io))?|pin_(?!count\b|bit_mask\b)\w+)_?")
 PINS = re.compile(
-    r"\bGPIO_NUM_\d+"
+    r"\b(?:GPIO_NUM|ADC_CHANNEL)_\d+"
+    r"|\bpin_bit_mask\s*=[^;,}]*<<\s*\(?\s*\d+"
     r"|\bPin(?:\s+\w+)?\s*[({]\s*\d+"
     r"|\bgpio_num_t\s*>?\s*[({]\s*\d+"
     r"|\bgpio_\w+\s*\(\s*\d+"
-    r"|\b(?:\w+_)?(?:pin|gpio|sda|scl|mosi|miso|sclk|mclk|bclk|dout|din|io_num)(?:_(?:pin|gpio|num|io))?_?"
-    r"\s*(?:={1,2}|[({])\s*\d+", re.IGNORECASE)
+    rf"|{PIN}\s*(?:={{1,2}}|[({{])\s*\d+"
+    rf"|#[ \t]*define[ \t]+{PIN}[ \t]+\(?\d+", re.IGNORECASE)
 
 
 def board_patterns(boards):
@@ -26,7 +30,8 @@ def board_patterns(boards):
             # Both sides close together, or one of them given to something named after a side.
             patterns.append(("panel size", re.compile(
                 rf"\b{first}[uUlL]*\b[^\d;]{{0,40}}\b{second}[uUlL]*\b"
-                rf"|(?:width|height)_?\s*(?:={{1,2}}|[({{])\s*{first}[uUlL]*\b", re.IGNORECASE)))
+                rf"|(?:width|height)_?\s*(?:={{1,2}}|[({{])\s*{first}[uUlL]*\b"
+                rf"|#[ \t]*define[ \t]+\w*(?:width|height)[ \t]+\(?{first}[uUlL]*\b", re.IGNORECASE)))
     return patterns
 
 

@@ -55,15 +55,13 @@ bool core_linked() noexcept {
 }
 
 // The eyes follow the panel of the selected board, which has to suit them.
-bool panel_supported() noexcept {
-    namespace display = board::selected::display;
-    return ui::supported({display::width, display::height});
-}
+namespace display = board::selected::display;
+static_assert(ui::supported({display::width, display::height}));
 } // namespace
 
 // Returning ends the main task and leaves the system idle.
 extern "C" void app_main() {
-    if (!core_linked() || !panel_supported()) {
+    if (!core_linked()) {
         std::abort();
     }
 }

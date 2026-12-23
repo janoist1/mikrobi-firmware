@@ -514,7 +514,7 @@ From the first target revision run both profiles, FW-065 and the [package and ma
 
 **Own** `profiles/boards/`
 
-**Status** Implemented, in review, see [evidence](evidence/FW-070.md).
+**Status** Implemented and reviewed. It may not land before the owner decides on the pin mapping, see [evidence](evidence/FW-070.md).
 
 Describe the T25S in one versioned profile: pins, buses, codec, display size and pixel format, buttons, power, audio slots, flash and PSRAM, and a capability list. The build selects exactly one profile and generates typed constants for the adapters and the sim robot. Phase 1 ships the T25S only.
 

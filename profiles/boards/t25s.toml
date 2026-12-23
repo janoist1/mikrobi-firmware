@@ -4,6 +4,9 @@
 # inferred: read from the legacy board notes, without an observation of its own.
 # unknown:  the notes doubt it or say nothing.
 # FW-016 confirms all of them on the device.
+#
+# The pin numbers were recovered by disassembly of the vendor firmware. The provenance ledger holds
+# them (recovered-initialization) until the owner decides.
 version = 1
 name = "t25s"
 capabilities = ["ble", "camera"] # seen
@@ -68,10 +71,8 @@ pwm_hz = 25_000
 pin = 0
 active_low = true
 
-# A resistor ladder on one ADC pin, never a digital key. unknown: whether this robot has the keys,
-# because the pin read 0 mV, and the voltage of each key.
-[volume]
-adc = 9
+# This robot has no volume keys. The vendor firmware reads a resistor ladder on GPIO 9, which stays
+# at 0 mV here.
 
 [battery] # inferred
 sense_adc = 3     # behind a divider

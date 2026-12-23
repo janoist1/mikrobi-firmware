@@ -70,11 +70,6 @@ void paint_shape(const Strip &strip, Shape shape, int origin_x) noexcept {
 
 } // namespace
 
-bool supported(Geometry size) noexcept {
-    return size.width >= 96 && size.height >= 80 && size.width <= StripSlot{}.size() &&
-           size.height <= StripSlot{}.size();
-}
-
 // Bottom up: transit line, two caption lines, then the face. The badge sits in the top right
 // corner, and an equal margin on the left keeps the face centered.
 Layout layout_for(Geometry size) noexcept {

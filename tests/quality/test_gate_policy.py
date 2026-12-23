@@ -312,7 +312,9 @@ class GatePolicyTest(unittest.TestCase):
             root = Path(temp)
             (root / own.parent).mkdir(parents=True)
             for path, content in ((own, text.replace("board.py", "other.py")), (own, text + text),
-                                  (own, text.replace(" -I ", " ")), (own.with_name("other.cmake"), text)):
+                                  (own, text.replace(" -I ", " ")),
+                                  (own, text.replace("    execute", "    set(python curl)\n    execute")),
+                                  (own, text.replace("    execute", "    set(root /other)\n    execute")), (own.with_name("other.cmake"), text)):
                 (root / path).write_text(content)
                 with self.assertRaisesRegex(ValueError, "undeclared CMake dependency"):
                     audit_build_inputs(root, [path], set())

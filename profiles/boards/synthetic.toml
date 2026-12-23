@@ -2,7 +2,7 @@
 # display size and rotation, no camera, no BLE. Every value is invented.
 version = 1
 name = "synthetic"
-capabilities = []
+capabilities = ["volume"]
 
 [sdk]
 target = "esp32s3"

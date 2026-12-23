@@ -12,7 +12,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PROFILES = ROOT / "profiles/boards"
 VERSION = 1
-CAPABILITIES = ("ble", "camera")
+CAPABILITIES = ("ble", "camera", "volume")
+# A profile name becomes a namespace and a file beside these two.
+RESERVED = {"selected", "types"} | set(
+    "alignas alignof and asm auto bitand bitor bool break case catch char class compl const constexpr "
+    "continue decltype default delete do double else enum explicit export extern false float for friend "
+    "goto if inline int long mutable namespace new noexcept not nullptr operator or private protected "
+    "public register return short signed sizeof static struct switch template this throw true try "
+    "typedef typeid typename union unsigned using virtual void volatile while xor".split())
+SIDE = range(1, 2**16)
 
 # SDK options of each choice in [sdk].
 SDK = {
@@ -29,20 +37,20 @@ SDK = {
 }
 CONSOLE_PINS = {"usb_serial_jtag": (19, 20), "uart0": (43, 44)}
 
-# Kinds: a tuple lists the choices, [kind] is a list and [kind, n] one of n entries.
+# Kinds: a tuple lists the choices, a range holds the numbers, [kind] is a list and [kind, n] one of n entries.
 FIELDS = {
     "sdk": {key: tuple(choices) for key, choices in SDK.items()},
     "rail": {"pin": "pin", "active_low": "flag"},
-    "i2c": {"sda": "pin", "scl": "pin", "clock_hz": "number", "internal_pullups": "flag",
+    "i2c": {"sda": "pin", "scl": "pin", "clock_hz": range(1, 1_000_001), "internal_pullups": "flag",
             "users": [("audio", "camera")]},
     "audio": {"codec": "part", "i2c_address": "address", "mclk": "pin", "bclk": "pin", "ws": "pin",
-              "dout": "pin", "din": "pin", "sample_rate_hz": "number",
+              "dout": "pin", "din": "pin", "sample_rate_hz": range(1, 192_001),
               "input_slots": [("microphone", "reference", "unused")]},
-    "display": {"controller": "part", "format": ("rgb565",), "native_width": "number",
-                "native_height": "number", "swap_xy": "flag", "mirror_x": "flag",
+    "display": {"controller": "part", "format": ("rgb565",), "native_width": SIDE,
+                "native_height": SIDE, "swap_xy": "flag", "mirror_x": "flag",
                 "mirror_y": "flag", "sclk": "pin", "mosi": "pin", "cs": "pin", "dc": "pin",
-                "clock_hz": "number"},
-    "backlight": {"pin": "pin", "active_low": "flag", "pwm_hz": "number"},
+                "clock_hz": range(1, 80_000_001)},
+    "backlight": {"pin": "pin", "active_low": "flag", "pwm_hz": range(1, 1_000_001)},
     "button": {"pin": "pin", "active_low": "flag"},
     "volume": {"adc": "adc"},
     "battery": {"sense_adc": "adc", "reference_adc": "adc"},
@@ -82,13 +90,14 @@ def valid(kind, value):
     if isinstance(kind, list):
         return (type(value) is list and value and all(valid(kind[0], item) for item in value)
                 and (len(kind) == 1 or len(value) == kind[1]))
+    if isinstance(kind, range):
+        return type(value) is int and value in kind
     if kind == "flag":
         return type(value) is bool
     if kind == "part":
         return type(value) is str and re.fullmatch("[a-z][a-z0-9]*", value) is not None
     return type(value) is int and value in {
         "pin": range(0, 49), "adc": range(0, 49), "address": range(0x08, 0x78),
-        "number": range(1, 2**32),
     }[kind]
 
 
@@ -123,8 +132,8 @@ def check(name, board):
     keys_match(name, board, {"version", "name", "capabilities"} | sections | (set(given) & FIELDS.keys()))
     if type(board["version"]) is not int or board["version"] != VERSION:
         raise ValueError(f"version: expected {VERSION}")
-    if board["name"] != name or not valid("part", name):
-        raise ValueError("name: differs from the file name")
+    if board["name"] != name or not valid("part", name) or name in RESERVED:
+        raise ValueError("name: differs from the file name, or is no usable name")
     for section in FIELDS.keys() & board.keys():
         if type(board[section]) is not dict:
             raise ValueError(f"{section}: expected a table")
@@ -175,7 +184,7 @@ def literal(kind, value):
         return "Pin", f"{{{value}}}"
     if kind == "flag":
         return "bool", f" = {str(value).lower()}"
-    if kind == "number":
+    if isinstance(kind, range):
         return "std::uint32_t", f" = {value}"
     if kind == "address":
         return "std::uint8_t", f" = {value:#04x}"

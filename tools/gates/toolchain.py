@@ -16,9 +16,9 @@ SDL_BLOCK = '''option(MIKROBI_HOST_SDL "Enable SDL host drivers" OFF)
 if(MIKROBI_HOST_SDL)
     find_package(SDL3 3.4.22 EXACT CONFIG REQUIRED)
 endif()'''
-# FW-070 generates the board constants with a script of this repository.
-BOARD_COMMAND = '''    execute_process(COMMAND "${python}" -I "${repo}/tools/build/board.py" "${output}" "${selected}"
-        ${ARGN} RESULT_VARIABLE status)'''
+# FW-070 runs a script of this repository at configure time. A change of the file needs a review.
+BOARD_FILE = Path("host/cmake/board.cmake")
+BOARD_SHA256 = "067ab0d8ce5a1805be27a6bf9524632fdfd765d1471238c2bed1d8d03f4faa02"
 SDL_HEADERS = {Path("third_party/sdl3/include/SDL3") / name for name in ("SDL.h", "SDL_audio.h")}
 
 
@@ -96,6 +96,8 @@ def audit_build_inputs(root, paths, vendor):
             continue
         if path.name.startswith("idf_component") or path.is_relative_to("managed_components"):
             raise ValueError(f"{path}: register IDF dependency reconciliation before use")
+        if path == BOARD_FILE and hashlib.sha256((root / path).read_bytes()).hexdigest() == BOARD_SHA256:
+            continue
         if path.suffix == ".cmake" or path.name == "CMakeLists.txt":
             # Keep lines that could end a quoted or bracket argument begun earlier.
             content = re.sub(r"""(?m)^[ \t]*#[^"\\\]\n]*$""", "", (root / path).read_text())
@@ -103,8 +105,6 @@ def audit_build_inputs(root, paths, vendor):
             if (path == Path("host/CMakeLists.txt") and SDL_HEADERS <= vendor
                     and host_policy()["vendor"].get("sdl3", {}).get("version") == "3.4.22"):
                 content = re.sub(r"(?m)^" + re.escape(SDL_BLOCK) + "$", "", content, count=1)
-            if path == Path("host/cmake/board.cmake"):
-                content = content.replace(BOARD_COMMAND, "", 1)
             if re.search(
                 r'\b(?:(?:set|option)\s*\(\s*|list\s*\(\s*(?:APPEND|PREPEND|INSERT)\s+)'
                 r'(?:"|\[=*\[)?(?:(?:ENV|CACHE)\{)?'

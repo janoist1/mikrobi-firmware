@@ -22,7 +22,10 @@ struct Layout {
 };
 
 // Text needs at least 96 x 80 pixels. A strip slot must hold a full row.
-bool supported(Geometry size) noexcept;
+constexpr bool supported(Geometry size) noexcept {
+    return size.width >= 96 && size.height >= 80 && size.width <= StripSlot{}.size() &&
+           size.height <= StripSlot{}.size();
+}
 // Requires a supported geometry. All sizes follow from it.
 Layout layout_for(Geometry size) noexcept;
 

@@ -55,11 +55,18 @@ class BoardTest(unittest.TestCase):
                             ("sdk.flash_mb", 12), ("sdk.console", "uart1"), ("sdk.target", "esp32"),
                             ("audio.i2c_address", 0x80), ("audio.codec", 'x"y'), ("audio.input_slots", []),
                             ("audio.input_slots", ["speaker"]), ("camera.data", [7, 43]),
-                            ("display.clock_hz", 0), ("display.format", "rgb888")):
+                            ("display.clock_hz", 0), ("display.clock_hz", 80_000_001),
+                            ("i2c.clock_hz", 1_000_001), ("audio.sample_rate_hz", 192_001),
+                            ("backlight.pwm_hz", 1_000_001), ("display.native_width", 65_536),
+                            ("display.native_height", 0), ("display.format", "rgb888")):
             self.rejects(f"{path}: invalid value", (path, value))
         self.rejects("expected a table", ("rail", 47))
         self.rejects("version: expected", ("version", 2))
         self.rejects("name: differs", ("name", "other"))
+        for name in ("selected", "types", "union", "int"):
+            changed = {**copy.deepcopy(self.board), "name": name}
+            with self.assertRaisesRegex(ValueError, "no usable name"):
+                board.check(name, changed)
         self.rejects("no microphone", ("audio.input_slots", ["reference", "unused"]))
 
     def test_pins_that_are_taken_or_unusable_fail(self):
@@ -71,7 +78,7 @@ class BoardTest(unittest.TestCase):
             self.rejects("does not exist", ("rail.pin", pin))
         for pin in (-1, 49):
             self.rejects("invalid value", ("rail.pin", pin))
-        self.rejects("volume.adc: GPIO 11 is not on ADC1", ("volume.adc", 11))
+        self.rejects("battery.sense_adc: GPIO 11 is not on ADC1", ("battery.sense_adc", 11))
         # Quad PSRAM leaves the upper five pins free.
         self.rejects("belongs to the flash or PSRAM", ("rail.pin", 32), name="synthetic")
         free = board.load("synthetic")
@@ -96,7 +103,11 @@ class BoardTest(unittest.TestCase):
 
     def test_capabilities_and_sections_agree(self):
         self.rejects("unknown.*camera", ("capabilities", ["ble"]))
-        self.rejects("missing.*camera", ("capabilities", ["camera"]), name="synthetic")
+        self.rejects("missing.*camera", ("capabilities", ["camera", "volume"]), name="synthetic")
+        self.rejects("unknown.*volume", ("volume", {"adc": 9}))
+        self.rejects("missing.*volume", ("capabilities", ["ble", "camera", "volume"]))
+        self.assertIn("inline constexpr bool has_volume = false;", board.header(self.board))
+        self.assertIn("inline constexpr bool has_volume = true;", board.header(board.load("synthetic")))
         self.rejects("listed twice", ("capabilities", ["camera", "camera"]))
         self.rejects("expected a list", ("capabilities", ["wifi"]))
 
@@ -139,11 +150,14 @@ class BoardTest(unittest.TestCase):
                        "constexpr Pin backlight{42};", "static_cast<gpio_num_t>(47)", "int sda{1};",
                        "constexpr int lcd_width = 296;", "Geometry size{296, 240};",
                        "Size s{240U, 296U};", "int width = 296;\nint height = 240;",
-                       'log("T25S");', '#include "mikrobi/board/t25s.hpp"'):
+                       'log("T25S");', "#define LCD_PIN 42", "#define BACKLIGHT_GPIO 42",
+                       "#define LCD_WIDTH 296", ".pin_bit_mask = 1ULL << 47,", ".pin_xclk = 17,",
+                       ".pin_d0 = 7,", "auto c = ADC_CHANNEL_8;", '#include "mikrobi/board/t25s.hpp"'):
             self.assertTrue(board_constants.find(seeded, patterns), seeded)
         for fine in ("// 296 x 240 on the T25S", "/* GPIO_NUM_42 */ int x;", "std::array<int, 240> tick;",
                      "x.mosi_io_num = -1;", "board::selected::rail::pin", "b < 224 ? 1 : b < 240 ? 2 : 3",
-                     "int spin = 3;", "auto w = selected::display::width;"):
+                     "int spin = 3;", "int pin_count = 3;", ".pin_bit_mask = 1ULL << number,",
+                     "#define LCD_PIN board::selected::backlight::pin", "#define SCREEN_WIDTH width", "auto w = selected::display::width;"):
             self.assertFalse(board_constants.find(fine, patterns), fine)
         self.assertEqual(board_constants.find("/* a\nb */\nint pin = 4;", patterns)[0][0], 3)
 
