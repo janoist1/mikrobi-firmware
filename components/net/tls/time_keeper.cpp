@@ -28,6 +28,12 @@ void TimeKeeper::poll(std::uint32_t online) noexcept {
     }
 }
 
+void TimeKeeper::doubt() noexcept {
+    if (due_ == UINT64_MAX) {
+        due_ = monotonic_.now().us;
+    }
+}
+
 void TimeKeeper::take_answer() noexcept {
     hal::WallTime answer{};
     if (!source_.answer(answer)) {

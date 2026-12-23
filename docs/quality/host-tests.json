@@ -443,6 +443,7 @@
     "link::time past the upper bound is unknown again",
     "link::TLS waits for trusted time and then checks the certificate against it",
     "link::every errno of a lost connection counts as closed",
+    "link::a refused certificate asks for the time at once, and once",
     "wss::upgrade follows validated TLS and confirms hello before media",
     "wss::missing trust and bad TLS never expose the bearer",
     "wss::malformed upgrade or injected header fails closed",

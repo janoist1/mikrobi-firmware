@@ -104,3 +104,26 @@ TEST_CASE("a corrected clock gives a new number and a usual adjustment does not"
     t.keeper.poll(1);
     CHECK(t.keeper.ready() == 0);
 }
+
+TEST_CASE("a refused certificate asks for the time at once, and once") {
+    Time t;
+    t.keeper.poll(1);
+    t.answer(kBuild + kDayUs / 2); // Believable, but wrong. The source would ask again much later.
+    const auto wrong = t.keeper.ready();
+    REQUIRE(wrong != 0);
+    REQUIRE(t.source.asked == 1);
+    t.keeper.doubt();
+    for (int turn = 0; turn < 3; ++turn) {
+        t.keeper.poll(1);
+    }
+    CHECK(t.source.asked == 2);
+    CHECK(t.keeper.ready() == wrong); // The old time counts until there is a better one.
+    t.answer(kBuild);
+    CHECK(t.keeper.ready() != 0);
+    CHECK(t.keeper.ready() != wrong);
+    // Doubt does not shorten the wait after a refused answer.
+    t.answer(0);
+    t.keeper.doubt();
+    t.keeper.poll(1);
+    CHECK(t.source.asked == 2);
+}

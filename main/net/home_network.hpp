@@ -52,6 +52,11 @@ class HomeNetwork {
     // soon as the number changes and start it with the new one. Without the stop a client that was
     // denied under a wrong time stays denied.
     std::uint32_t ready() const noexcept { return time_.ready(); }
+    // The server's certificate was refused. Once per refusal.
+    void doubt_time() noexcept { time_.doubt(); }
+    // Leaves the Wi-Fi. A radio that no longer answers never gets there, so wait with a limit.
+    void stop() noexcept { link_.stop(); }
+    bool off() const noexcept { return link_.state() == link::State::off; }
     hal::Network &port() noexcept { return tls_; }
     const link::Link &wifi() const noexcept { return link_; }
 

@@ -35,6 +35,10 @@ class TimeKeeper {
 
     // Takes link::Link::online().
     void poll(std::uint32_t online) noexcept;
+    // A certificate was refused, which a wrong clock explains. Asks at the next poll, instead of
+    // hours later when the source would. Call it once per refusal. A request that still waits for
+    // its turn after a refused answer keeps its time.
+    void doubt() noexcept;
     // Not zero while there is a connection and trusted time. The number changes with the
     // connection and with a correction of the clock.
     std::uint32_t ready() const noexcept { return ready_; }

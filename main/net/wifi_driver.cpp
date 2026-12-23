@@ -85,6 +85,9 @@ void WifiDriver::restart() noexcept {
 }
 
 bool WifiDriver::next(Event &event) noexcept {
+    if (events_ == nullptr) {
+        return false; // The start failed or never came. The owner still polls.
+    }
     if (overrun_.exchange(false)) {
         event = {Event::Kind::overrun, Loss::none};
         return true;
