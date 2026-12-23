@@ -27,7 +27,9 @@ struct BlockHandle {
 template <typename Element, std::size_t Extent, std::size_t Capacity, std::size_t ControlReserve>
 class BlockPool {
     static_assert(Extent > 0 && Capacity > 0 && ControlReserve <= Capacity);
+#ifndef MIKROBI_SDK_ATOMICS // See tools/build/CMakeLists.txt.
     static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
+#endif
 
   public:
     using Block = std::array<Element, Extent>;

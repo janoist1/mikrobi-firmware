@@ -113,7 +113,9 @@ class LeaseOwner {
     std::uint32_t rejected() const noexcept;
 
   private:
+#ifndef MIKROBI_SDK_ATOMICS // See tools/build/CMakeLists.txt.
     static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
+#endif
 
     static constexpr std::uint32_t voice_bit = 1U;
     static constexpr std::uint32_t held_bit = 2U;

@@ -154,7 +154,8 @@ def output(*command):
 def build(profile, tree):
     defaults = [f"profiles/base/{name}.defaults" for name in ("common", profile)]
     shutil.rmtree(tree, ignore_errors=True)
-    subprocess.run(["idf.py", "-B", tree, f"-DSDKCONFIG={tree}/sdkconfig",
+    # Without ccache, or the second build would only copy the objects of the first.
+    subprocess.run(["idf.py", "--no-ccache", "-B", tree, f"-DSDKCONFIG={tree}/sdkconfig",
                     f"-DSDKCONFIG_DEFAULTS={';'.join(defaults)}", "build"], cwd=ROOT, check=True)
     check_config("\n".join((ROOT / path).read_text() for path in defaults),
                  (tree / "sdkconfig").read_text())
