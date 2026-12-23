@@ -16,7 +16,7 @@ enum class Expression : std::uint8_t {
     sleeping,
     error,
 };
-// The name of its event, with the prefix eyes_.
+// The name of its event, with the prefix eyes_. Only in the sim, which records it.
 const char *name(Expression expression) noexcept;
 
 // What the robot needs from a renderer. Owner context only.

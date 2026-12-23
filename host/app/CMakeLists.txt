@@ -1,6 +1,7 @@
 # FW-062 composition of the sim robot. No turn, codec or socket logic of its own.
 add_library(host_app STATIC
     eyes_face.hpp
+    face.cpp
     media.cpp media.hpp
     options.cpp options.hpp
     robot.cpp robot.hpp

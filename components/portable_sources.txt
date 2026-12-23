@@ -1,5 +1,4 @@
 components/app/eyes_face.cpp
-components/app/face.cpp
 components/app/line.cpp
 components/app/link.cpp
 components/app/link_actions.cpp
