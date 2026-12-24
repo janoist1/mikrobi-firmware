@@ -23,7 +23,7 @@ enum class Notice : std::uint8_t {
     failed,  // The turn ended without what the user wanted.
     unclear, // Nothing was understood.
 };
-// In Hungarian. Two lines on the screen of the T25S at most, empty for none.
+// From texts.hpp, empty for none.
 std::string_view caption(Notice notice) noexcept;
 // Whether the eyes look like an error while it shows.
 constexpr bool error(Notice notice) noexcept {

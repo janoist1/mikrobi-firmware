@@ -1,20 +1,9 @@
 #include "mikrobi/cues/explicit.hpp"
 
-#include <array>
+#include "mikrobi/cues/texts.hpp"
 
 namespace mikrobi::cues {
 namespace {
-constexpr std::array<std::string_view, 8> captions{
-    "",
-    "Még nincs beállítva a kapcsolatom.",
-    "Nincs wifi, most nem tudok beszélgetni.",
-    "Nincs internet, most nem tudok beszélgetni.",
-    "Nem érem el a szervert. Próbáld később!",
-    "A szerver nem enged be. Szólj egy felnőttnek!",
-    "Ez most nem sikerült. Próbáld újra!",
-    "Nem értettem. Mondd újra!",
-};
-
 Notice notice_of(Way way) noexcept {
     return way == Way::open ? Notice::failed : static_cast<Notice>(way);
 }
@@ -22,10 +11,11 @@ bool about_way(Notice notice) noexcept {
     return notice >= Notice::no_setup && notice <= Notice::refused;
 }
 static_assert(static_cast<int>(Notice::refused) == static_cast<int>(Way::refused));
+static_assert(texts::captions.size() == static_cast<std::size_t>(Notice::unclear) + 1);
 } // namespace
 
 std::string_view caption(Notice notice) noexcept {
-    return captions[static_cast<std::size_t>(notice)];
+    return texts::captions[static_cast<std::size_t>(notice)];
 }
 
 void Explicit::tell(Notice notice, std::uint64_t now_us) noexcept {

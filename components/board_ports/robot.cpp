@@ -5,6 +5,8 @@
 #include <tuple>
 #include <utility>
 
+#include "mikrobi/cues/texts.hpp"
+
 namespace mikrobi::ports {
 using hal::Status;
 
@@ -523,7 +525,7 @@ FrontPart::View FrontPart::look(std::uint64_t now) const noexcept {
 }
 
 void FrontPart::show(const View &view) noexcept {
-    constexpr std::string_view title = "Hangerő ";
+    constexpr auto title = cues::texts::volume;
     std::array<char, title.size() + 4> text{}; // Up to "100%".
     app::EyesFace::Notice notice{cues::caption(view.notice), {}, view.battery, view.percent};
     if (view.volume != 0) {
@@ -535,7 +537,7 @@ void FrontPart::show(const View &view) noexcept {
         text[size++] = '%';
         notice.line = {text.data(), size};
     } else if (view.warning) {
-        notice.line = "Merülök, tölts fel!";
+        notice.line = cues::texts::low_battery;
     }
     face_.show(view.expression, notice);
 }
