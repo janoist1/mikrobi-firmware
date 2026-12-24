@@ -62,7 +62,7 @@ struct Look {
     std::uint16_t reopen_ms{}; // After a blink. Zero never blinks.
     bool glances{};
 
-    constexpr Look(Rest both, std::uint16_t reopen = 0, bool glance = false)
+    constexpr Look(Rest both, std::uint16_t reopen, bool glance = false)
         : left(both), right(both), reopen_ms(reopen), glances(glance) {}
     constexpr Look(Rest one, Rest other, std::uint16_t reopen, bool glance = false)
         : left(one), right(other), reopen_ms(reopen), glances(glance) {}
@@ -78,27 +78,27 @@ constexpr std::array<Look, classic_looks> looks{{
     {open.size(74, 102, 26).at(0, -5).turned(6),                     //
      open.size(74, 102, 26).at(0, 5).turned(6), 120},                // listening
     {glance_up, glance_up.lids(28, 0, 14), 120},                     // thinking
-    {open.size(30, 30, 15).dull()},                                  // buffering
+    {open.size(30, 30, 15).dull(), 0},                               // buffering
     {open.lids(0, 16), 120, true},                                   // speaking
-    {open.as(Kind::arch, 56, -14, 8).at(0, 10)},                     // sleeping
-    {open.as(Kind::spiral, 62, 62, 6)},                              // error
+    {open.as(Kind::arch, 56, -14, 8).at(0, 10), 0},                  // sleeping
+    {open.as(Kind::spiral, 62, 62, 6), 0},                           // error
     {open, 120, true},                                               // neutral
     {open.at(0, -1).lids(0, 40), 120, true},                         // happy
-    {laugh},                                                         // laughing
+    {laugh, 0},                                                      // laughing
     {open.as(Kind::chevron, 34, 44, 11),                             //
      open.as(Kind::chevron, -34, 44, 11), 0},                        // funny
     {open.size(68, 86).at(0, 12).lids(12, 0, -40), 155},             // sad
     {open.size(74, 84).lids(16, 0, 55), 120},                        // angry
     {open.size(68, 80).at(0, -10).lids(17, 0, -44), 120},            // crying
-    {open.as(Kind::heart, 82, 70)},                                  // loving
+    {open.as(Kind::heart, 82, 70), 0},                               // loving
     {open.at(-8, 6).lids(0, 34), 120},                               // embarrassed
     {open.size(84, 84, 42).at(0, -4), 120},                          // surprised
-    {open.size(92, 100, 46).at(0, 4)},                               // shocked
+    {open.size(92, 100, 46).at(0, 4), 0},                            // shocked
     {glance_up, glance_up.lids(28, 0, 14), 120},                     // thinking
     {open, open.as(Kind::arch, 60, 26, 11), 120, true},              // winking
     {open.size(82, 46, 12).at(0, -4).lids(0, 0, 14).dull(), 120},    // cool
     {open.at(0, 6).lids(40, 24), 120, true},                         // relaxed
-    {open.as(Kind::arch, 58, 28, 11)},                               // delicious
+    {open.as(Kind::arch, 58, 28, 11), 0},                            // delicious
     {open.as(Kind::arch, 58, 26, 11), open, 120, true},              // kissy
     {open.at(12, 0).lids(46, 0, -6),                                 //
      open.at(12, 0).lids(38, 0, -6), 120},                           // confident
@@ -295,7 +295,7 @@ ClassicEye changed(const ClassicEye &from, const ClassicEye &to, std::uint64_t e
 
 constexpr std::uint16_t white = 0xffff;
 
-void draw_eye(Stage &stage, ClassicEye eye, bool right, std::uint16_t color) noexcept {
+void draw_eye(Stage &stage, const ClassicEye &eye, bool right, std::uint16_t color) noexcept {
     const int side = right ? 1 : -1;
     const auto region = right ? right_eye : left_eye;
     const int shut = eye.closed;

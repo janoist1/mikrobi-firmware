@@ -174,8 +174,8 @@ class Spiral {
 
 // Lines between points in 1/64 of half the size, with round ends.
 struct Path {
-    std::array<std::array<std::int8_t, 2>, 9> points;
-    std::size_t size;
+    std::array<std::array<std::int8_t, 2>, 9> points{};
+    std::size_t size{};
 };
 constexpr Path arch{{{{-64, 64},
                       {-48, 8},

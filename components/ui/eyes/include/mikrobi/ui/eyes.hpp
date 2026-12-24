@@ -38,7 +38,7 @@ class Eyes {
     Eyes(Geometry size, std::uint32_t seed, const Style &style = {}) noexcept;
 
     // Changes only the looks. Animation, voice and text go on.
-    void dress(const Style &style) noexcept { style_ = style; }
+    void dress(const Style &next) noexcept { style_ = next; }
     const Style &style() const noexcept { return style_; }
 
     // Copies the text. Repeating a state restarts nothing. True when the activity changed.

@@ -242,12 +242,12 @@ void Stage::put(Region region, int x, int y, const Form &form) noexcept {
     fine.lower = even(sized(form.lower));
 
     const int stroke = form.kind >= Kind::spiral ? fine.radius / 2 : 0;
-    const int across = std::abs(fine.width) / 2 + stroke;
+    const int reach = std::abs(fine.width) / 2 + stroke;
     const int down = std::abs(fine.height) / 2 + stroke;
     const int cos = std::abs(cosine(form.turn));
     const int sin = std::abs(sine(form.turn));
-    const int wide = form.turn == 0 ? across : (across * cos + down * sin) / 1024;
-    const int high = form.turn == 0 ? down : (across * sin + down * cos) / 1024;
+    const int wide = form.turn == 0 ? reach : (reach * cos + down * sin) / 1024;
+    const int high = form.turn == 0 ? down : (reach * sin + down * cos) / 1024;
     const auto &area = layout_.regions[region];
     // Half a pixel for the soft edge, and rounded away from the center.
     const int left = std::max(area.x, (x - wide - 8) / 16);

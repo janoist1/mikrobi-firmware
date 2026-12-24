@@ -30,10 +30,10 @@ class Stage {
     Stage(Scene &scene, const Layout &layout) noexcept;
 
     struct Form {
-        Kind kind;
-        int x, y; // Of the center.
-        int width, height;
-        std::uint16_t color;
+        Kind kind{};
+        int x{}, y{}; // Of the center.
+        int width{}, height{};
+        std::uint16_t color{};
         int radius{}; // Of the corners or the stroke.
         int turn{};
         int upper{}, tilt{}, lower{};

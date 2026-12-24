@@ -40,14 +40,13 @@ inline int mix(int from, int to, int share) noexcept { return from + (to - from)
 
 // 1024 steps make one turn, and the result is -1024 to 1024.
 inline int sine(int turn) noexcept {
-    constexpr std::array<int, 17> quarter{0,   100, 200, 297, 392, 483,  569,  650, 724,
-                                          792, 851, 903, 946, 980, 1004, 1019, 1024};
+    constexpr std::array<int, 18> quarter{0,   100, 200, 297, 392, 483,  569,  650,  724,
+                                          792, 851, 903, 946, 980, 1004, 1019, 1024, 1024};
     const auto phase = static_cast<unsigned>(turn) % 1024U;
     const auto rising = phase % 512U <= 256U ? phase % 512U : 512U - phase % 512U;
     const auto at = static_cast<std::size_t>(rising / 16U);
     const int rest = static_cast<int>(rising % 16U);
-    const int value =
-        rest == 0 ? quarter[at] : quarter[at] + (quarter[at + 1] - quarter[at]) * rest / 16;
+    const int value = quarter[at] + (quarter[at + 1] - quarter[at]) * rest / 16;
     return phase < 512U ? value : -value;
 }
 inline int cosine(int turn) noexcept { return sine(turn + 256); }
