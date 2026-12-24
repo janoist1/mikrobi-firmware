@@ -854,6 +854,8 @@ Notice a codec that stops while the I2S transfer runs, and start the audio again
 
 **Own** `components/tools/tuning/`
 
+**Status** Implemented on the host without persistence, see [evidence](evidence/FW-028.md). The robot is open.
+
 Expose bounded readback, revision and persistence for gain, sensitivity, VAD, NS, wake and encoder options supported by the build.
 
 - **Accept** Invalid or stale requests change nothing. Frame-safe changes apply at boundary. Reopen or reboot settings report pending and preserve safe defaults.

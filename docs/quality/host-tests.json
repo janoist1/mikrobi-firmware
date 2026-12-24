@@ -838,6 +838,7 @@
     "board_robot::the server gets the speech with the new gain, and the models do not",
     "board_robot::during a question and its reply nothing changes, and after it everything",
     "board_robot::between the question and its reply a new hearing waits too",
+    "board_robot::an upload keeps its hearing even if the face is behind",
     "board_robot::a question right after a change begins behind it and has one gain only",
     "board_robot::a phrase counts from the score that is set, for its own model only",
     "board_robot::the robot is deaf for the hold that is set",

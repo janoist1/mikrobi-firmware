@@ -305,6 +305,21 @@ TEST_CASE("between the question and its reply a new hearing waits too") {
     CHECK(ears.now(Knob::hold) == 400);
 }
 
+TEST_CASE("an upload keeps its hearing even if the face is behind") {
+    Ears ears{long_reply()};
+    auto &robot = ears.robot;
+    robot.press();
+    for (const auto phase : {Phase::capture, Phase::playing}) {
+        CAPTURE(static_cast<int>(phase));
+        REQUIRE(robot.reaches(phase));
+        const auto face = robot.shared.expression.exchange(app::Expression::neutral);
+        ears.tuning().want(Knob::hold, 400);
+        robot.audio.poll();
+        CHECK(ears.now(Knob::hold) == 200);
+        robot.shared.expression = face;
+    }
+}
+
 TEST_CASE("a question right after a change begins behind it and has one gain only") {
     Ears ears;
     ears.robot.run(700);
