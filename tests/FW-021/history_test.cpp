@@ -52,7 +52,7 @@ void consume(History &history, std::uint64_t id, std::uint64_t first, std::uint6
 TEST_CASE("cold wake keeps exactly five hundred milliseconds") {
     History history({0});
     feed(history, 0, 24000);
-    CHECK(sizeof(History::Ring) == 16000);
+    CHECK(sizeof(History::Ring) == 80000);
     CHECK(history.wake({1}, {15999}).status == CaptureStatus::retry_capture);
     CHECK(history.wake({1}, {16000}).status == CaptureStatus::stale);
     const auto open = history.wake({2}, {16000});
@@ -222,27 +222,50 @@ TEST_CASE("a full ring never silently replaces unread samples") {
     History history({0});
     feed(history, 0, 8000);
     REQUIRE(history.wake({1}, {159}).status == CaptureStatus::ok);
-    feed(history, 8000, 8160);
+    feed(history, 8000, 40000);
     SpeechBlock out{};
+    REQUIRE(history.read({1}, out).status == CaptureStatus::ok);
+    feed(history, 40000, 40480);
     out.fill(-1);
     CHECK(history.read({1}, out).status == CaptureStatus::retry_capture);
     CHECK(history.read({1}, out).status == CaptureStatus::retry_capture);
     CHECK(out[0] == -1);
     history.fence({1});
-    feed(history, 8160, 16160);
-    REQUIRE(history.wake({2}, {8160}).status == CaptureStatus::ok);
+    feed(history, 40480, 48480);
+    REQUIRE(history.wake({2}, {40480}).status == CaptureStatus::ok);
     REQUIRE(history.read({2}, out).count == 160);
-    feed(history, 16160, 16320);
-    consume(history, 2, 8320, 16320);
+    feed(history, 48480, 48640);
+    consume(history, 2, 40640, 48640);
 }
 
-TEST_CASE("live backlog has a separate two hundred millisecond limit") {
+// The first trial of the wake phrases on the robot lost every question here (alpha.5).
+TEST_CASE("a writer little faster than speech catches up with a wake prefix") {
+    History history({0});
+    feed(history, 0, 8000);
+    REQUIRE(history.wake({1}, {1440}).status == CaptureStatus::ok);
+    SpeechBlock out{};
+    std::uint64_t next = 8000;
+    std::uint64_t read = 1440;
+    while (read < next) { // Six blocks out for five blocks in.
+        feed(history, next, next + 800);
+        next += 800;
+        for (int i = 0; i < 6 && read < next; ++i) {
+            const auto part = history.read({1}, out);
+            REQUIRE(part.status == CaptureStatus::ok);
+            REQUIRE(part.first.value == read);
+            read += part.count;
+        }
+    }
+    CHECK(history.read({1}, out).status == CaptureStatus::wait);
+}
+
+TEST_CASE("live backlog has a separate two second limit") {
     History history({0});
     feed(history, 0, 320);
     REQUIRE(history.wake({1}, {0}).status == CaptureStatus::ok);
-    feed(history, 320, 3520);
-    consume(history, 1, 0, 3520);
-    feed(history, 3520, 6880);
+    feed(history, 320, 32320);
+    consume(history, 1, 0, 32320);
+    feed(history, 32320, 64480);
     SpeechBlock out{};
     CHECK(history.read({1}, out).status == CaptureStatus::retry_capture);
 }
