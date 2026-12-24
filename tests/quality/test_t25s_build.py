@@ -85,8 +85,20 @@ class T25sBuildTest(unittest.TestCase):
         wire = {"components/wire/json.cpp": ("tools/build/components/wire/libwire.a", "json.cpp.obj")}
         with self.assertRaisesRegex(ValueError, "not in the image: .*json.cpp"):
             t25s.linked_sources({**hal, **wire}, objects)
+        self.assertEqual(t25s.linked_sources({**hal, **wire}, objects, set(wire)),
+                         {"components/hal/types.cpp": 0x50, "components/wire/json.cpp": 0})
+        with self.assertRaisesRegex(ValueError, "listed as unused: .*types.cpp"):
+            t25s.linked_sources({**hal, **wire}, objects, {*hal, *wire})
         with self.assertRaisesRegex(ValueError, "not in the image: libopus"):
             t25s.linked_sources(hal, t25s.linked_objects(MAP.replace("libopus_subset", "other")))
+
+    def test_unused_sources_exist_and_the_start_keeps_nothing_alive(self):
+        listed = set((ROOT / "components/portable_sources.txt").read_text().splitlines())
+        self.assertEqual(set(t25s.UNUSED), set(t25s.PROFILES))
+        for unused in t25s.UNUSED.values():
+            self.assertLessEqual(unused, listed)
+        start = (ROOT / "main/bootstrap/app_main.cpp").read_text()
+        self.assertNotRegex(start, "gate_smoke|lease_owner|volatile")
 
     def test_oversized_image_and_ignored_option_fail(self):
         t25s.check_size(t25s.APP_LIMIT)

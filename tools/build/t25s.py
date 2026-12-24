@@ -34,6 +34,11 @@ SHARED = {f"host/platform/{name}.cpp" for name in ("tcp_socket", "tls_network", 
 APP_LIMIT = 3_670_016  # 3.5 MiB
 SLOTS = [(0x20000, 0x400000), (0x420000, 0x400000)]
 OPUS = "/libopus_subset.a"
+# Compiled like every portable source, but nothing in the image uses them. The first serves the gates
+# of the host, the second waits for camera and BLE. The console is in the diagnostic profile only.
+IDLE = {"components/gate_smoke/gate_smoke.cpp", "components/resources/lease_owner.cpp"}
+CONSOLE = {f"components/diagnostics/{name}.cpp" for name in ("command", "journal", "report")}
+UNUSED = {"diagnostic": IDLE, "release": IDLE | CONSOLE}
 # The S3 maps its internal SRAM on two buses: 0x40378000 and 0x3fc88000 are the same byte.
 IRAM, DRAM, ALIAS = (0x40370000, 0x403E0000), (0x3FC88000, 0x3FD00000), 0x6F0000
 EXTERNAL = ((0x3C000000, 0x3E000000), (0x42000000, 0x44000000))
@@ -136,11 +141,16 @@ def expected_sources():
     return listed | platform | SHARED
 
 
-def linked_sources(sources, objects):
+def linked_sources(sources, objects, unused=frozenset()):
+    """Bytes of each authored source. Exactly those in `unused` have to be missing."""
     usage = {path: objects.get(member, 0) for path, member in sorted(sources.items())}
-    dropped = [path for path, size in usage.items() if not size]
-    if dropped or not any(archive.endswith(OPUS) for archive, _ in objects):
-        raise ValueError(f"not in the image: {dropped or 'libopus'}")
+    dropped = {path for path, size in usage.items() if not size}
+    if missing := sorted(dropped - unused):
+        raise ValueError(f"not in the image: {missing}")
+    if used := sorted(unused - dropped):
+        raise ValueError(f"in the image, but listed as unused: {used}")
+    if not any(archive.endswith(OPUS) for archive, _ in objects):
+        raise ValueError("not in the image: libopus")
     return usage
 
 
@@ -190,7 +200,7 @@ def build(profile, tree):
                  (tree / "sdkconfig").read_text())
 
 
-def inspect(tree):
+def inspect(profile, tree):
     app = (tree / "mikrobi_firmware.bin").read_bytes()
     check_size(len(app))
     table = (tree / "partition_table/partition-table.bin").read_bytes()
@@ -211,7 +221,7 @@ def inspect(tree):
         "app": {"bytes": len(app), "sha256": hashlib.sha256(app).hexdigest()},
         "layout": {"sha256": hashlib.sha256(table).hexdigest(), "partitions": partitions(table)},
         "static_ram_bytes": static_memory(map_text, sections),
-        "linked_source_bytes": linked_sources(sources, objects),
+        "linked_source_bytes": linked_sources(sources, objects, UNUSED[profile]),
         "linked_archive_bytes": dict(sorted(archives.items())),
     }
 
@@ -226,7 +236,7 @@ def main(profile, server_file=None):
     results = []
     for name in ("first", "second-tree"):
         build(profile, base / name)
-        results.append(inspect(base / name))
+        results.append(inspect(profile, base / name))
     if results[0] != results[1]:
         changed = [key for key in results[0] if results[0][key] != results[1][key]]
         raise ValueError(f"two clean builds differ in {changed}")
