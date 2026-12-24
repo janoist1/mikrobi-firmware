@@ -171,6 +171,12 @@ TEST_CASE("the volume follows a codec that starts again or does not answer") {
     front.shared.sound = ports::Shared::Sound::running;
     front.run(20);
     CHECK(front.house.left == 16);
+    front.shared.sound = ports::Shared::Sound::failed;
+    front.run(20);
+    front.house.left = 72; // The start wrote an old volume.
+    front.shared.sound = ports::Shared::Sound::running;
+    front.run(20);
+    CHECK(front.house.left == 16);
 
     front.house.codec_dead = true;
     front.shared.volume = 90;

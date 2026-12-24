@@ -774,6 +774,8 @@ Use B1 under the [flash gate](../../mikrobi-server/docs/MIGRATION.md#flash-gate)
 
 **Own** `components/power/`
 
+**Status** Reduced scope on branch `task/fw-024`: volume with a hold of the button, battery display and warning, screen sleep. Host tests and the target build pass, the robot is open, see [evidence](evidence/FW-024.md). The warm window and the refusal of updates on low power are left out.
+
 Port battery and charge reporting, physical volume, inactivity dim, button wake and warm-window policy. Preserve voice wake offline.
 
 - **Accept** Brightness and renderer sleep together after five idle minutes. Button and both models resume. Low power blocks updates. No reconnect loop.
