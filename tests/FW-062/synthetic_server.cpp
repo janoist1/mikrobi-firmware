@@ -462,7 +462,7 @@ void SyntheticServer::receive(std::string_view bytes, std::uint64_t now_us) {
             return;
         }
         if (plan.greeting == Plan::Greeting::no_upgrade) {
-            output += "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n";
+            output += "HTTP/1.1 " + plan.refusal + "\r\nContent-Length: 0\r\n\r\n";
             return;
         }
         output += *answer;

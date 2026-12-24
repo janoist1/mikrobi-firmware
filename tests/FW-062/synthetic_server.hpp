@@ -32,13 +32,14 @@ struct Plan {
     enum class Greeting : std::uint8_t {
         accept,
         silent,     // Take the connection and never answer.
-        no_upgrade, // HTTP 401.
+        no_upgrade, // HTTP 401, or what `refusal` says.
         policy,     // Fatal errors instead of an acknowledgement.
         overload,
         broken,          // Cut off JSON.
         unknown_profile, // Acknowledge a duration that was not offered.
     };
     Greeting greeting = Greeting::accept;
+    std::string refusal = "401 Unauthorized";
     unsigned up_ms = 20, down_ms = 20;
     bool answers_close = true; // Otherwise the connection stays up after a close.
     std::vector<TurnPlan> turns{TurnPlan{}};

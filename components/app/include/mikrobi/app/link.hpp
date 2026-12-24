@@ -44,6 +44,8 @@ class Link final : private wss::Session, private session::Speaker {
     // Fill with unpredictable bytes. A scenario may inject a seeded generator.
     using Random = std::function<bool(std::uint8_t *, std::size_t)>;
 
+    static constexpr std::uint64_t token_retry_us = 300'000'000;
+
     struct Ports {
         hal::Network &network;
         const hal::MonotonicClock &clock;
@@ -65,6 +67,8 @@ class Link final : private wss::Session, private session::Speaker {
     // Instead of start, for a network that comes and goes. The number names one state of the way to
     // the server, zero for none. Without a way the session ends at once, because nobody would hear
     // a goodbye. Every other change starts over, also after a denial, and offers the session again.
+    // While the way stays, a refused token is tried again every `token_retry_us`, because somebody
+    // may repair the server. Nothing else does that sooner, not even the button.
     void follow(std::uint32_t way) noexcept;
     // Lose the connection on purpose. The client reconnects on its own.
     // Like the intents below: false if it had no effect.
@@ -86,7 +90,8 @@ class Link final : private wss::Session, private session::Speaker {
     }
 
     bool online() const noexcept { return turn_.state().online; }
-    bool denied() const noexcept { return client_.state() == wss::State::denied; }
+    // Also during such another attempt, until it has a result.
+    bool denied() const noexcept { return client_.state() == wss::State::denied || retrying_; }
     const session::State &state() const noexcept { return turn_.state(); }
     // The latest start came from the advice of the server and not from the user.
     bool resuming() const noexcept { return resuming_; }
@@ -182,6 +187,7 @@ class Link final : private wss::Session, private session::Speaker {
     bool submit(const Message &item) noexcept;
     void purge(std::uint32_t turn, bool upload_only) noexcept;
     void watch_transport() noexcept;
+    void retry_token() noexcept;
     void lose(std::uint64_t detected_us) noexcept;
     void settle_abort() noexcept;
     bool offer(const Wish &wish) noexcept;
@@ -246,8 +252,10 @@ class Link final : private wss::Session, private session::Speaker {
     std::uint32_t sounded_ = 0;   // The last reply stream that was heard.
     std::uint32_t cancelled_ = 0; // The last turn that the robot cancelled.
     std::optional<std::uint64_t> stopping_us_;
-    std::uint32_t way_ = 0;          // As followed last.
-    std::uint32_t packets_sent_ = 0; // Before the live capture.
+    std::uint32_t way_ = 0;                   // As followed last.
+    std::optional<std::uint64_t> refused_us_; // The token, by the latest attempt.
+    bool retrying_ = false;                   // An attempt after that has no result yet.
+    std::uint32_t packets_sent_ = 0;          // Before the live capture.
 };
 
 } // namespace mikrobi::app

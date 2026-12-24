@@ -123,9 +123,9 @@ struct BoardRobot final : app::Bells {
         const auto buffer = buffers.buffer(index);
         return {buffer, buffers.core_data(buffer.handle)};
     }
-    void pass() {
+    void pass(std::uint32_t us = 1000) {
         const auto blocks = rig.i2s.blocks;
-        rig.i2s.run_to(clock.now().us + 1000);
+        rig.i2s.run_to(clock.now().us + us);
         if (rig.i2s.blocks != blocks) {
             serve();
         }
@@ -147,6 +147,12 @@ struct BoardRobot final : app::Bells {
     }
     void run(std::uint64_t ms) {
         until([] { return false; }, ms);
+    }
+    // For minutes in which nothing happens: one pass for each block of the microphone.
+    void rest(std::uint64_t ms) {
+        for (std::uint64_t i = 0; i < ms; i += 10) {
+            pass(10'000);
+        }
     }
     bool reaches(session::Phase phase) {
         return until([this, phase] { return talk->link().state().phase == phase; });

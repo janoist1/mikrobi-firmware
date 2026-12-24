@@ -461,3 +461,30 @@ TEST_CASE("a denial holds until stop and start") {
         }
     }
 }
+
+TEST_CASE("only an HTTP 401 or 403 of the latest attempt counts as a refused token") {
+    const auto refuses = [](const std::string &status) {
+        Robot r;
+        r.begin();
+        r.peer.input = "HTTP/1.1 " + status + "\r\n\r\n";
+        r.pump();
+        return r.client.token_refused();
+    };
+    CHECK(refuses("401 Denied"));
+    CHECK(refuses("403"));
+    for (const auto *status : {"400 Bad", "404 Gone", "409 Conflict", "426 Upgrade", "503 Busy"}) {
+        CAPTURE(status);
+        CHECK_FALSE(refuses(status));
+    }
+    Robot r;
+    r.begin();
+    r.peer.input = "HTTP/1.1 401 Denied\r\n\r\n";
+    r.pump();
+    REQUIRE(r.client.state() == State::denied);
+    r.client.stop();
+    r.client.start();
+    r.peer.input.clear();
+    r.pump();
+    CHECK(r.peer.connects == 2);
+    CHECK_FALSE(r.client.token_refused()); // Nothing is known about this one yet.
+}

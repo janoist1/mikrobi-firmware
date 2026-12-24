@@ -358,6 +358,30 @@ void Link::watch_transport() noexcept {
     }
 }
 
+void Link::retry_token() noexcept {
+    using wss::State;
+    const auto client = client_.state();
+    if (client != State::denied) {
+        refused_us_.reset();
+        // Waiting is a result too: the server is gone, and the client has its own pace for that.
+        retrying_ =
+            retrying_ && client != State::ready && client != State::waiting && client != State::off;
+        return;
+    }
+    retrying_ = false;
+    if (way_ == 0 || !client_.token_refused()) {
+        refused_us_.reset();
+        return;
+    }
+    if (!refused_us_) {
+        refused_us_ = now();
+    } else if (now() - *refused_us_ >= token_retry_us) {
+        retrying_ = true;
+        client_.stop();
+        client_.start();
+    }
+}
+
 bool Link::writable() const noexcept {
     return online() && !abort_ && client_.state() == wss::State::ready && outbox_.empty() &&
            line_.controls() < control_slots;
@@ -371,6 +395,7 @@ void Link::poll() noexcept {
     }
     relieve();
     watch_transport();
+    retry_token();
     step(session::Tick{});
     offer_wanted();
     flush();
@@ -389,7 +414,8 @@ void Link::poll() noexcept {
 std::uint64_t Link::next_due() const noexcept {
     const auto turn = std::min(turn_.next_deadline().value_or(UINT64_MAX),
                                limits_.next_deadline().value_or(UINT64_MAX));
-    return queued_ ? now() : std::min(turn, client_.next_due());
+    const auto retry = refused_us_ ? *refused_us_ + token_retry_us : UINT64_MAX;
+    return queued_ ? now() : std::min({turn, client_.next_due(), retry});
 }
 
 void Link::stop() noexcept {
@@ -408,7 +434,8 @@ void Link::stop() noexcept {
 }
 
 bool Link::closed() const noexcept {
-    return stopping_us_ && (client_.state() == wss::State::off || denied());
+    return stopping_us_ &&
+           (client_.state() == wss::State::off || client_.state() == wss::State::denied);
 }
 
 void Link::follow(std::uint32_t way) noexcept {

@@ -106,7 +106,7 @@ void Client::connect() noexcept {
     sequence_ = 0;
     state_ = State::connecting;
     deliveries_ = 0;
-    ending_ = reply_ = committed_ = ping_writing_ = hello_written_ = false;
+    ending_ = reply_ = committed_ = ping_writing_ = hello_written_ = token_refused_ = false;
     pending_close_.reset();
     pending_open_ = 0;
     ack_due_ = awaiting_turn_ = 0;
