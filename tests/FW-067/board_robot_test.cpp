@@ -75,6 +75,26 @@ TEST_CASE("one turn on the board: faces, marks and no allocation in the audio ta
     CHECK(robot.rig.duplex.playback().counts().underruns == 0);
 }
 
+TEST_CASE("the button stops the reply on the board, and the robot listens again") {
+    BoardRobot robot;
+    REQUIRE(robot.online());
+    robot.press();
+    REQUIRE(robot.reaches(Phase::playing));
+    robot.run(100);
+    robot.faces.clear();
+    robot.press();
+    robot.run(1);
+    CHECK(robot.rig.duplex.playback().queued() <= 2 * audio::driver::block_frames);
+    REQUIRE(robot.reaches(Phase::capture));
+    robot.run(1);
+    using app::Expression;
+    CHECK(robot.faces ==
+          std::vector{Expression::neutral, Expression::attention, Expression::listening});
+    CHECK(robot.talk->link().counts().cancels == 1);
+    CHECK(robot.audio_allocations == 0);
+    CHECK(robot.server.violations.empty());
+}
+
 TEST_CASE("the board amplifies the speech, and the log shows it") {
     BoardRobot robot;
     REQUIRE(robot.online());

@@ -167,11 +167,10 @@ TEST_CASE("the end of a question is heard while the robot thinks") {
     REQUIRE(robot.reaches(Phase::thinking));
     CHECK(sounds(robot, 50));
     CHECK(robot.shared.notice == cues::Notice::none);
-    robot.press(); // Cancels. The user knows that.
-    REQUIRE(robot.reaches(Phase::idle));
-    robot.run(300);
+    robot.press(); // Cancels and listens. The user knows that.
+    REQUIRE(robot.reaches(Phase::capture));
     CHECK_FALSE(sounds(robot, 200));
-    robot.press(); // The same again, so a cancel takes no later cue away.
+    // The same again, so a cancel takes no later cue away.
     REQUIRE(robot.reaches(Phase::thinking));
     CHECK(sounds(robot, 50));
 }

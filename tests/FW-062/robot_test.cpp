@@ -234,6 +234,86 @@ TEST_CASE("a press during the settlement of a cancel can be taken back") {
     CHECK(sim.robot->link().state().turn == 1);
 }
 
+// The owner pressed during a tale, and the robot went to sleep instead of listening (alpha.7).
+TEST_CASE("a press during a reply stops it, and the robot listens behind the acoustic tail") {
+    for (const auto pressed : {Phase::thinking, Phase::buffering, Phase::playing}) {
+        CAPTURE(static_cast<int>(pressed));
+        Setup setup;
+        setup.plan.turns[0].reply_samples = 240'000;
+        setup.plan.turns[0].stalls = pressed == Phase::thinking;
+        setup.plan.turns.push_back({});
+        VirtualSim sim(setup);
+        REQUIRE(sim.online());
+        sim.robot->link().talk();
+        REQUIRE(sim.reaches(pressed));
+        sim.run(pressed == Phase::playing ? 300 : 0);
+        const auto stopped = sim.clock.now().us;
+        CHECK(sim.robot->link().talk());
+        const auto rendered = sim.sink.frames_seen;
+        CHECK(sim.robot->link().state().phase == Phase::waiting);
+        CHECK(sim.server.settled() == 0);
+        REQUIRE(sim.reaches(Phase::capture));
+        const auto passed = sim.clock.now().us - stopped;
+        CHECK(sim.server.settled() == 1);
+        CHECK(sim.sink.frames_seen == rendered);
+        CHECK(passed < 400'000);
+        const auto &events = sim.log.events;
+        const auto open = std::find_if(events.rbegin(), events.rend(), [](const app::Event &event) {
+            return std::string(event.name) == "listen_open";
+        });
+        REQUIRE(open != events.rend());
+        if (pressed == Phase::playing) { // Nothing of the reply and its tail is in the prefix.
+            REQUIRE(passed >= 200'000);
+            CHECK(static_cast<std::uint64_t>(open->value) <= (passed - 200'000) * 16 / 1000);
+        }
+        REQUIRE(sim.until([&] { return sim.robot->link().counts().completed == 1; }));
+        CHECK(std::count(sim.server.trace.begin(), sim.server.trace.end(),
+                         "listen_open button auto") == 2);
+        CHECK(sim.robot->link().state().turn == 2);
+        CHECK(sim.robot->link().counts().sessions == 1);
+        CHECK(sim.server.violations == std::vector<std::string>{});
+        sim.run(500);
+        CHECK(sim.robot->link().state().phase == Phase::idle); // Only one capture for one press.
+    }
+}
+
+TEST_CASE("the second press during a reply ends the conversation before the capture opens") {
+    for (const auto second : {Phase::waiting, Phase::queued}) {
+        CAPTURE(static_cast<int>(second));
+        Setup setup;
+        setup.plan.turns[0].reply_samples = 240'000;
+        VirtualSim sim(setup);
+        REQUIRE(sim.online());
+        sim.robot->link().talk();
+        REQUIRE(sim.reaches(Phase::playing));
+        CHECK(sim.robot->link().talk());
+        REQUIRE(sim.reaches(second));
+        CHECK(sim.robot->link().talk());
+        REQUIRE(sim.reaches(Phase::idle));
+        sim.run(1000);
+        CHECK(sim.robot->link().state().phase == Phase::idle);
+        CHECK(sim.robot->link().state().turn == 1);
+        CHECK(sim.robot->link().counts().cancels == 1);
+        CHECK(sim.server.violations == std::vector<std::string>{});
+    }
+}
+
+TEST_CASE("a press during a reply opens nothing if the cancel is never answered") {
+    Setup setup;
+    setup.plan.turns[0].reply_samples = 240'000;
+    setup.plan.turns[0].settles = false;
+    VirtualSim sim(setup);
+    REQUIRE(sim.online());
+    sim.robot->link().talk();
+    REQUIRE(sim.reaches(Phase::playing));
+    sim.robot->link().talk();
+    REQUIRE(sim.until([&] { return !sim.robot->link().online(); }));
+    REQUIRE(sim.online());
+    sim.run(1000);
+    CHECK(sim.robot->link().state().phase == Phase::idle);
+    CHECK(sim.robot->link().counts().uploads == 1);
+}
+
 TEST_CASE("a wake during a turn has no effect") {
     VirtualSim sim(Setup{});
     REQUIRE(sim.online());

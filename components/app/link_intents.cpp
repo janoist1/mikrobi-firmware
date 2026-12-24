@@ -81,11 +81,25 @@ bool Link::talk(std::uint32_t held_ms) noexcept {
             const auto back = std::min({std::uint64_t{held_ms} * 16, mark_reach, heard});
             return offer({session::Start{turn_.tag()}, heard - back});
         }
-        [[fallthrough]]; // The second press takes the first one back.
-    default:
+        return cancel();  // The second press takes the first one back.
+    case Phase::reserved: // The answer to a wake phrase has not begun either.
         return cancel();
+    default:
+        return interrupt();
     }
     return true;
+}
+
+// The press stops the reply, and the user speaks next. The capture opens once the cancel is settled
+// and behind the acoustic tail, so nothing of the reply gets into it. Until then the next press
+// takes it back.
+bool Link::interrupt() noexcept {
+    const bool acts = cancel();
+    if (turn_.state().phase == Phase::waiting) { // Not after a lost connection.
+        note("talk");
+        offer({session::Start{turn_.tag()}, voice_.heard()});
+    }
+    return acts;
 }
 
 bool Link::finish() noexcept {

@@ -75,9 +75,10 @@ class Link final : private wss::Session, private session::Speaker {
     // Like the intents below: false if it had no effect.
     bool drop() noexcept;
 
-    // The talk button. Opens a turn, ends the capture or interrupts the reply. It acts when it
-    // comes up, but the speech of a new turn starts when it went down, `held_ms` ago. Who presses
-    // it soon after a wake phrase was only not sure that the robot listens, so the capture goes on.
+    // The talk button. Opens a turn, ends the capture, or stops the reply and opens the next turn.
+    // It acts when it comes up, but the speech of a new turn starts when it went down, `held_ms`
+    // ago. Who presses it soon after a wake phrase was only not sure that the robot listens, so the
+    // capture goes on.
     bool talk(std::uint32_t held_ms = 0) noexcept;
     bool finish() noexcept;
     bool cancel() noexcept;
@@ -185,6 +186,7 @@ class Link final : private wss::Session, private session::Speaker {
     void mark(diag::Event event) noexcept { marker_.mark(event, clock_.now()); }
     void begin_marks(diag::Origin origin) noexcept;
     bool give_up(session::Cause cause) noexcept;
+    bool interrupt() noexcept;
     void abort_turn(session::Cause cause, std::uint64_t detected_us) noexcept;
 
     void send(wss::Kind kind, const wire::Event &event) noexcept;

@@ -300,6 +300,8 @@ TEST_CASE("between the question and its reply a new hearing waits too") {
     ears.robot.run(200);
     CHECK(ears.now(Knob::hold) == 200);
     ears.robot.press(); // Enough of it.
+    ears.robot.run(1);
+    ears.robot.press(); // And no other question.
     REQUIRE(ears.robot.reaches(Phase::idle));
     ears.robot.run(500);
     CHECK(ears.now(Knob::hold) == 400);
