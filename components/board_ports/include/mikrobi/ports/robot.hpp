@@ -240,6 +240,7 @@ class FrontPart {
   private:
     static constexpr std::uint64_t volume_shown_us = 2'500'000;
     static constexpr std::uint64_t battery_shown_us = 5'000'000;
+    static constexpr std::uint64_t battery_stale_us = 60'000'000; // Without a good sample.
     static constexpr std::uint64_t warning_shown_us = 8'000'000;
     static constexpr std::uint64_t retry_us = 1'000'000; // Of a codec that does not answer.
 
@@ -282,8 +283,9 @@ class FrontPart {
     bool warned_ = false; // Once for each time that the battery gets low.
     std::uint32_t heard_ = 0;
     std::uint64_t reads_ = 0;
-    std::uint64_t codec_us_ = 0;  // Not before this time.
-    std::uint64_t sample_us_ = 0; // The next one.
+    std::uint64_t codec_us_ = 0;    // Not before this time.
+    std::uint64_t sample_us_ = 0;   // The next one.
+    std::uint64_t measured_us_ = 0; // The latest good one.
     std::uint64_t volume_until_us_ = 0;
     std::uint64_t battery_until_us_ = 0;
     std::uint64_t warning_until_us_ = 0;

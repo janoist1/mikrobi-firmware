@@ -314,8 +314,11 @@ void FrontPart::watch_battery(hal::MonotonicTime now) noexcept {
         sample_us_ = now.us + power::Battery::sample_us;
         const auto before = battery_.charge();
         power::Sample sample;
-        if (board_.supply.read(sample)) {
-            battery_.add(sample);
+        if (board_.supply.read(sample) && battery_.add(sample)) {
+            measured_us_ = now.us;
+        } else if (now.us - measured_us_ >= battery_stale_us) {
+            battery_.forget();
+            shared_.battery.store(Shared::unmeasured, std::memory_order_relaxed);
         }
         if (const auto &measured = battery_.charge()) {
             shared_.battery.store(
@@ -323,14 +326,14 @@ void FrontPart::watch_battery(hal::MonotonicTime now) noexcept {
                                           (measured->external ? Shared::external : 0)),
                 std::memory_order_relaxed);
         }
-        if (before && before->external != battery_.charge()->external) {
+        if (before && battery_.charge() && before->external != battery_.charge()->external) {
             screen_.touch(now);
             battery_until_us_ = now.us + battery_shown_us;
         }
     }
     const auto &known = battery_.charge();
     if (!known || !known->low) {
-        warned_ = false;
+        warned_ = warned_ && !known; // An unknown battery may still be low.
         warning_until_us_ = 0;
     } else if (!warned_ && light_ == power::Light::on) { // Somebody may see it then.
         warned_ = true;

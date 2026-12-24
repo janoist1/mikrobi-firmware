@@ -720,6 +720,8 @@
     "ports::a long story keeps the screen on, an error and a flapping network do not",
     "ports::the battery shows after a press and with the cable, and always while it is low",
     "ports::a low battery warns once, when somebody can see it",
+    "ports::a battery without a good sample for a minute is unknown until the next one",
+    "ports::a low battery stays low over a time without samples and does not warn again",
     "ports::the words of the information line fit and are in the alphabet",
     "ports::the volume outlives a restart and is written once, in silence",
     "ports::who turns the volume before it is read keeps it",

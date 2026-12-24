@@ -248,6 +248,57 @@ TEST_CASE("a low battery warns once, when somebody can see it") {
     CHECK(front.line());
 }
 
+TEST_CASE("a battery without a good sample for a minute is unknown until the next one") {
+    for (const bool answers : {false, true}) { // It fails, or it says what no cell can give.
+        CAPTURE(answers);
+        Front front;
+        const ports::Controls controls{front.shared};
+        front.supply.cell(3950, true);
+        front.run(2100); // The last good sample is 98 ms old.
+        front.supply.cell(0);
+        front.supply.works = answers;
+        front.idle(59'000);
+        front.press(60);
+        front.run(200);
+        CHECK(front.gauge());
+        front.idle(500);
+        CHECK(controls.state().battery.has_value());
+        CHECK(controls.state().charging);
+        front.idle(200); // Now it is a minute.
+        CHECK_FALSE(controls.state().battery.has_value());
+        CHECK_FALSE(controls.state().charging);
+        CHECK_FALSE(front.part->charge());
+        front.run(200);
+        CHECK_FALSE(front.gauge());
+
+        front.supply.cell(3870);
+        front.idle(2000);
+        CHECK(controls.state().battery == 60); // Not smoothed with what was before.
+        CHECK_FALSE(controls.state().charging);
+        front.run(200);
+        CHECK(front.gauge()); // The press is less than five seconds ago.
+    }
+}
+
+TEST_CASE("a low battery stays low over a time without samples and does not warn again") {
+    Front front;
+    front.supply.cell(3600);
+    front.run(200);
+    CHECK(front.line());
+    front.run(8200);
+    front.supply.works = false;
+    front.idle(62'000);
+    CHECK_FALSE(front.part->charge());
+    front.run(200);
+    CHECK_FALSE(front.gauge());
+    front.supply.cell(3718); // 17 %, which is low only for a battery that was.
+    front.run(2200);
+    REQUIRE(front.part->charge());
+    CHECK(front.part->charge()->low);
+    CHECK(front.gauge());
+    CHECK_FALSE(front.line());
+}
+
 TEST_CASE("the words of the information line fit and are in the alphabet") {
     for (const std::string_view text : {"Hangerő 100%", "Merülök, tölts fel!"}) {
         const auto glyphs = ui::decode_text(text);

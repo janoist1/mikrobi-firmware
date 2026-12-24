@@ -54,18 +54,18 @@ int percent_of(int millivolts) noexcept {
 
 } // namespace
 
-void Battery::add(const Sample &sample) noexcept {
+bool Battery::add(const Sample &sample) noexcept {
     const std::uint32_t reference = sample.reference_mv;
     const bool was_external = charge_ && charge_->external;
     const bool external = reference > (was_external ? external_until_mv : external_above_mv);
     if (reference < reference_least_mv) {
-        return;
+        return false;
     }
     // On battery the reference takes the error of the converter out.
     const auto pin = divider * sample.battery_mv;
     const auto cell = external ? pin : pin * reference_mv / reference;
     if (cell < cell_least_mv || cell > cell_most_mv) {
-        return;
+        return false;
     }
     // The cable changes the voltage at once, so the smoothing starts afresh.
     const bool fresh = !charge_ || external != was_external;
@@ -77,10 +77,10 @@ void Battery::add(const Sample &sample) noexcept {
         const int shown = charge_->percent;
         percent = std::max(percent - shown, shown - percent) < visible_change ? shown : percent;
     }
-    const bool was_low = charge_ && charge_->low;
-    const bool low = !external && percent <= (was_low ? recovered_percent - 1 : low_percent);
+    low_ = !external && percent <= (low_ ? recovered_percent - 1 : low_percent);
     charge_ = Charge{static_cast<std::uint8_t>(percent), static_cast<std::uint16_t>(smooth),
-                     external, low};
+                     external, low_};
+    return true;
 }
 
 } // namespace mikrobi::power

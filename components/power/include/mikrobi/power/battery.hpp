@@ -32,11 +32,15 @@ class Battery {
   public:
     static constexpr std::uint64_t sample_us = 2'000'000; // Smooths over about half a minute.
 
-    void add(const Sample &sample) noexcept;
+    // Whether the sample counts.
+    bool add(const Sample &sample) noexcept;
+    // For samples that stay away. The next one starts afresh, but low lasts until its own end.
+    void forget() noexcept { charge_.reset(); }
     const std::optional<Charge> &charge() const noexcept { return charge_; }
 
   private:
     std::optional<Charge> charge_{};
+    bool low_ = false;
     std::uint32_t sixteenths_ = 0; // The smoothed voltage of the cell in 1/16 mV.
 };
 
