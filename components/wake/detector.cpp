@@ -10,7 +10,7 @@ namespace mikrobi::wake {
 Detector::Detector(Engine &engine, const Rules &rules, unsigned gain,
                    const hal::MonotonicClock &clock) noexcept
     : engine_(engine), rules_(rules), gain_(static_cast<std::int32_t>(gain)), clock_(clock) {
-    MIKROBI_REQUIRE(engine.models() <= max_models && gain >= 1 && gain <= 16);
+    MIKROBI_REQUIRE(engine.models() <= max_models && gain >= 1 && gain <= max_gain);
     for (const auto &rule : rules) {
         MIKROBI_REQUIRE(rule.window >= 1 && rule.window <= max_window);
     }
@@ -19,6 +19,19 @@ Detector::Detector(Engine &engine, const Rules &rules, unsigned gain,
 void Detector::restart() noexcept {
     engine_.reset();
     windows_ = {};
+}
+
+void Detector::set_gain(unsigned gain) noexcept {
+    MIKROBI_REQUIRE(gain >= 1 && gain <= max_gain);
+    if (gain_ != static_cast<std::int32_t>(gain)) {
+        gain_ = static_cast<std::int32_t>(gain);
+        restart();
+    }
+}
+
+void Detector::set_cutoff(unsigned model, float cutoff) noexcept {
+    MIKROBI_REQUIRE(model < max_models);
+    rules_[model].cutoff = cutoff;
 }
 
 // The mean over a full window. None while the window fills or after a failure.

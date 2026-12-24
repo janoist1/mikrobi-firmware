@@ -12,6 +12,7 @@ namespace mikrobi::wake {
 
 constexpr unsigned max_models = 2;
 constexpr unsigned max_window = 16;
+constexpr unsigned max_gain = 16;
 
 // When the probabilities of one model are a hit: their mean over the latest `window` steps is
 // above the cutoff.
@@ -47,6 +48,10 @@ class Detector {
     Detector(Engine &engine, const Rules &rules, unsigned gain,
              const hal::MonotonicClock &clock) noexcept;
 
+    // Between two blocks. A new gain starts afresh, because no window may mix two levels.
+    void set_gain(unsigned gain) noexcept;
+    void set_cutoff(unsigned model, float cutoff) noexcept;
+
     std::optional<Hit> hear(std::uint64_t first, const Block &pcm) noexcept;
 
     // And starts the count anew.
@@ -63,8 +68,8 @@ class Detector {
     std::optional<float> run(unsigned model) noexcept;
 
     Engine &engine_;
-    const Rules rules_;
-    const std::int32_t gain_;
+    Rules rules_;
+    std::int32_t gain_;
     const hal::MonotonicClock &clock_;
     std::array<Window, max_models> windows_{};
     std::array<Stats, max_models> stats_{};

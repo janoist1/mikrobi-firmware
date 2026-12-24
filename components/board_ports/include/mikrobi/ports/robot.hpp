@@ -18,6 +18,7 @@
 #include "mikrobi/power/volume.hpp"
 #include "mikrobi/store/store.hpp"
 #include "mikrobi/tools/registry.hpp"
+#include "mikrobi/tools/tuning.hpp"
 #include "mikrobi/wake/detector.hpp"
 #include "mikrobi/wake/queue.hpp"
 
@@ -42,6 +43,10 @@ struct Shared {
     // front takes it, and says which job the codec has.
     std::atomic<std::uint32_t> asked{0};
     std::atomic<std::uint32_t> obeyed{0};
+    // How well the robot hears. The audio task takes the speech gain and the hold, the wake task
+    // the rest, both only while nobody talks. That task also brings the values of its models.
+    static constexpr tools::Values first_tuning{300, 200, 0, 0, 0};
+    tools::Tuning tuning{first_tuning};
     // The battery in percent, plus `external` with the cable, or `unmeasured`.
     static constexpr std::uint8_t external = 128;
     static constexpr std::uint8_t unmeasured = 255;
@@ -95,6 +100,8 @@ class Controls final : public tools::Device {
     tools::State state() const noexcept override;
     void set_volume(std::uint8_t percent, std::uint32_t job) noexcept override;
     std::uint32_t done() const noexcept override;
+    tools::Tuning &tuning() noexcept override { return shared_.tuning; }
+    bool talking() const noexcept override;
 
   private:
     Shared &shared_;
@@ -183,7 +190,8 @@ class AudioPart {
     bool closed() const noexcept { return voice_.closed(); }
 
   private:
-    static constexpr hal::SampleDuration tail{16 * 200}; // As in the sim, until FW-013 measures it.
+    // As in the sim, until FW-013 measures it.
+    static constexpr hal::SampleDuration tail{16 * Shared::first_tuning[1]};
     // A start blocks for up to 1.5 s, and the session fails its calls so long. In between it needs
     // enough time to go online.
     static constexpr std::uint64_t retry_us = 5'000'000;
@@ -191,6 +199,7 @@ class AudioPart {
     static constexpr unsigned quick_retries = 3;
 
     void fail(audio::driver::Step step) noexcept;
+    void tune() noexcept;
     bool codec_lost() noexcept;
 
     audio::driver::Duplex &duplex_;
@@ -212,15 +221,18 @@ class WakePart {
     static constexpr unsigned gain = 3;
 
     WakePart(wake::Engine &engine, const wake::Rules &rules, wake::Queue &ears,
-             const hal::MonotonicClock &clock, Shared &shared) noexcept
-        : ears_(ears), detector_(engine, rules, gain, clock), shared_(shared) {}
+             const hal::MonotonicClock &clock, Shared &shared) noexcept;
 
     // Takes what has come, up to the first hit, and gives the hit to the session.
     std::optional<wake::Hit> poll() noexcept;
     wake::Detector &detector() noexcept { return detector_; }
 
   private:
+    void tune() noexcept;
+
     wake::Queue &ears_;
+    const wake::Rules rules_; // As the models came.
+    const unsigned models_;
     wake::Detector detector_;
     Shared &shared_;
 };

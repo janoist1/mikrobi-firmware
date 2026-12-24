@@ -54,6 +54,7 @@ components/store/record.cpp
 components/store/record_storage.cpp
 components/store/store.cpp
 components/tools/registry/registry.cpp
+components/tools/tuning/tuning.cpp
 components/ui/boot/boot.cpp
 components/ui/eyes/eyes.cpp
 components/ui/eyes/eyes_display.cpp

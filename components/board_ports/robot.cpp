@@ -1,6 +1,7 @@
 #include "mikrobi/ports/robot.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <tuple>
 #include <utility>
 
@@ -12,8 +13,16 @@ constexpr std::uint64_t doubt_again_us = 300'000'000;
 constexpr std::uint64_t stop_limit_us = 2'000'000;
 constexpr std::uint64_t audio_limit_us = 3'000'000; // A start of the audio takes 1.5 s at most.
 constexpr std::uint32_t block = std::tuple_size_v<wake::Block>;
+static_assert(Shared::first_tuning[0] * 256 / 100 == BoardSound::speech_gain_q8);
 constexpr std::uint32_t still_ms = 200; // Of the audio task, which passes every 10 ms.
 
+constexpr std::array<tools::Knob, wake::max_models> phrases{tools::Knob::wake_a,
+                                                            tools::Knob::wake_b};
+
+// Never zero, which would hide the phrase.
+std::uint16_t permille(float cutoff) noexcept {
+    return static_cast<std::uint16_t>(std::clamp(std::lround(cutoff * 1000), 1L, 1000L));
+}
 std::uint32_t milliseconds(std::uint64_t us) noexcept {
     return static_cast<std::uint32_t>(us / 1000);
 }
@@ -68,6 +77,10 @@ void Controls::set_volume(std::uint8_t percent, std::uint32_t job) noexcept {
 
 std::uint32_t Controls::done() const noexcept {
     return shared_.obeyed.load(std::memory_order_acquire);
+}
+
+bool Controls::talking() const noexcept {
+    return busy(shared_.expression.load(std::memory_order_relaxed));
 }
 
 Conversation::Conversation(const app::Link::Ports &ports, const app::Link::Config &config,
@@ -223,6 +236,21 @@ void AudioPart::fail(audio::driver::Step step) noexcept {
     shared_.sound.store(Shared::Sound::failed, std::memory_order_release);
 }
 
+// The voice refuses while it listens or sounds, and the face covers the time in between.
+void AudioPart::tune() noexcept {
+    using tools::Knob;
+    auto &tuning = shared_.tuning;
+    const auto gain = tuning.wanted(Knob::speech_gain);
+    const auto hold = tuning.wanted(Knob::hold);
+    if ((gain == tuning.applied(Knob::speech_gain) && hold == tuning.applied(Knob::hold)) ||
+        busy(shared_.expression.load(std::memory_order_relaxed)) ||
+        !voice_.tune(static_cast<std::uint16_t>(gain * 256U / 100U), {hold * 16U})) {
+        return;
+    }
+    tuning.took(Knob::speech_gain, gain);
+    tuning.took(Knob::hold, hold);
+}
+
 // A codec that was reset is silent, so nothing is worth waiting for. One that does not answer may
 // only have lost its bus and still sound, so a reply that plays or is on its way comes first.
 bool AudioPart::codec_lost() noexcept {
@@ -249,6 +277,7 @@ bool AudioPart::codec_lost() noexcept {
 // blocks for up to 1.7 s, but there is no sound to disturb. A turn ends with the usual error.
 void AudioPart::poll() noexcept {
     remote_.serve(voice_);
+    tune();
     const auto health = duplex_.poll();
     if (health == Status::ok) {
         const auto now = clock_.now().us;
@@ -275,7 +304,36 @@ void AudioPart::poll() noexcept {
     start();
 }
 
+WakePart::WakePart(wake::Engine &engine, const wake::Rules &rules, wake::Queue &ears,
+                   const hal::MonotonicClock &clock, Shared &shared) noexcept
+    : ears_(ears), rules_(rules), models_(engine.models()), detector_(engine, rules, gain, clock),
+      shared_(shared) {
+    shared_.tuning.offer(tools::Knob::wake_gain, gain * 100);
+    for (unsigned model = 0; model < models_; ++model) {
+        shared_.tuning.offer(phrases[model], permille(rules_[model].cutoff));
+    }
+}
+
+void WakePart::tune() noexcept {
+    auto &tuning = shared_.tuning;
+    if (tuning.settled() || busy(shared_.expression.load(std::memory_order_relaxed))) {
+        return;
+    }
+    const auto loud = tuning.wanted(tools::Knob::wake_gain);
+    detector_.set_gain(loud / 100U);
+    tuning.took(tools::Knob::wake_gain, loud);
+    for (unsigned model = 0; model < models_; ++model) {
+        const auto wanted = tuning.wanted(phrases[model]);
+        // The value of the image is exactly that of its model, without the rounding.
+        detector_.set_cutoff(model, wanted == tuning.factory(phrases[model])
+                                        ? rules_[model].cutoff
+                                        : static_cast<float>(wanted) / 1000.0F);
+        tuning.took(phrases[model], wanted);
+    }
+}
+
 std::optional<wake::Hit> WakePart::poll() noexcept {
+    tune();
     std::optional<wake::Hit> hit;
     for (const wake::Queue::Heard *heard = nullptr; !hit && (heard = ears_.front()) != nullptr;) {
         hit = detector_.hear(heard->first, heard->pcm);

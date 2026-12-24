@@ -119,6 +119,8 @@ void report(const app::Robot &robot, std::uint64_t elapsed_us, int code) {
         {"underruns", media.underruns()},
         {"played_samples", media.played().samples()},
         {"volume", robot.volume()},
+        {"speech_gain", robot.hearing().applied(tools::Knob::speech_gain)},
+        {"hold", robot.hearing().applied(tools::Knob::hold)},
     };
     std::printf("{\"type\":\"report\"");
     for (const auto &field : fields) {

@@ -94,6 +94,25 @@ TEST_CASE("a codec that was reset is found and set up again, with the volume of 
     CHECK(whole.robot.noted("audio_back") == 1);
 }
 
+TEST_CASE("a restart of the codec keeps the hearing that somebody has set") {
+    using tools::Knob;
+    Whole whole;
+    auto &hearing = whole.robot.shared.tuning;
+    hearing.want(Knob::speech_gain, 100);
+    hearing.want(Knob::hold, 400);
+    REQUIRE(whole.until([&] { return hearing.settled(); }, 100));
+    whole.talk();
+    const auto soft = whole.robot.server.upload_peak();
+    whole.robot.rig.chip.reset();
+    REQUIRE(whole.fails());
+    REQUIRE(whole.recovers(1000));
+    whole.run(100);
+    CHECK(hearing.applied(Knob::speech_gain) == 100);
+    CHECK(hearing.applied(Knob::hold) == 400);
+    whole.talk(); // With the gain of the image this question would be three times as loud.
+    CHECK(whole.robot.server.upload_peak() == doctest::Approx(soft).epsilon(0.05));
+}
+
 TEST_CASE("one disturbed check restarts nothing") {
     Whole whole;
     auto &chip = whole.robot.rig.chip;

@@ -27,8 +27,12 @@ struct SimDevice final : tools::Device {
         latest = job;
     }
     std::uint32_t done() const noexcept override { return latest; }
+    tools::Tuning &tuning() noexcept override { return hearing; }
+    bool talking() const noexcept override { return talks; }
     tools::State now{50, {}, false};
     std::uint32_t latest = 0;
+    tools::Tuning hearing{{}}; // Without wake phrases.
+    bool talks = false;
 };
 
 // One sim robot. A single owner calls poll at least every 10 ms and whenever next_due has passed
@@ -64,6 +68,7 @@ class Robot {
     Link &link() noexcept { return link_; }
     const Link &link() const noexcept { return link_; }
     const Media &media() const noexcept { return media_; }
+    const tools::Tuning &hearing() const noexcept { return device_.hearing; }
     std::uint8_t volume() const noexcept { return device_.now.volume; }
     Outcome outcome() const noexcept { return outcome_; }
     std::size_t steps_done() const noexcept { return step_; }
@@ -75,6 +80,7 @@ class Robot {
 
   private:
     void run() noexcept;
+    void tune() noexcept;
     bool act(const Step &step) noexcept;
     bool wait(const Step &step) noexcept;
     bool press(const Step &step) noexcept;

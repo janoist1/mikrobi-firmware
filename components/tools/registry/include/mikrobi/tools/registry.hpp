@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "mikrobi/tools/tuning.hpp"
 #include "mikrobi/wire/event.hpp"
 
 namespace mikrobi::tools {
@@ -24,11 +25,18 @@ class Device {
     virtual void set_volume(std::uint8_t percent, std::uint32_t job) noexcept = 0;
     // The latest job that has taken effect, zero for none.
     virtual std::uint32_t done() const noexcept = 0;
+    virtual Tuning &tuning() noexcept = 0;
+    // A question or a reply is going on, so a new tuning waits for its end.
+    virtual bool talking() const noexcept = 0;
 };
 
-// The calls of the server, contracts/tools/base of the server repository. Every call gets one
-// result. A read runs each time. A volume runs once for each ID, and one at a time: the same call
-// again gets `pending` or the outcome from before, and another body under the ID is `invalid`.
+// The calls of the server, contracts/tools/base and contracts/tools/tuning of the server
+// repository. Every call gets one result. A read runs each time. A change runs once for each ID,
+// and one at a time: the same call again gets `pending` or the outcome from before, and another
+// body under the ID is `invalid`.
+//
+// `audio.set` names the revision that its sender has seen. If the wanted values have changed since,
+// it is refused. During a question or a reply it is over at once and says that the value waits.
 //
 // Nothing here waits. A job that has no outcome at its deadline is `unknown`, and a later end
 // changes nothing. The ledger lives in memory and outlives a session, but no restart.
@@ -41,7 +49,9 @@ class Registry {
     explicit Registry(Device &device) noexcept : device_(device) {}
 
     // What this build can do.
-    static wire::Names names() noexcept { return {{"status", "volume"}, 2}; }
+    static wire::Names names() noexcept {
+        return {{"status", "volume", "audio.get", "audio.set"}, 4};
+    }
 
     // Pre: the wire codec has accepted the call. Beyond `waiting` results a call is ignored, and
     // the server sees it time out.
@@ -62,9 +72,19 @@ class Registry {
         wire::Text view() const noexcept { return {text.data(), size}; }
     };
     enum class Outcome : std::uint8_t { running, ok, failed, unknown };
+    struct Order {
+        enum class What : std::uint8_t { volume, tune, factory } what{};
+        Knob knob{};
+        std::uint16_t value{};
+        std::uint32_t revision{};
+        bool operator==(const Order &other) const noexcept;
+    };
     struct Entry {
         Id id; // Empty for a free one.
-        std::uint8_t level{}, applied{};
+        Order order;
+        std::uint16_t applied{};  // Of the volume or the knob, when it was over.
+        std::uint32_t revision{}; // Of a tuning.
+        bool waits = false;       // For the end of a turn.
         Outcome outcome{};
         std::uint32_t ttl_ms{};
         std::uint64_t settled_us{};
@@ -72,11 +92,15 @@ class Registry {
     struct Reply {
         Id id;
         wire::Text status;
-        std::array<char, 64> data{};
+        std::array<char, 704> data{}; // Of all knobs with their limits.
         std::size_t size = 0;
     };
 
-    void volume(const wire::Call &asked, std::uint64_t received_us, std::uint64_t now_us) noexcept;
+    void read(const wire::Call &asked) noexcept;
+    std::optional<Order> order(const wire::Call &asked) noexcept;
+    void change(const wire::Call &asked, std::uint64_t received_us, std::uint64_t now_us) noexcept;
+    void begin(const Order &order) noexcept;
+    bool over() noexcept;
     template <typename Wanted> Entry *first(Wanted wanted) noexcept;
     Entry *find(wire::Text id) noexcept;
     Entry *vacant(std::uint64_t now_us) noexcept;

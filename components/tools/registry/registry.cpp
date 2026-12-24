@@ -12,21 +12,28 @@ class Args {
     explicit Args(wire::Text json) noexcept : left_(json) {}
 
     bool none() noexcept { return take("{") && take("}") && left_.empty(); }
-    std::optional<std::uint8_t> level() noexcept {
-        if (!take("{") || !take("\"level\"") || !take(":")) {
-            return std::nullopt;
+    // In any order, each at most once and nothing else. A number is an uint32 in digits.
+    bool members() noexcept {
+        if (!take("{")) {
+            return false;
         }
-        unsigned value = 0;
-        std::size_t digits = 0;
-        for (; digits < left_.size() && left_[digits] >= '0' && left_[digits] <= '9'; ++digits) {
-            value = std::min(value * 10 + static_cast<unsigned>(left_[digits] - '0'), 101U);
-        }
-        left_.remove_prefix(digits);
-        if (digits == 0 || value > 100 || !take("}") || !left_.empty()) {
-            return std::nullopt;
-        }
-        return static_cast<std::uint8_t>(value);
+        do {
+            const bool good = take("\"level\"")      ? number(level)
+                              : take("\"value\"")    ? number(value)
+                              : take("\"revision\"") ? number(revision)
+                              : take("\"name\"")     ? word()
+                                                 : take("\"factory\"") && !factory && take(":") &&
+                                                       (factory = take("true"));
+            if (!good) {
+                return false;
+            }
+        } while (take(","));
+        return take("}") && left_.empty();
     }
+    using Number = std::optional<std::uint32_t>;
+    Number level, value, revision;
+    std::optional<wire::Text> name;
+    bool factory = false;
 
   private:
     void skip() noexcept {
@@ -38,6 +45,37 @@ class Args {
             return false;
         }
         left_.remove_prefix(part.size());
+        skip();
+        return true;
+    }
+    bool number(Number &into) noexcept {
+        if (into || !take(":")) {
+            return false;
+        }
+        std::uint64_t found = 0;
+        std::size_t digits = 0;
+        for (; digits < left_.size() && left_[digits] >= '0' && left_[digits] <= '9'; ++digits) {
+            found = found * 10 + static_cast<unsigned>(left_[digits] - '0');
+            if (found > UINT32_MAX) {
+                return false;
+            }
+        }
+        left_.remove_prefix(digits);
+        skip();
+        into = static_cast<std::uint32_t>(found);
+        return digits != 0;
+    }
+    bool word() noexcept {
+        if (name || !take(":") || left_.empty() || left_.front() != '"') {
+            return false;
+        }
+        left_.remove_prefix(1);
+        const auto size = left_.find('"');
+        if (size == wire::Text::npos) {
+            return false;
+        }
+        name = left_.substr(0, size);
+        left_.remove_prefix(size + 1);
         skip();
         return true;
     }
@@ -53,8 +91,12 @@ class Writer {
         size_ += text.size();
         return *this;
     }
-    Writer &operator<<(std::uint8_t number) noexcept {
-        for (unsigned unit = number < 10 ? 1 : number < 100 ? 10 : 100; unit > 0; unit /= 10) {
+    Writer &operator<<(std::uint32_t number) noexcept {
+        std::uint32_t unit = 1;
+        while (number / unit >= 10) {
+            unit *= 10;
+        }
+        for (; unit > 0; unit /= 10) {
             out_[size_++] = static_cast<char>('0' + number / unit % 10);
         }
         return *this;
@@ -72,6 +114,11 @@ void Registry::Id::operator=(wire::Text from) noexcept {
     std::copy_n(from.begin(), size, text.begin());
 }
 
+bool Registry::Order::operator==(const Order &other) const noexcept {
+    return what == other.what && knob == other.knob && value == other.value &&
+           revision == other.revision;
+}
+
 void Registry::call(const wire::Call &asked, std::uint64_t received_us,
                     std::uint64_t now_us) noexcept {
     poll(now_us);
@@ -79,36 +126,92 @@ void Registry::call(const wire::Call &asked, std::uint64_t received_us,
     if (count_ + (running_ != nullptr ? 1U : 0U) >= waiting) {
         return;
     }
-    if (asked.name == "volume") {
-        volume(asked, received_us, now_us);
-    } else if (asked.name != "status") {
+    if (asked.name == "volume" || asked.name == "audio.set") {
+        change(asked, received_us, now_us);
+    } else if (asked.name != "status" && asked.name != "audio.get") {
         answer(asked.id, "denied"); // The contract knows it, and this build cannot do it.
     } else if (!Args(asked.args.json).none()) {
         answer(asked.id, "invalid");
     } else {
+        read(asked);
+    }
+}
+
+void Registry::read(const wire::Call &asked) noexcept {
+    auto &reply = answer(asked.id, "ok");
+    Writer out(reply.data.data(), reply.size);
+    if (asked.name == "status") {
         const auto state = device_.state();
-        auto &reply = answer(asked.id, "ok");
-        Writer out(reply.data.data(), reply.size);
         out << R"({"level":)" << state.volume;
         if (state.battery) {
             out << R"(,"battery":)" << *state.battery << R"(,"charging":)"
                 << wire::Text(state.charging ? "true" : "false");
         }
         out << "}";
+        return;
     }
+    const auto &tuning = device_.tuning();
+    out << R"({"revision":)" << tuning.revision() << R"(,"values":[)";
+    wire::Text comma = "";
+    for (std::size_t i = 0; i < knobs; ++i) {
+        const auto knob = static_cast<Knob>(i);
+        if (const auto limits = tuning.limits(knob)) {
+            out << comma << R"({"name":")" << limits->name << R"(","unit":")" << limits->unit
+                << R"(","value":)" << tuning.applied(knob) << R"(,"wanted":)" << tuning.wanted(knob)
+                << R"(,"default":)" << tuning.factory(knob) << R"(,"min":)" << limits->low
+                << R"(,"max":)" << limits->high << R"(,"step":)" << limits->step << "}";
+            comma = ",";
+        }
+    }
+    out << "]}";
 }
 
-void Registry::volume(const wire::Call &asked, std::uint64_t received_us,
+// None for arguments that no state of this robot allows.
+std::optional<Registry::Order> Registry::order(const wire::Call &asked) noexcept {
+    Args args(asked.args.json);
+    if (!args.members()) {
+        return std::nullopt;
+    }
+    Order order;
+    if (asked.name == "volume") {
+        order.value = static_cast<std::uint16_t>(args.level.value_or(0));
+        const bool good = args.level && *args.level <= 100 && !args.value && !args.revision &&
+                          !args.name && !args.factory;
+        return good ? std::optional(order) : std::nullopt;
+    }
+    if (!args.revision || args.level) {
+        return std::nullopt;
+    }
+    order.revision = *args.revision;
+    if (args.factory) {
+        order.what = Order::What::factory;
+        return args.name || args.value ? std::nullopt : std::optional(order);
+    }
+    const auto knob = args.name ? device_.tuning().find(*args.name) : std::nullopt;
+    if (!knob || !args.value || !device_.tuning().allows(*knob, *args.value)) {
+        return std::nullopt;
+    }
+    order.what = Order::What::tune;
+    order.knob = *knob;
+    order.value = static_cast<std::uint16_t>(*args.value);
+    return order;
+}
+
+void Registry::change(const wire::Call &asked, std::uint64_t received_us,
                       std::uint64_t now_us) noexcept {
-    const auto level = Args(asked.args.json).level();
+    const auto wanted = order(asked);
     const auto *known = find(asked.id);
-    if (!level || (known && (known->level != *level || known->ttl_ms != asked.ttl_ms))) {
+    if (!wanted || (known && !(known->order == *wanted && known->ttl_ms == asked.ttl_ms))) {
         answer(asked.id, "invalid");
         return;
     }
     if (known) {
         asked_ = asked_ || known == running_;
         answer(*known);
+        return;
+    }
+    if (wanted->what != Order::What::volume && wanted->revision != device_.tuning().revision()) {
+        answer(asked.id, "invalid"); // Its sender has seen other values.
         return;
     }
     auto *entry = running_ != nullptr ? nullptr : vacant(now_us);
@@ -118,7 +221,7 @@ void Registry::volume(const wire::Call &asked, std::uint64_t received_us,
     }
     *entry = {};
     entry->id = asked.id;
-    entry->level = *level;
+    entry->order = *wanted;
     entry->ttl_ms = asked.ttl_ms;
     running_ = entry;
     asked_ = true;
@@ -127,9 +230,37 @@ void Registry::volume(const wire::Call &asked, std::uint64_t received_us,
         settle(Outcome::failed, now_us); // It was too late to begin.
         return;
     }
-    job_ = job_ % 0xffffffU + 1; // Never zero, and it leaves a device eight bits beside it.
-    device_.set_volume(*level, job_);
+    begin(*wanted);
     poll(now_us);
+}
+
+void Registry::begin(const Order &wanted) noexcept {
+    switch (wanted.what) {
+    case Order::What::volume:
+        job_ = job_ % 0xffffffU + 1; // Never zero, and it leaves a device eight bits beside it.
+        device_.set_volume(static_cast<std::uint8_t>(wanted.value), job_);
+        break;
+    case Order::What::tune:
+        device_.tuning().want(wanted.knob, wanted.value);
+        break;
+    case Order::What::factory:
+        device_.tuning().want_factory();
+        break;
+    }
+}
+
+// Whether the running job is done, with what it has led to.
+bool Registry::over() noexcept {
+    auto &job = *running_;
+    if (job.order.what == Order::What::volume) {
+        job.applied = device_.state().volume;
+        return device_.done() == job_;
+    }
+    const auto &tuning = device_.tuning();
+    job.waits = !tuning.settled();
+    job.applied = tuning.applied(job.order.knob);
+    job.revision = tuning.revision();
+    return !job.waits || device_.talking();
 }
 
 void Registry::poll(std::uint64_t now_us) noexcept {
@@ -138,8 +269,7 @@ void Registry::poll(std::uint64_t now_us) noexcept {
     }
     if (now_us >= deadline_us_) {
         settle(Outcome::unknown, now_us);
-    } else if (device_.done() == job_) {
-        running_->applied = device_.state().volume;
+    } else if (over()) {
         settle(Outcome::ok, now_us);
     }
 }
@@ -182,7 +312,17 @@ void Registry::answer(const Entry &entry) noexcept {
         break;
     case Outcome::ok: {
         auto &reply = answer(entry.id.view(), "ok");
-        Writer(reply.data.data(), reply.size) << R"({"level":)" << entry.applied << "}";
+        Writer out(reply.data.data(), reply.size);
+        if (entry.order.what == Order::What::volume) {
+            out << R"({"level":)" << entry.applied << "}";
+            break;
+        }
+        out << R"({"revision":)" << entry.revision << R"(,"waits":)"
+            << wire::Text(entry.waits ? "true" : "false");
+        if (entry.order.what == Order::What::tune) {
+            out << R"(,"value":)" << entry.applied;
+        }
+        out << "}";
         break;
     }
     case Outcome::failed:

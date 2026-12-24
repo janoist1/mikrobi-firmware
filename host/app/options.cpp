@@ -296,6 +296,7 @@ const char *const output_text =
     "  last_close_code              the last close code that the robot decided\n"
     "  capture_gaps, underruns, played_samples\n"
     "  volume                       in percent, at the end\n"
+    "  speech_gain, hold            the hearing at the end, in percent and in ms\n"
     "  played_digest                FNV-1a of the played PCM16, 16 hexadecimal digits\n"
     "\n"
     "exit     0 the scenario or the user ended the run, whatever became of its turns\n"

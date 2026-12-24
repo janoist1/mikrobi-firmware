@@ -19,13 +19,31 @@ Robot::Robot(const Parts &parts, Config config, Link::Random random)
             config_.link, std::move(random)),
       random_(config_.seed) {
     device_.now.battery = config_.battery;
+    device_.hearing.offer(tools::Knob::speech_gain, 100);
+    device_.hearing.offer(tools::Knob::hold, static_cast<std::uint16_t>(config_.tail_ms));
 }
 
 std::uint64_t Robot::next_due() const noexcept {
     return std::min(link_.next_due(), next_audio_us_);
 }
 
+// As the audio task of the board.
+void Robot::tune() noexcept {
+    using tools::Knob;
+    auto &tuning = device_.hearing;
+    const auto phase = link_.state().phase;
+    device_.talks = link_.online() && phase != Phase::idle && phase != Phase::waiting;
+    const auto gain = tuning.wanted(Knob::speech_gain);
+    const auto hold = tuning.wanted(Knob::hold);
+    if (!device_.talks && !tuning.settled() &&
+        media_.tune(static_cast<std::uint16_t>(gain * 256U / 100U), {hold * 16U})) {
+        tuning.took(Knob::speech_gain, gain);
+        tuning.took(Knob::hold, hold);
+    }
+}
+
 bool Robot::poll() noexcept {
+    tune();
     link_.poll();
     const auto now = clock_.now().us;
     next_audio_us_ = now - now % audio_tick_us + audio_tick_us;

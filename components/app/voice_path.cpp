@@ -375,6 +375,19 @@ void VoicePath::end_cue() noexcept {
     }
 }
 
+bool VoicePath::tune(std::uint16_t gain_q8, hal::SampleDuration tail) noexcept {
+    if (uploading_ || audible_ || cueing_) {
+        return false;
+    }
+    if (gain_q8 != front_.gain_q8()) {
+        front_.set_gain(gain_q8);
+        clean_ = std::max(clean_, heard()); // The history before has the old one.
+    }
+    history_.set_tail(tail);
+    tail_ = tail.value;
+    return true;
+}
+
 std::optional<wire::Playout> VoicePath::report() noexcept {
     const auto report = playout_ ? playout_->report() : std::nullopt;
     if (!report) {

@@ -94,6 +94,10 @@ class FrontEnd {
     hal::Status process(hal::SamplePosition first, const Block16 &input, Frame &out) noexcept;
     hal::Status drop(hal::SamplePosition first) noexcept;
 
+    // For the blocks from here on.
+    void set_gain(std::uint16_t q8) noexcept { settings_.gain_q8 = q8; }
+    std::uint16_t gain_q8() const noexcept { return settings_.gain_q8; }
+
     hal::SamplePosition next() const noexcept { return next_; } // 16 kHz
     std::uint64_t dropped_blocks() const noexcept { return dropped_; }
     // Causal, zero history at startup and after loss. For a finite comparison,
@@ -108,7 +112,7 @@ class FrontEnd {
     void finish(Frame &out) noexcept;
 
     Vad &vad_;
-    const Settings settings_;
+    Settings settings_;
     hal::SamplePosition next_{};
     std::uint64_t dropped_{};
     bool gap_{};

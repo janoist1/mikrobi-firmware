@@ -58,6 +58,10 @@ class VoicePath : public Voice, private opus::Meter {
     Muted mute(wire::Count reported, std::uint64_t detected_us) noexcept override;
     void cue(cues::Cue what) noexcept override;
 
+    // A new speech gain and a new tail after playback. False, and nothing changes, while an upload
+    // is open and while something sounds. No later upload has speech of both gains.
+    bool tune(std::uint16_t gain_q8, hal::SampleDuration tail) noexcept;
+
     std::uint64_t gaps() const noexcept { return front_.dropped_blocks(); }
     std::uint64_t underruns() const noexcept { return sound_.underruns(); }
 
@@ -107,7 +111,7 @@ class VoicePath : public Voice, private opus::Meter {
 
     bool resume_ = false;
     std::uint64_t mark_ = 0;
-    const std::uint64_t tail_;
+    std::uint64_t tail_;
     std::uint64_t clean_ = 0; // The end of the last acoustic tail.
     unsigned up_ms_ = 20;
     wire::Count up_stream_ = 0, packets_ = 0, samples_ = 0;

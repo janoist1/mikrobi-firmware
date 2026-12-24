@@ -229,3 +229,23 @@ TEST_CASE("the detector allocates nothing after its start") {
     }
     CHECK(test::allocation_count() == before);
 }
+
+TEST_CASE("a new gain starts afresh, a new cutoff counts at once and the same gain does nothing") {
+    Bench bench;
+    bench.step(300);
+    bench.step(300);
+    const auto resets = bench.engine.resets;
+    bench.detector.set_gain(1);
+    CHECK(bench.engine.resets == resets);
+    bench.detector.set_cutoff(0, 0.25F);
+    CHECK(bench.step(300)); // The two steps from before still count.
+    bench.at += wake::Detector::refractory;
+    bench.step(300);
+    bench.step(300);
+    bench.detector.set_gain(2);
+    CHECK_FALSE(bench.step(300));
+    CHECK_FALSE(bench.step(300));
+    const auto hit = bench.step(300);
+    REQUIRE(hit);
+    CHECK(hit->score == doctest::Approx(0.6));
+}

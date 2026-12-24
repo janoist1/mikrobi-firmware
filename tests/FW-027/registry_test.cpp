@@ -22,11 +22,15 @@ struct Worker final : tools::Device {
         }
     }
     std::uint32_t done() const noexcept override { return ended; }
+    tools::Tuning &tuning() noexcept override { return hearing; }
+    bool talking() const noexcept override { return talks; }
     void finish() noexcept {
         now.volume = asked;
         ended = job;
     }
     tools::State now{50, {}, false};
+    tools::Tuning hearing{{300, 200, 300, 853, 0}};
+    bool talks = false;
     std::uint8_t asked = 0;
     std::uint32_t job = 0, ended = 0;
     int starts = 0;
@@ -203,4 +207,159 @@ TEST_CASE("results that nobody takes and a full ledger are bounded") {
         desk.volume("more", 20);
         CHECK(desk.said() == Said{R"(more ok {"level":20})"});
     }
+}
+
+namespace {
+// What the robot tells after a change, `{` left out.
+std::string set(Desk &desk, const std::string &id, const std::string &rest,
+                std::uint32_t ttl = 100) {
+    const auto revision = std::to_string(desk.worker.hearing.revision());
+    desk.call(id, "audio.set", "{\"revision\":" + revision + "," + rest + "}", ttl);
+    return revision;
+}
+// As the owners of the parts do at a safe moment.
+void take(tools::Tuning &hearing) {
+    for (std::size_t i = 0; i < tools::knobs; ++i) {
+        const auto knob = static_cast<tools::Knob>(i);
+        hearing.took(knob, hearing.wanted(knob));
+    }
+}
+std::string ok(const Desk &desk, const std::string &id, const std::string &rest) {
+    return id + " ok {\"revision\":" + std::to_string(desk.worker.hearing.revision()) + "," + rest +
+           "}";
+}
+constexpr auto gain_600 = R"("name":"speech_gain","value":600)";
+} // namespace
+
+TEST_CASE("the hearing is told with its limits, and without what the robot does not have") {
+    Desk desk;
+    desk.call("a", "audio.get", "{}");
+    CHECK(
+        desk.said() ==
+        Said{ok(
+            desk, "a",
+            R"("values":[{"name":"speech_gain","unit":"percent","value":300,"wanted":300,"default":300,"min":100,"max":1600,"step":50},)"
+            R"({"name":"hold","unit":"ms","value":200,"wanted":200,"default":200,"min":100,"max":1000,"step":50},)"
+            R"({"name":"wake_gain","unit":"percent","value":300,"wanted":300,"default":300,"min":100,"max":1600,"step":100},)"
+            R"({"name":"wake_a","unit":"permille","value":853,"wanted":853,"default":853,"min":500,"max":990,"step":5}])")});
+    desk.call("a", "audio.get", R"({"revision":1})");
+    CHECK(desk.said() == Said{"a invalid"});
+}
+
+TEST_CASE("the longest answer about the hearing fits") {
+    Desk desk;
+    for (std::size_t i = 0; i < tools::knobs; ++i) {
+        desk.worker.hearing.offer(static_cast<tools::Knob>(i), 65535);
+    }
+    desk.call(std::string(64, 'x'), "audio.get", "{}");
+    const auto said = desk.said();
+    REQUIRE(said.size() == 1);
+    CHECK(said[0].size() < 64 + 4 + 704);
+    CHECK(said[0].find("wake_b") != std::string::npos);
+    CHECK(said[0].substr(said[0].size() - 3) == "}]}");
+}
+
+TEST_CASE("a new hearing is confirmed when it is in force, and runs once") {
+    Desk desk;
+    const auto seen = set(desk, "a", gain_600);
+    CHECK(desk.said().empty()); // Wanted, but nobody has taken it.
+    CHECK(desk.worker.hearing.applied(tools::Knob::speech_gain) == 300);
+    desk.volume("b", 70);
+    CHECK(desk.said() == Said{"b busy"});
+    take(desk.worker.hearing);
+    const auto first = ok(desk, "a", R"("waits":false,"value":600)");
+    CHECK(desk.said() == Said{first});
+    CHECK(seen != std::to_string(desk.worker.hearing.revision()));
+
+    // The outcome of before, whatever holds by now and in whatever order it is written.
+    desk.call("a", "audio.set", R"({"value":600,"name":"speech_gain", "revision":)" + seen + "}");
+    CHECK(desk.said() == Said{first});
+    desk.call("a", "audio.set", R"({"revision":)" + seen + R"(,"name":"hold","value":600})");
+    CHECK(desk.said() == Said{"a invalid"});
+    desk.call("a", "volume", R"({"level":60})");
+    CHECK(desk.said() == Said{"a invalid"});
+
+    set(desk, "c", R"("name":"hold","value":500)");
+    take(desk.worker.hearing);
+    desk.said();
+    set(desk, "d", R"("factory":true)");
+    CHECK(desk.said().empty());
+    take(desk.worker.hearing);
+    CHECK(desk.said() == Said{ok(desk, "d", R"("waits":false)")});
+    CHECK(std::to_string(desk.worker.hearing.revision()) == seen); // The same values as before.
+}
+
+TEST_CASE("the ends of a range are allowed and nothing beyond them or between two steps") {
+    Desk desk;
+    desk.worker.talks = true; // Each one is over at once.
+    int id = 0;
+    const auto allowed = [&](const std::string &name, const std::string &value) {
+        set(desk, "a" + std::to_string(++id), R"("name":")" + name + R"(","value":)" + value);
+        const auto said = desk.said();
+        REQUIRE(said.size() == 1);
+        return said[0].find(" ok ") != std::string::npos;
+    };
+    for (const std::string value : {"100", "1600", "150", "300"}) {
+        CAPTURE(value);
+        CHECK(allowed("speech_gain", value));
+    }
+    for (const std::string value : {"50", "1650", "301", "0", "65836", "4294967296", "-100", "1e2",
+                                    "300.0", "\"300\"", "true", "null"}) {
+        CAPTURE(value);
+        CHECK_FALSE(allowed("speech_gain", value));
+    }
+    CHECK(allowed("hold", "1000"));
+    CHECK_FALSE(allowed("hold", "50"));
+    CHECK_FALSE(allowed("wake_gain", "150")); // The models take whole multiples.
+    CHECK(allowed("wake_a", "990"));
+    CHECK(allowed("wake_a", "853")); // Between two steps, but it is the value of the image.
+    CHECK_FALSE(allowed("wake_a", "852"));
+    for (const std::string name : {"wake_b", "noise_suppression", "", "speech_gai"}) {
+        CAPTURE(name);
+        CHECK_FALSE(allowed(name, "600"));
+    }
+}
+
+TEST_CASE("a hearing with wrong members or of a page that is too old changes nothing") {
+    Desk desk;
+    const auto now = std::to_string(desk.worker.hearing.revision());
+    for (const std::string &args :
+         {std::string("{}"), R"({"revision":)" + now + "}", "{" + std::string(gain_600) + "}",
+          R"({"revision":)" + now + R"(,"factory":false})",
+          R"({"revision":)" + now + R"(,"factory":true,"value":600})",
+          R"({"revision":)" + now + R"(,"factory":true,"factory":true})",
+          R"({"revision":)" + now + R"(,"level":50,)" + gain_600 + "}",
+          R"({"revision":)" + now + R"(,"x":1,)" + gain_600 + "}",
+          R"({"revision":)" + now + "," + gain_600 + R"(,"value":600})",
+          R"({"revision":)" + now + R"(,"name":5,"value":600})",
+          R"({"revision":1,)" + std::string(gain_600) + "}"}) {
+        CAPTURE(args);
+        desk.call("a", "audio.set", args);
+        CHECK(desk.said() == Said{"a invalid"});
+    }
+    CHECK(std::to_string(desk.worker.hearing.revision()) == now);
+    CHECK(desk.worker.starts == 0);
+}
+
+TEST_CASE("during a turn a new hearing waits, and its answer has the value in force") {
+    Desk desk;
+    desk.worker.talks = true;
+    set(desk, "a", gain_600);
+    CHECK(desk.said() == Said{ok(desk, "a", R"("waits":true,"value":300)")});
+    desk.volume("b", 70); // Nobody has to wait for the end of a tale.
+    CHECK(desk.said() == Said{R"(b ok {"level":70})"});
+    desk.call("c", "audio.get", "{}");
+    CHECK(desk.said()[0].find(R"("value":300,"wanted":600)") != std::string::npos);
+}
+
+TEST_CASE("a hearing that nobody takes has an open end, and another session may ask for it") {
+    Desk desk;
+    const auto seen = set(desk, "a", gain_600);
+    desk.registry.close();
+    desk.now += 100 * ms;
+    CHECK(desk.said().empty());
+    desk.call("a", "audio.set", R"({"revision":)" + seen + "," + gain_600 + "}");
+    CHECK(desk.said() == Said{"a unknown"});
+    desk.volume("b", 70);
+    CHECK(desk.said() == Said{R"(b ok {"level":70})"});
 }

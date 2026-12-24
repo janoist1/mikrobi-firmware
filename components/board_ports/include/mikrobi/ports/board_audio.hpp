@@ -72,7 +72,8 @@ class BoardSound final : public app::Sound {
     dsp::Source source() const noexcept override { return dsp::Source::capture24; }
     // 3.0 or +9.5 dB on top of the analog 24 dB. The first trial heard its user badly without it,
     // and the earlier firmware of this board uses the same.
-    std::uint16_t gain_q8() const noexcept override { return 768; }
+    static constexpr std::uint16_t speech_gain_q8 = 768;
+    std::uint16_t gain_q8() const noexcept override { return speech_gain_q8; }
     bool capture_idle() const noexcept override { return capture_.state() == audio::State::idle; }
     bool capturing() const noexcept override { return capture_.state() == audio::State::running; }
     std::uint64_t accepted() const noexcept override { return playback_.accepted(); }

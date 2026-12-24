@@ -50,6 +50,9 @@ class History {
     hal::Status playback(hal::Generation id) noexcept;
     hal::Status drain(hal::Generation id, hal::SamplePosition end) noexcept;
 
+    // For the drains from here on.
+    void set_tail(hal::SampleDuration acoustic_tail) noexcept { tail_ = acoustic_tail; }
+
     // Inject at open with the exact required first sample saved at wake/button time.
     // Resume reuses the playback generation and starts exactly at drain + tail.
     // Wait until that boundary. Never shorten a lost prefix. Success snapshots
@@ -82,7 +85,7 @@ class History {
     Opening open(std::uint64_t first) noexcept;
 
     Ring ring_{};
-    const hal::SampleDuration tail_;
+    hal::SampleDuration tail_;
     std::uint64_t next_{};
     std::uint64_t oldest_{}; // Contiguous retained span, before applying contamination.
     std::uint64_t clean_{};  // First position outside the latest acoustic tail.
