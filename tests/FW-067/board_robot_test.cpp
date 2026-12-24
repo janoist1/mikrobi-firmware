@@ -82,8 +82,10 @@ TEST_CASE("the button stops the reply on the board, and the robot listens again"
     REQUIRE(robot.reaches(Phase::playing));
     robot.run(100);
     robot.faces.clear();
+    CHECK(robot.shared.loudness > 0);
     robot.press();
     robot.run(1);
+    CHECK(robot.shared.loudness == 0);
     CHECK(robot.rig.duplex.playback().queued() <= 2 * audio::driver::block_frames);
     REQUIRE(robot.reaches(Phase::capture));
     robot.run(1);

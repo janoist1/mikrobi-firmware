@@ -27,6 +27,7 @@ struct PolledRig : Rig {
     void poll() {
         next += interval;
         at(next);
+        speak();
         display.poll();
     }
     // Show right after a poll, the worst moment, and poll until a frame is complete.
@@ -174,6 +175,7 @@ TEST_CASE("redraw age runs from the previous frame's tick to the end of this fra
     CHECK(rig.display.feedback().transfer_observed.us == 30'000);
     CHECK(rig.display.redraw_age_us() == 30'000);
     rig.at(80'000);
+    rig.speak();
     rig.display.poll();
     rig.at(97'000);
     rig.drain();

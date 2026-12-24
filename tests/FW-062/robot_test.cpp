@@ -26,6 +26,7 @@ struct DeskFace final : app::Face {
     void show(app::Expression expression, std::string_view caption) noexcept override {
         eyes.show(expression, caption);
     }
+    void sound(std::uint8_t loudness) noexcept override { eyes.sound(loudness); }
     void poll() noexcept override { eyes.poll(); }
     bool close() noexcept override { return eyes.close(); }
 
@@ -275,6 +276,21 @@ TEST_CASE("a press during a reply stops it, and the robot listens behind the aco
         sim.run(500);
         CHECK(sim.robot->link().state().phase == Phase::idle); // Only one capture for one press.
     }
+}
+
+TEST_CASE("the mouth of the sim hears the voice only while it sounds") {
+    VirtualSim sim(Setup{});
+    REQUIRE(sim.online());
+    CHECK(sim.robot->media().loudness() == 0);
+    sim.robot->link().talk();
+    REQUIRE(sim.reaches(Phase::playing));
+    int loudest = 0;
+    sim.until([&] {
+        loudest = std::max<int>(loudest, sim.robot->media().loudness());
+        return sim.robot->link().state().phase == Phase::idle;
+    });
+    CHECK(loudest > 200);
+    CHECK(sim.robot->media().loudness() == 0);
 }
 
 TEST_CASE("the second press during a reply ends the conversation before the capture opens") {

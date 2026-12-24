@@ -169,6 +169,12 @@ struct Rig {
         REQUIRE(display.show(state) == hal::Status::ok);
         twin.update(state, clock.now());
     }
+    void sound(std::uint8_t loudness) {
+        display.sound(loudness);
+        twin.sound(loudness, clock.now());
+    }
+    // Speech whose loudness changes with every frame.
+    void speak() { sound(clock.now().us / 80'000 % 2 == 0 ? 255 : 100); }
     void at(std::uint64_t us) { clock.set(us); }
     // Poll until the current frame is done. The clock stands still.
     void settle() {

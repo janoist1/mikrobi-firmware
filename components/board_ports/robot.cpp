@@ -278,6 +278,7 @@ bool AudioPart::codec_lost() noexcept {
 // blocks for up to 1.7 s, but there is no sound to disturb. A turn ends with the usual error.
 void AudioPart::poll() noexcept {
     remote_.serve(voice_);
+    shared_.loudness.store(voice_.loudness(), std::memory_order_relaxed);
     tune();
     const auto health = duplex_.poll();
     if (health == Status::ok) {
@@ -558,6 +559,7 @@ void FrontPart::poll() noexcept {
         shown_ = next;
         show(next);
     }
+    face_.sound(shared_.loudness.load(std::memory_order_relaxed));
     face_.poll();
 }
 

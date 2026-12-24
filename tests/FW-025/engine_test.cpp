@@ -2,6 +2,8 @@
 
 #include "panel.hpp"
 
+#include <array>
+#include <cstdlib>
 #include <set>
 #include <string>
 
@@ -210,11 +212,54 @@ TEST_CASE("each window has one seeded blink that a frame tick always catches") {
     }
 }
 
-TEST_CASE("the mouth moves on every speaking frame") {
-    const auto eyes = shown({Activity::speaking});
-    for (std::uint64_t t = 0; t < 60'000; t += 80) {
-        CHECK_FALSE(empty(changed(eyes.scene(ms(t))[mark], eyes.scene(ms(t + 80))[mark])));
+namespace {
+int mouth(const Eyes &eyes, std::uint64_t t) {
+    return eyes.scene(ms(t))[mark].shapes[0].box.height;
+}
+} // namespace
+
+TEST_CASE("the mouth opens with the voice at once and closes a little slower") {
+    auto eyes = shown({Activity::speaking});
+    const int closed = mouth(eyes, 0);
+    for (std::uint64_t t = 0; t < 5000; t += 80) {
+        CHECK(mouth(eyes, t) == closed); // Time alone never moves it.
     }
+    int before = closed;
+    constexpr std::array<std::uint8_t, 4> louder{60, 120, 180, 255};
+    for (const auto level : louder) { // Wider, and without a delay.
+        eyes.sound(level, ms(5000));
+        CHECK(mouth(eyes, 5000) > before);
+        before = mouth(eyes, 5000);
+    }
+    CHECK(before == eyes.layout().regions[mark].height);
+    CHECK(mouth(eyes, 6000) == before); // As long as the voice stays.
+    eyes.sound(0, ms(6000));
+    CHECK(mouth(eyes, 6000) == before);
+    CHECK(mouth(eyes, 6080) < before);
+    CHECK(mouth(eyes, 6080) > closed);
+    CHECK(mouth(eyes, 6000 + Eyes::close_ms) == closed);
+}
+
+TEST_CASE("the mouth is the same however often it hears of the voice") {
+    auto often = shown({Activity::speaking});
+    auto rarely = shown({Activity::speaking});
+    const std::array<std::uint8_t, 6> levels{200, 0, 90, 255, 30, 0};
+    for (std::uint64_t t = 0; t < 1200; ++t) {
+        const auto level = levels[t / 200];
+        often.sound(level, ms(t));
+        if (t % 200 == 0) {
+            rarely.sound(level, ms(t));
+        }
+        CHECK(std::abs(mouth(often, t) - mouth(rarely, t)) <= 1);
+    }
+}
+
+TEST_CASE("a short peak between two frames still opens the mouth") {
+    auto eyes = shown({Activity::speaking});
+    const int closed = mouth(eyes, 0);
+    eyes.sound(255, ms(10));
+    eyes.sound(0, ms(20));
+    CHECK(mouth(eyes, 80) > 2 * closed);
 }
 
 TEST_CASE("changing the emotion midway continues from the current pose") {

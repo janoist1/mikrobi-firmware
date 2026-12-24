@@ -31,6 +31,8 @@ namespace mikrobi::ports {
 struct Shared {
     std::atomic<app::Expression> expression{app::Expression::sleeping};
     std::atomic<cues::Notice> notice{cues::Notice::none};
+    // Of what the speaker plays now, from the audio task for the mouth. See audio::loudness.
+    std::atomic<std::uint8_t> loudness{0};
     std::atomic<std::uint32_t> presses{0};    // Taps since the start.
     std::atomic<std::uint32_t> pressed_ms{0}; // When the latest one went down. It may wrap.
     std::atomic<std::uint32_t> heard{0};      // Wake phrases since the start, also refused ones.
@@ -184,6 +186,7 @@ class AudioPart {
             voice_.poll();
         }
         shared_.sound.store(Shared::Sound::off, std::memory_order_relaxed);
+        shared_.loudness.store(0, std::memory_order_relaxed);
         duplex_.stop();
         voice_.poll(); // The results of what the driver gave up.
     }

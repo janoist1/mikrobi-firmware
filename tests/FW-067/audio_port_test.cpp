@@ -364,6 +364,53 @@ TEST_CASE("audio requests that break the contract stay with the caller") {
     CHECK(desk.played.events.empty());
 }
 
+TEST_CASE("the loudness is that of the block that the speaker sends, and zero without one") {
+    Desk desk;
+    const auto &heard = desk.rig.i2s.heard;
+    CHECK(desk.sound.loudness() == 0);
+    for (std::uint16_t slot = 0; slot < 4; ++slot) { // Each one louder, all of them wait at once.
+        REQUIRE(desk.say(1, slot + 1U, slot) == Status::ok);
+    }
+    CHECK(desk.sound.loudness() == 0); // Accepted is not played.
+    int blocks = 0;
+    for (int i = 0; i < 10; ++i) {
+        desk.run(1);
+        const int level = desk.sound.loudness();
+        const int sent = audio::loudness(heard.data() + heard.size() - 240, 240);
+        if (sent != 0) {
+            CHECK(level == sent);
+            ++blocks;
+        }
+    }
+    CHECK(blocks == 4);
+    CHECK(desk.sound.loudness() == 0); // It ran dry.
+    REQUIRE(desk.say(1, 5, 0) == Status::ok);
+    desk.run(1);
+    CHECK(desk.sound.loudness() != 0);
+    desk.sound.playback().cancel({1});
+    CHECK(desk.sound.loudness() == 0);
+}
+
+TEST_CASE("the loudness follows the ear and not the amplitude") {
+    std::array<std::int16_t, 240> pcm{};
+    const auto of = [&pcm](int value) {
+        for (std::size_t i = 0; i < pcm.size(); ++i) {
+            pcm[i] = static_cast<std::int16_t>(i % 2 == 0 ? value : -value);
+        }
+        return int{audio::loudness(pcm.data(), pcm.size())};
+    };
+    CHECK(of(0) == 0);
+    CHECK(of(127) == 0); // The noise of a pause.
+    CHECK(of(256) == 51);
+    CHECK(of(512) == 102); // Twice the amplitude is one more step.
+    CHECK(of(1024) == 153);
+    CHECK(of(4096) == 255);
+    CHECK(of(32767) == 255);
+    pcm.fill(INT16_MIN);
+    CHECK(audio::loudness(pcm.data(), pcm.size()) == 255);
+    CHECK(audio::loudness(pcm.data(), 0) == 0);
+}
+
 TEST_CASE("the steady audio ports allocate nothing") {
     Desk desk;
     for (std::uint16_t slot = 0; slot < 4; ++slot) {

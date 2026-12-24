@@ -243,6 +243,9 @@ void Playback::send(Job *next) noexcept {
         drain();
         return;
     }
+    if (output_.pacing == Pacing::stepped) { // It counts as played at once.
+        sounds_ = next ? loudness(pcm(*next).data(), next->buffer.bytes / 2) : std::uint8_t{0};
+    }
     if (next) {
         next->sent = frames;
     } else {
@@ -301,6 +304,7 @@ void Playback::poll() noexcept {
     counts_.device_underruns += gaps;
     counts_.underruns += gaps;
     if (state_ == State::idle || state_ == State::cancelled) {
+        sounds_ = 0;
         dispatch();
         return;
     }
@@ -321,6 +325,9 @@ void Playback::poll() noexcept {
         }
     }
     observe(Status::ok);
+    if (output_.pacing == Pacing::device) {
+        follow_sound();
+    }
     dispatch(pending_ != 0);
 }
 
@@ -328,6 +335,7 @@ void Playback::cancel(hal::Generation through) noexcept {
     if (retire(through)) {
         output_.monitoring_ = false;
         observe(Status::cancelled);
+        sounds_ = 0;
         check();
     }
 }

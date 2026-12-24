@@ -26,6 +26,8 @@ class Sound : public audio::PlaybackPool {
     virtual std::uint64_t accepted() const noexcept = 0;
     // Grows whenever a poll of the playback port has handed something to the device.
     virtual std::uint64_t written() const noexcept = 0;
+    // Of what the speaker plays now, see audio::loudness.
+    virtual std::uint8_t loudness() const noexcept = 0;
 };
 
 } // namespace mikrobi::app

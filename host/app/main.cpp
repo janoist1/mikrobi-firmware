@@ -56,6 +56,7 @@ class Printer final : public app::Observer {
 class NoFace final : public app::Face {
   public:
     void show(app::Expression, std::string_view) noexcept override {}
+    void sound(std::uint8_t) noexcept override {}
     void poll() noexcept override {}
     bool close() noexcept override { return true; }
 };
