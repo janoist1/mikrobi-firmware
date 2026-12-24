@@ -172,6 +172,24 @@ TEST_CASE("a failed turn says so, unless the server has excused itself") {
     CHECK(signal.notice == Notice::failed);
 }
 
+TEST_CASE("a reply that is cut off sounds, although the server has spoken") {
+    Session robot;
+    robot.listen(By::button);
+    robot.think();
+    ++robot.facts.replies;
+    auto signal = robot.end(robot.facts.broken);
+    CHECK(signal.cue == Cue::sorry);
+    CHECK(signal.notice == Notice::failed);
+
+    robot.listen(By::button);
+    robot.think();
+    ++robot.facts.replies;
+    robot.facts.way = Way::no_wifi;
+    signal = robot.end(robot.facts.broken);
+    CHECK(signal.cue == Cue::sorry);
+    CHECK(signal.notice == Notice::no_wifi);
+}
+
 TEST_CASE("a turn that breaks tells the reason") {
     Session robot;
     robot.listen(By::button);

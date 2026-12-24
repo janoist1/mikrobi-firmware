@@ -564,7 +564,7 @@ Adapt reviewed pin and rail timing, I²C serialization, LCD strip, button and am
 
 Port the timing contract into fixed event storage and post-run reporting. Add developer-only runtime, heap and stack commands and small release counters.
 
-**Status** Implemented on branch `task/fw-007`. Host tests pass, the target build and its maps are open, see [evidence](evidence/FW-007.md).
+**Status** Implemented. Host tests pass, and both target builds passed in hosted CI at `1fee6c9`. The console on a robot is open, see [evidence](evidence/FW-007.md).
 
 - **Accept** All phase markers join the PR-001 schema. Counter rollovers handled. Release has no full console or raw packet logging.
 - **Verify** Run the FW-002 parser on simulated records, inspect both maps and hand off target accounting to FW-016.
@@ -652,7 +652,7 @@ Adapt ES8388 setup and implement bounded RX/TX notifications, physical slot extr
 
 **Own** `components/wake/`, `assets/wake/manifests/`
 
-**Status** Reduced scope on branch `task/fw-013`: detector, wake turn, target engine and a build without models. Host tests and the target build pass, the robot is open, see [evidence](evidence/FW-013.md).
+**Status** Implemented in reduced scope: detector, wake turn, target engine and a build without models. Host tests and the target build pass, the robot is open, see [evidence](evidence/FW-013.md).
 
 Bind the approved int8 models to the HAL and add cleared portable inference to the host golden tests where licensed, share features and reset thresholds and history correctly. Use declared approved asset inputs. FW-048 owns deterministic release packaging.
 
@@ -688,7 +688,7 @@ Implement event-driven Wi-Fi reconnect, certificate/hostname/time checks, shared
 - **Verify** Prebuild both FW-051 variants and check trust and reconnect on each. Run fake link loss, time-sync delay, failure during TLS and stale scheduler callbacks. Confirm real Wi-Fi during FW-047.
 - **Source** `F/main/protocols/tls_session_cache.cc`, `B/net_probe.cc`
 
-**Status** Reduced scope on branch `task/fw-055`: Wi-Fi link, trusted time, target TLS and the read-only Wi-Fi part of FW-046. Host tests pass, the target build is open, see [evidence](evidence/FW-055.md).
+**Status** Implemented in reduced scope: Wi-Fi link, trusted time, target TLS and the read-only Wi-Fi part of FW-046. Host tests pass, and both target builds passed in hosted CI at `1fee6c9`. See [evidence](evidence/FW-055.md).
 
 ### FW-067 · Bind the T25S HAL to the shared core
 
@@ -704,7 +704,7 @@ Adapt FreeRTOS events, timers, storage, DMA, panel, controls, power, connectivit
 - **Verify** Compare event and error traces with the host contract tests and inspect includes and allocations. FW-016 and FW-023 qualify the physical path.
 - **Source** FW-058 contract and FW-004 target composition.
 
-**Status** Reduced scope on branch `task/fw-067`: audio, display, button, clock and network ports, the shared turn and three tasks. Host tests pass, the target build and the robot are open, see [evidence](evidence/FW-067.md).
+**Status** Implemented in reduced scope: audio, display, button, clock and network ports, the shared turn and three tasks. Host tests pass, and both target builds passed in hosted CI at `1fee6c9`. One first trial on the robot (`1.0.0-alpha.1`) answered two of four questions, and what changed since then was not tried there. See [evidence](evidence/FW-067.md).
 
 ### FW-071 · Run one contract suite against every HAL adapter
 
@@ -742,7 +742,7 @@ Show a brief thinking acknowledgement on authoritative endpoint, locally rendere
 
 **Own** `main/startup/`, `main/voice/`
 
-**Status** Reduced scope on branch `task/fw-015`: start order, failures, stop and health. Host tests pass, the target build and the robot are open, see [evidence](evidence/FW-015.md).
+**Status** Implemented in reduced scope: start order, failures, stop and health. Host tests pass, and both target builds passed in hosted CI at `1fee6c9`. The failure paths on the robot are open, see [evidence](evidence/FW-015.md).
 
 Start pools, UI, controls, capture and wake before radio. Compose the shared voice path, health, diagnostics, self-test and local return. Add a bounded synthetic workload for FW-069 with overlapping TLS, Opus, both detectors, eyes and duplex audio.
 
@@ -774,7 +774,7 @@ Use B1 under the [flash gate](../../mikrobi-server/docs/MIGRATION.md#flash-gate)
 
 **Own** `components/power/`
 
-**Status** Reduced scope on branch `task/fw-024`: volume with a hold of the button, battery display and warning, screen sleep. Host tests and the target build pass, the robot is open, see [evidence](evidence/FW-024.md). Keeping the volume over a restart is built but off until the owner allows writes to the shared settings partition. The warm window and the refusal of updates on low power are left out.
+**Status** Implemented in reduced scope: volume with a hold of the button, battery display and warning, screen sleep. Host tests and the target build pass, the robot is open, see [evidence](evidence/FW-024.md). Keeping the volume over a restart is built but off until the owner allows writes to the shared settings partition. The warm window and the refusal of updates on low power are left out.
 
 Port battery and charge reporting, physical volume, inactivity dim, button wake and warm-window policy. Preserve voice wake offline.
 
@@ -790,7 +790,7 @@ Port battery and charge reporting, physical volume, inactivity dim, button wake 
 
 **Own** `components/cues/explicit/`
 
-**Status** Implemented on branch `task/fw-026`, without a sound at the start of listening. Host tests pass, the robot is open, see [evidence](evidence/FW-026.md).
+**Status** Implemented without a sound at the start of listening. Host tests pass, the robot is open, see [evidence](evidence/FW-026.md).
 
 Adapt start, end and completion cues, local connectivity errors and quiet policy. Keep automatic resume visual by default.
 
@@ -845,6 +845,22 @@ Notice a codec that stops while the I2S transfer runs, and start the audio again
 - **Accept** The codec comes back without a person and without cutting a reply that may still sound. A dead one shows the error face and is tried slowly. A repaired server needs no restart of the robot and never sees more than one attempt in five minutes.
 - **Verify** Run the whole robot on driver spies with one fault, repeated faults, a fault during a reply and a recovery.
 - **Source** The known gaps of FW-055 and FW-067.
+
+### FW-079 · Clean up after the review of W3
+
+**S · 30 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
+
+**Needs** FW-026, FW-078 · **Lane** Quality
+
+**Own** `main/bootstrap/app_main.cpp`, `tools/build/t25s.py`
+
+**Status** Implemented on the host, see [evidence](evidence/FW-079.md). The target build is open.
+
+Remove what the image kept only for a check, and correct the documents.
+
+- **Accept** The image holds no code of the host gates. The check names each portable source that is not in it, for each profile.
+- **Verify** Image check with a missing and with an unexpected source. Target build of both profiles.
+- **Source** Own work.
 
 ### FW-028 · Apply live audio tuning safely
 

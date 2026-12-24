@@ -1,6 +1,15 @@
 # Mikrobi firmware
 
-A new client for the current ai-chatbot-t25s prototype. Phase 1 replaces the xiaozhi fork in daily household use with our firmware and [our server](../mikrobi-server/README.md). Success requires Hungarian voice and feature parity, measured reductions in latency and local boot time, more free internal RAM and proven two-slot recovery. Every part must pass its [10/10 scorecard gate](docs/SCORECARD.md). This checkout includes the host quality-gate smoke target. The sim robot and ESP-IDF application are planned.
+A new client for the current ai-chatbot-t25s prototype. Phase 1 replaces the xiaozhi fork in daily household use with our firmware and [our server](../mikrobi-server/README.md). Success requires Hungarian voice and feature parity, measured reductions in latency and local boot time, more free internal RAM and proven two-slot recovery. Every part must pass its [10/10 scorecard gate](docs/SCORECARD.md).
+
+## What works today
+
+It is an alpha for one robot. Each task states in its [evidence](docs/evidence) what was tested.
+
+- **Tested on the host**: the portable core and the sim robot against the Python service, and the whole robot on doubles of its drivers. That covers button, wake phrases, audio, eyes, volume, battery, cues, Wi-Fi link, start order and recovery.
+- **Built in hosted CI**: the ESP-IDF application for the T25S, without wake models. A build from this repository listens to its button only.
+- **On the robot**: one first trial with `1.0.0-alpha.1`, which answered two of four questions ([FW-067](docs/evidence/FW-067.md)). Wake phrases, volume, battery, cues and the recovery came later and have not been tried there. Latency, memory and load are not measured.
+- **Not built**: updates over the network, camera, Bluetooth and the bag, voice interruption. Settings are not kept over a restart, because writing them waits for the owner's decision.
 
 ## Technology
 
@@ -29,15 +38,15 @@ The script runs the debug ASan/UBSan, optimized release and TSan presets in sepa
 
 `.github/workflows/t25s.yml` builds both profiles with ESP-IDF v6.0.2 on a hosted runner, on `main`, `gate/**`, `target/**` and pull requests. In an ESP-IDF v6.0.2 environment `tools/build/t25s.py release` does the same. It builds twice from nothing, compares and checks the images and writes `build/t25s-release/manifest.json`. It never talks to a device.
 
-## Planned layout
+## Layout
 
 | Path | Responsibility |
 |---|---|
 | `host/` | Sim robot builds, desktop and headless launchers, host drivers and N-client tests |
 | `main/` | T25S composition, HAL bindings and startup |
-| `components/` | Portable core, HAL contracts, board drivers, media, wake, session, UI, jobs and recovery |
+| `components/` | Portable core, HAL contracts, board drivers, media, wake, session and UI |
 | `profiles/` | Reproducible diagnostic and release build inputs, and the facts of each board |
-| `assets/` | Approved model and resource manifests |
+| `assets/` | Empty. The wake models have no cleared rights, so only a private build has them |
 | `tests/` | Host vectors, on-device scenarios and fault tests |
 | `tools/` | Build, flash preflight, packaging and trace tooling |
 | `docs/` | Decisions, work orders and device schedule |

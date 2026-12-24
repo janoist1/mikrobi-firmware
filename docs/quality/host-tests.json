@@ -850,7 +850,8 @@
     "board_robot::the robot is deaf for the hold that is set",
     "board_robot::the hearing outlives a session, and no other robot has it",
     "board_robot::an audio task that hangs leaves the outcome open",
-    "board_robot::a job outlives its session, and the next one may ask for its outcome"
+    "board_robot::a job outlives its session, and the next one may ask for its outcome",
+    "cues::a reply that is cut off sounds, although the server has spoken"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",
