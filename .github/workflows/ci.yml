@@ -18,7 +18,7 @@ jobs:
         os: [macos-15, ubuntu-24.04]
         # Every job runs all common gates plus one preset. Together they are tools/ci.sh.
         preset: [host-debug, host-release, host-tsan]
-    timeout-minutes: 20
+    timeout-minutes: 30
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
