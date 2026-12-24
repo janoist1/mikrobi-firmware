@@ -9,6 +9,7 @@
 #include "mikrobi/app/mood.hpp"
 #include "mikrobi/app/remote_voice.hpp"
 #include "mikrobi/app/voice_path.hpp"
+#include "mikrobi/cues/explicit.hpp"
 #include "mikrobi/ports/board_audio.hpp"
 #include "mikrobi/ports/button_port.hpp"
 #include "mikrobi/ports/panel_display.hpp"
@@ -27,6 +28,7 @@ namespace mikrobi::ports {
 // What the parts tell each other. In internal RAM, because it is atomic.
 struct Shared {
     std::atomic<app::Expression> expression{app::Expression::sleeping};
+    std::atomic<cues::Notice> notice{cues::Notice::none};
     std::atomic<std::uint32_t> presses{0}; // Taps since the start.
     std::atomic<std::uint32_t> heard{0};   // Wake phrases since the start, also refused ones.
     static constexpr std::uint8_t first_volume{store::Settings{}.volume_percent};
@@ -75,8 +77,8 @@ class Conversation {
                  app::Link::Random random, Shared &shared);
 
     // One pass, every few milliseconds. `way` names the state of the way to the server, as in
-    // Link::follow.
-    void poll(std::uint32_t way) noexcept;
+    // Link::follow. `wifi` tells a missing Wi-Fi from a missing internet while there is no way.
+    void poll(std::uint32_t way, bool wifi = false) noexcept;
     // True after a refused connection, now and then while it lasts. A wrong clock can be the
     // reason, so somebody should ask for the time.
     bool doubts_time() noexcept;
@@ -93,19 +95,23 @@ class Conversation {
     // 445 ms after the end of the phrase (docs/evidence/FW-013.md). Who speaks on without a pause
     // loses at most a few sounds, and the end of the phrase may be heard too, which the server
     // ignores as a name. An upload can go back 500 ms at most.
-    static constexpr std::uint64_t reach = 16 * 400;
+    static constexpr std::uint64_t back_reach = 16 * 400;
+    static constexpr bool quiet = false; // True for a robot that shows its cues but never beeps.
 
     void watch_sound(Shared::Sound sound) noexcept;
     void take_wake(std::uint32_t wake) noexcept;
+    cues::Way reach(std::uint32_t way, bool wifi) const noexcept;
+    void tell(cues::Way way, bool attempt) noexcept;
 
     const hal::MonotonicClock &clock_;
-    const app::Voice &voice_;
+    app::Voice &voice_;
     app::Observer &observer_;
     Shared &shared_;
     const bool allowed_;
     bool broken_ = false; // The sound, as last told.
     app::Link link_;
     app::Mood mood_;
+    cues::Explicit cues_{quiet};
     std::uint32_t presses_ = 0;
     std::uint64_t doubt_us_ = 0; // Not before this time.
     std::uint64_t stop_us_ = 0;
@@ -213,6 +219,7 @@ class FrontPart {
     // Everything in the picture.
     struct View {
         app::Expression expression{app::Expression::neutral};
+        cues::Notice notice{cues::Notice::none};
         std::uint8_t volume = 0; // Zero hides it.
         bool warning = false;
         ui::Battery battery{ui::Battery::hidden};

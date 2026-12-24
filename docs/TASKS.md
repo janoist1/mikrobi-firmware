@@ -790,6 +790,8 @@ Port battery and charge reporting, physical volume, inactivity dim, button wake 
 
 **Own** `components/cues/explicit/`
 
+**Status** Implemented on branch `task/fw-026`, without a sound at the start of listening. Host tests pass, the robot is open, see [evidence](evidence/FW-026.md).
+
 Adapt start, end and completion cues, local connectivity errors and quiet policy. Keep automatic resume visual by default.
 
 - **Accept** No cue overlaps speech or leaks into clean history. Distinct error outcomes work offline. Cancel does not drop the next allowed cue.

@@ -71,18 +71,63 @@ void Conversation::take_wake(std::uint32_t wake) noexcept {
     constexpr std::uint32_t blocks = UINT32_MAX / 2; // Where the number of a block wraps.
     const auto heard = voice_.heard();
     const auto passed = (static_cast<std::uint32_t>(heard / block) - wake / 2) & blocks;
-    const auto back = reach + (passed > blocks / 2 ? 0 : std::uint64_t{passed} * block);
+    const auto back = back_reach + (passed > blocks / 2 ? 0 : std::uint64_t{passed} * block);
     link_.detected(wake % 2 == 0 ? session::Detector::model_a : session::Detector::model_b,
                    heard - std::min(heard, back));
 }
 
-void Conversation::poll(std::uint32_t way) noexcept {
+cues::Way Conversation::reach(std::uint32_t way, bool wifi) const noexcept {
+    using cues::Way;
+    if (!allowed_) {
+        return Way::no_setup;
+    }
+    if (link_.online()) {
+        return Way::open;
+    }
+    if (way == 0) {
+        return wifi ? Way::no_internet : Way::no_wifi;
+    }
+    return link_.denied() ? Way::refused : Way::no_server;
+}
+
+// After the pass of the link, so that the cue comes behind what the link did to the voice.
+void Conversation::tell(cues::Way way, bool attempt) noexcept {
+    using session::Phase;
+    const auto &counts = link_.counts();
+    const auto phase = link_.state().phase;
+    cues::Facts facts;
+    facts.way = way;
+    facts.attempt = attempt;
+    facts.asked = !link_.resuming();
+    facts.opening = phase == Phase::queued || phase == Phase::reserved || phase == Phase::capture;
+    facts.working = !facts.opening && phase != Phase::idle && phase != Phase::waiting;
+    facts.thinking = phase == Phase::thinking;
+    facts.questions = counts.questions;
+    facts.empty = counts.empty;
+    facts.failed = counts.failed + counts.busy + counts.expired + counts.speech_lost;
+    facts.broken = counts.broken;
+    facts.replies = counts.sounded;
+    const auto now = clock_.now().us;
+    const auto signal = cues_.step(facts, now);
+    if (signal.cue) {
+        voice_.cue(*signal.cue);
+    }
+    const bool error = !allowed_ || broken_ || cues::error(signal.notice);
+    const auto expression = mood_.read(link_, now);
+    shared_.notice.store(signal.notice, std::memory_order_relaxed);
+    shared_.expression.store(error ? app::Expression::error : expression,
+                             std::memory_order_relaxed);
+}
+
+void Conversation::poll(std::uint32_t way, bool wifi) noexcept {
     link_.follow(allowed_ ? way : 0);
     const auto sound = shared_.sound.load(std::memory_order_acquire);
     watch_sound(sound);
+    bool attempt = false;
     const auto presses = shared_.presses.load(std::memory_order_relaxed);
     if (presses != presses_) {
         presses_ = presses; // Two presses in one pass are one.
+        attempt = !link_.online();
         if (sound == Shared::Sound::running) {
             link_.talk();
         }
@@ -90,6 +135,7 @@ void Conversation::poll(std::uint32_t way) noexcept {
     // What the session cannot take now is forgotten, because a late start surprises.
     const auto wake = shared_.wake.exchange(0, std::memory_order_relaxed);
     if (wake != 0 && sound == Shared::Sound::running) {
+        attempt = attempt || !link_.online();
         take_wake(wake);
     }
     if (sound != Shared::Sound::running) {
@@ -100,9 +146,7 @@ void Conversation::poll(std::uint32_t way) noexcept {
         shared_.online_us = clock_.now().us;
         shared_.online.store(true, std::memory_order_release);
     }
-    const auto expression = mood_.read(link_, clock_.now().us);
-    shared_.expression.store(allowed_ && !broken_ ? expression : app::Expression::error,
-                             std::memory_order_relaxed);
+    tell(reach(way, wifi), attempt);
 }
 
 bool Conversation::doubts_time() noexcept {
@@ -244,7 +288,8 @@ void FrontPart::watch_battery(hal::MonotonicTime now) noexcept {
 
 void FrontPart::watch_people(hal::MonotonicTime now) noexcept {
     const auto heard = shared_.heard.load(std::memory_order_relaxed);
-    if (heard != heard_ || busy(shared_.expression.load(std::memory_order_relaxed))) {
+    const bool told = shared_.notice.load(std::memory_order_relaxed) != cues::Notice::none;
+    if (heard != heard_ || told || busy(shared_.expression.load(std::memory_order_relaxed))) {
         heard_ = heard;
         screen_.touch(now);
     }
@@ -265,8 +310,8 @@ void FrontPart::set_light(hal::MonotonicTime now) noexcept {
 }
 
 bool FrontPart::View::operator==(const View &other) const noexcept {
-    return expression == other.expression && volume == other.volume && warning == other.warning &&
-           battery == other.battery && percent == other.percent;
+    return expression == other.expression && notice == other.notice && volume == other.volume &&
+           warning == other.warning && battery == other.battery && percent == other.percent;
 }
 
 FrontPart::View FrontPart::look(std::uint64_t now) const noexcept {
@@ -275,6 +320,7 @@ FrontPart::View FrontPart::look(std::uint64_t now) const noexcept {
     if (light_ != power::Light::on && view.expression == app::Expression::neutral) {
         view.expression = app::Expression::sleeping;
     }
+    view.notice = shared_.notice.load(std::memory_order_relaxed);
     view.volume = now < volume_until_us_ ? shared_.volume.load(std::memory_order_relaxed) : 0;
     view.warning = now < warning_until_us_;
     const auto &known = battery_.charge();
@@ -290,7 +336,7 @@ FrontPart::View FrontPart::look(std::uint64_t now) const noexcept {
 void FrontPart::show(const View &view) noexcept {
     constexpr std::string_view title = "Hangerő ";
     std::array<char, title.size() + 4> text{}; // Up to "100%".
-    app::EyesFace::Notice notice{{}, view.battery, view.percent};
+    app::EyesFace::Notice notice{cues::caption(view.notice), {}, view.battery, view.percent};
     if (view.volume != 0) {
         std::copy(title.begin(), title.end(), text.begin());
         auto size = title.size();

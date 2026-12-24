@@ -102,7 +102,7 @@ TEST_CASE("without a bearer the robot never connects and shows an error") {
     CHECK(robot.server.trace.empty());
 }
 
-TEST_CASE("a lost network silences the reply at once and stays quiet until it is back") {
+TEST_CASE("a lost network silences the reply at once, and no turn starts until it is back") {
     BoardRobot robot;
     REQUIRE(robot.online());
     robot.press();
@@ -111,7 +111,7 @@ TEST_CASE("a lost network silences the reply at once and stays quiet until it is
     robot.way = 0;
     robot.run(1);
     CHECK_FALSE(robot.talk->link().online());
-    CHECK(robot.faces.back() == app::Expression::sleeping);
+    CHECK(robot.faces.back() == app::Expression::error); // While it says why.
     const auto written = robot.rig.duplex.playback().queued();
     CHECK(written <= 2 * audio::driver::block_frames); // What the DMA had taken.
     const auto connects = robot.network.connects;
@@ -248,8 +248,8 @@ TEST_CASE("a start that the audio task never saw ends at once") {
     robot.run(5);
     CHECK(robot.noted("talk") == 1);
     CHECK(robot.talk->link().state().phase == Phase::idle);
-    CHECK(robot.faces.back() == app::Expression::error); // For a second, as for any lost speech.
-    robot.run(1200);
+    CHECK(robot.faces.back() == app::Expression::error); // As for any lost turn.
+    robot.run(4100);
     CHECK(robot.faces.back() == app::Expression::neutral);
     REQUIRE(robot.online());
     robot.press();

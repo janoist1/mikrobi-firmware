@@ -132,7 +132,7 @@ struct BoardRobot final : app::Bells {
         if (const auto hit = phrases.poll()) {
             hits.push_back(*hit);
         }
-        talk->poll(way);
+        talk->poll(way, wifi);
         journal.poll(recorder);
         const auto now = shared.expression.load();
         if (faces.empty() || faces.back() != now) {
@@ -196,6 +196,7 @@ struct BoardRobot final : app::Bells {
     std::unique_ptr<ports::Conversation> talk;
     std::vector<app::Expression> faces;
     std::uint32_t way = 1;
+    bool wifi = false; // Only of interest without a way.
     bool deaf = false; // The audio task hangs.
     std::size_t audio_allocations = 0;
 };

@@ -36,6 +36,7 @@ void EyesFace::show(Expression expression, std::string_view caption) noexcept {
 void EyesFace::show(Expression expression, const Notice &notice) noexcept {
     ui::VisibleState state;
     state.activity = activity_of(expression);
+    state.caption = notice.caption;
     state.transit = notice.line;
     state.battery = notice.battery;
     state.battery_percent = notice.battery_percent;

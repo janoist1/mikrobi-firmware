@@ -20,7 +20,8 @@ class EyesFace final : public Face {
     void show(Expression expression, std::string_view caption) noexcept override;
     // What the robot says about itself, small and beside the eyes.
     struct Notice {
-        std::string_view line{}; // Borrowed for the call.
+        std::string_view caption{}; // Both borrowed for the call.
+        std::string_view line{};
         ui::Battery battery{ui::Battery::hidden};
         std::uint8_t battery_percent{};
     };

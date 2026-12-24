@@ -225,7 +225,7 @@ void run_session(void *) {
     const auto poll = [&] {
         home.poll();
         settings.poll();
-        talk.poll(home.ready());
+        talk.poll(home.ready(), home.wifi().online() != 0);
         if (talk.doubts_time()) {
             home.doubt_time();
         }
