@@ -56,9 +56,13 @@ components/store/store.cpp
 components/tools/registry/registry.cpp
 components/tools/tuning/tuning.cpp
 components/ui/boot/boot.cpp
+components/ui/eyes/classic_effects.cpp
+components/ui/eyes/classic_eyes.cpp
 components/ui/eyes/eyes.cpp
 components/ui/eyes/eyes_display.cpp
+components/ui/eyes/modern_eyes.cpp
 components/ui/eyes/scene.cpp
+components/ui/eyes/smooth.cpp
 components/ui/eyes/text.cpp
 components/wake/detector.cpp
 components/wake/queue.cpp

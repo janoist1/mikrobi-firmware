@@ -30,8 +30,9 @@ bool overlap(Rect a, Rect b) {
            b.y < a.y + a.height;
 }
 
-Eyes shown(const VisibleState &state, Geometry size = reference_size, std::uint32_t seed = 25) {
-    Eyes eyes(size, seed);
+Eyes shown(const VisibleState &state, Geometry size = reference_size, std::uint32_t seed = 25,
+           const Style &style = {}) {
+    Eyes eyes(size, seed, style);
     eyes.update(state, ms(0));
     return eyes;
 }
@@ -83,28 +84,15 @@ TEST_CASE("a new activity is visible in its first frame") {
 }
 
 TEST_CASE("wire emotions resolve and unknown names stay neutral") {
-    CHECK(emotion_named("happy") == Emotion::happy);
-    CHECK(emotion_named("laughing") == Emotion::laughing);
-    CHECK(emotion_named("sad") == Emotion::sad);
-    CHECK(emotion_named("angry") == Emotion::angry);
-    CHECK(emotion_named("surprised") == Emotion::surprised);
-    CHECK(emotion_named("loving") == Emotion::loving);
-    CHECK(emotion_named("winking") == Emotion::winking);
-    CHECK(emotion_named("confused") == Emotion::confused);
-    CHECK(emotion_named("relaxed") == Emotion::relaxed);
-    struct Alias {
-        std::string_view name{};
-        Emotion emotion{};
-    };
-    for (const auto &alias :
-         {Alias{"funny", Emotion::laughing}, Alias{"silly", Emotion::laughing},
-          Alias{"crying", Emotion::sad}, Alias{"embarrassed", Emotion::sad},
-          Alias{"shocked", Emotion::surprised}, Alias{"kissy", Emotion::loving},
-          Alias{"thinking", Emotion::confused}, Alias{"cool", Emotion::relaxed},
-          Alias{"confident", Emotion::relaxed}, Alias{"sleepy", Emotion::relaxed},
-          Alias{"delicious", Emotion::happy}}) {
-        CHECK(emotion_named(alias.name) == alias.emotion);
+    constexpr std::array<std::string_view, emotion_count> wire{
+        "neutral", "happy",       "laughing",  "funny",     "sad",      "angry",   "crying",
+        "loving",  "embarrassed", "surprised", "shocked",   "thinking", "winking", "cool",
+        "relaxed", "delicious",   "kissy",     "confident", "sleepy",   "silly",   "confused"};
+    for (std::size_t i = 0; i < wire.size(); ++i) {
+        CAPTURE(wire[i]);
+        CHECK(emotion_named(wire[i]) == static_cast<Emotion>(i));
     }
+    CHECK(emotion_named("dont_understand") == Emotion::confused);
     for (const std::string_view name : {"neutral", "", "Happy", "happ", "happyy", "x-new_1"}) {
         CHECK(emotion_named(name) == Emotion::neutral);
     }
@@ -136,9 +124,12 @@ TEST_CASE("regions are disjoint and hold every shape on any panel") {
                 CHECK_FALSE(overlap(layout.regions[i], layout.regions[j]));
             }
         }
-        for (const auto &look : looks) {
-            const auto eyes = shown({look.activity, look.emotion, 255, words, words}, size);
+        for (std::size_t n = 0; n < looks.size() * styles.size(); ++n) {
+            const auto &look = looks[n % looks.size()];
+            auto eyes = shown({look.activity, look.emotion, 255, words, words}, size, 25,
+                              styles[n / looks.size()]);
             for (std::uint64_t t = 0; t < 12'000; t += 370) {
+                eyes.sound(static_cast<std::uint8_t>(t), ms(t));
                 const auto scene = eyes.scene(ms(t));
                 for (std::size_t i = 0; i < region_count; ++i) {
                     for (const auto &shape : scene[i].shapes) {
@@ -181,7 +172,7 @@ TEST_CASE("the reserved line changes with its own text only") {
 
 TEST_CASE("each window has one seeded blink that a frame tick always catches") {
     for (const std::uint32_t seed : {0U, 1U, 25U, 0xffffffffU}) {
-        const auto eyes = shown({Activity::listening}, reference_size, seed);
+        const auto eyes = shown({Activity::listening}, reference_size, seed, modern);
         const int open = eye_height(eyes, 400);
         for (std::uint64_t window = 0; window < 20; ++window) {
             int falls = 0;
@@ -206,7 +197,7 @@ TEST_CASE("each window has one seeded blink that a frame tick always catches") {
             CHECK(lowest <= open / 4);
         }
     }
-    const auto asleep = shown({Activity::sleeping});
+    const auto asleep = shown({Activity::sleeping}, reference_size, 25, modern);
     for (std::uint64_t t = 300; t < 60'000; t += 80) {
         CHECK(eye_height(asleep, t) == eye_height(asleep, 300));
     }
@@ -263,7 +254,7 @@ TEST_CASE("a short peak between two frames still opens the mouth") {
 }
 
 TEST_CASE("changing the emotion midway continues from the current pose") {
-    auto eyes = shown({Activity::speaking, Emotion::surprised});
+    auto eyes = shown({Activity::speaking, Emotion::surprised}, reference_size, 25, modern);
     const int wide = eye_height(eyes, 500);
     eyes.update({Activity::speaking, Emotion::laughing}, ms(500));
     CHECK(eye_height(eyes, 500) == wide);

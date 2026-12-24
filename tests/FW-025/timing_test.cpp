@@ -64,8 +64,8 @@ TEST_CASE("speech draws ten to fifteen frames in every second") {
             PolledRig rig(interval);
             rig.settle(); // The first full repaint, 40 strips, belongs to startup.
             std::uint64_t before = rig.display.feedback().presented;
-            for (std::uint64_t second = 0; second < 200; ++second) {
-                const auto pick = second % 2 == 0 ? second / 20 : second / 2 % 10;
+            for (std::uint64_t second = 0; second < 882; ++second) {
+                const auto pick = second % 2 == 0 ? second / 42 : second / 2 % emotion_count;
                 const auto emotion = pick == 0 ? Emotion::neutral : looks[7 + pick].emotion;
                 // The change moves over the frame grid and into frames in progress.
                 const auto change = second * 1'000'000 + second * 7 % 80 * 1000;
@@ -139,7 +139,7 @@ TEST_CASE("every new activity completes within fifty milliseconds at the stated 
 }
 
 TEST_CASE("an unchanged picture sends nothing and the grid survives late polls") {
-    Rig rig;
+    Rig rig(reference_size, 25, modern); // Its attention stands still.
     rig.show({Activity::attention});
     for (std::uint64_t t = 0; t <= 800'000; t += frame_us) {
         rig.at(t);

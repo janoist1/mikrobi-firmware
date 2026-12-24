@@ -21,6 +21,7 @@ struct EyesConfig {
     std::uint32_t seed{};
     std::uint64_t frame_us{80'000};  // 12.5 frames per second.
     std::uint64_t strip_us{100'000}; // One transfer must return before this limit.
+    Style style{};
 };
 
 struct EyesFeedback {
@@ -72,6 +73,8 @@ class EyesDisplay {
     hal::Status show(const VisibleState &state) noexcept;
     // Any number of times between two frames. The next one on the tick shows it.
     void sound(std::uint8_t loudness) noexcept { eyes_.sound(loudness, clock_.now()); }
+    // Another look from the next frame on, which repaints everything. The same one does nothing.
+    void dress(const Style &style) noexcept;
     // Poll the port once, then paint and submit at most one strip. Never waits.
     void poll() noexcept;
     // Stop drawing while the panel is dimmed or another owner uses it. Drain with poll().
@@ -132,6 +135,7 @@ class EyesDisplay {
     bool frame_urgent_{};
     bool retried_{}; // The early retry for the latest activity is used up.
     bool paused_{};
+    bool dressed_{}; // A new style that no frame has drawn yet.
     EyesFeedback feedback_{};
 };
 

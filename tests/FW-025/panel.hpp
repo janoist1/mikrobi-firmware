@@ -24,8 +24,12 @@ struct Look {
     ui::Emotion emotion;
 };
 
-// Every activity, then every other emotion while speaking.
-constexpr std::array<Look, 17> looks{{
+constexpr ui::Style classic{ui::EyeStyle::classic, ui::MouthStyle::classic, ui::Palette::classic};
+constexpr ui::Style modern{ui::EyeStyle::modern, ui::MouthStyle::modern, ui::Palette::modern};
+
+// Every activity, then every other emotion while speaking, as far as the modern eyes tell them
+// apart.
+constexpr std::array<Look, 17> modern_looks{{
     {ui::Activity::neutral, ui::Emotion::neutral},
     {ui::Activity::attention, ui::Emotion::neutral},
     {ui::Activity::listening, ui::Emotion::neutral},
@@ -44,6 +48,26 @@ constexpr std::array<Look, 17> looks{{
     {ui::Activity::speaking, ui::Emotion::confused},
     {ui::Activity::speaking, ui::Emotion::relaxed},
 }};
+
+// Every activity, then every other emotion while speaking.
+constexpr std::array<Look, 7 + ui::emotion_count> looks = [] {
+    std::array<Look, 7 + ui::emotion_count> all{};
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        all[i] = i < 8 ? Look{static_cast<ui::Activity>(i), ui::Emotion::neutral}
+                       : Look{ui::Activity::speaking, static_cast<ui::Emotion>(i - 7)};
+    }
+    return all;
+}();
+
+// Eyes, mouth and colors in every combination.
+constexpr std::array<ui::Style, 8> styles = [] {
+    std::array<ui::Style, 8> all{};
+    for (unsigned i = 0; i < all.size(); ++i) {
+        all[i] = {static_cast<ui::EyeStyle>(i & 1U), static_cast<ui::MouthStyle>(i >> 1U & 1U),
+                  static_cast<ui::Palette>(i >> 2U)};
+    }
+    return all;
+}();
 
 using Picture = std::vector<std::uint16_t>;
 
@@ -153,21 +177,28 @@ struct Panel final : hal::Display {
 };
 
 struct Rig {
-    explicit Rig(ui::Geometry size = reference_size, std::uint32_t seed = 25)
-        : size(size), panel(size, pool), display(panel, clock, pool, config(size, seed)),
-          twin(size, seed) {}
+    explicit Rig(ui::Geometry size = reference_size, std::uint32_t seed = 25,
+                 const ui::Style &style = {})
+        : size(size), panel(size, pool), display(panel, clock, pool, config(size, seed, style)),
+          twin(size, seed, style) {}
 
-    static ui::EyesConfig config(ui::Geometry size, std::uint32_t seed) {
+    static ui::EyesConfig config(ui::Geometry size, std::uint32_t seed,
+                                 const ui::Style &style = {}) {
         ui::EyesConfig result{};
         result.size = size;
         result.pool_id = eyes_pool;
         result.seed = seed;
+        result.style = style;
         return result;
     }
 
     void show(const ui::VisibleState &state) {
         REQUIRE(display.show(state) == hal::Status::ok);
         twin.update(state, clock.now());
+    }
+    void dress(const ui::Style &style) {
+        display.dress(style);
+        twin.dress(style);
     }
     void sound(std::uint8_t loudness) {
         display.sound(loudness);
