@@ -52,9 +52,9 @@ constexpr std::array<Look, 17> modern_looks{{
 // Every activity, then every other emotion while speaking.
 constexpr std::array<Look, 7 + ui::emotion_count> looks = [] {
     std::array<Look, 7 + ui::emotion_count> all{};
-    for (std::size_t i = 0; i < all.size(); ++i) {
-        all[i] = i < 8 ? Look{static_cast<ui::Activity>(i), ui::Emotion::neutral}
-                       : Look{ui::Activity::speaking, static_cast<ui::Emotion>(i - 7)};
+    for (std::size_t i = 0; i != all.size(); ++i) {
+        all[i] = i <= 7 ? Look{static_cast<ui::Activity>(i), ui::Emotion::neutral}
+                        : Look{ui::Activity::speaking, static_cast<ui::Emotion>(i - 7)};
     }
     return all;
 }();
@@ -62,7 +62,7 @@ constexpr std::array<Look, 7 + ui::emotion_count> looks = [] {
 // Eyes, mouth and colors in every combination.
 constexpr std::array<ui::Style, 8> styles = [] {
     std::array<ui::Style, 8> all{};
-    for (unsigned i = 0; i < all.size(); ++i) {
+    for (unsigned i = 0; i != all.size(); ++i) {
         all[i] = {static_cast<ui::EyeStyle>(i & 1U), static_cast<ui::MouthStyle>(i >> 1U & 1U),
                   static_cast<ui::Palette>(i >> 2U)};
     }
