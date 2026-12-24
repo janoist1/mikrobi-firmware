@@ -415,7 +415,8 @@ std::uint64_t Link::next_due() const noexcept {
     const auto turn = std::min(turn_.next_deadline().value_or(UINT64_MAX),
                                limits_.next_deadline().value_or(UINT64_MAX));
     const auto retry = refused_us_ ? *refused_us_ + refused_retry_us : UINT64_MAX;
-    return queued_ ? now() : std::min({turn, client_.next_due(), retry});
+    const auto advice = advice_ ? advice_due_us_ : UINT64_MAX;
+    return queued_ ? now() : std::min({turn, client_.next_due(), retry, advice});
 }
 
 void Link::stop() noexcept {

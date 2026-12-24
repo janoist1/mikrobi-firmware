@@ -129,7 +129,7 @@ struct BoardRobot final : app::Bells {
         if (rig.i2s.blocks != blocks) {
             serve();
         }
-        if (const auto hit = phrases.poll()) {
+        if (const auto hit = stuck ? std::nullopt : phrases.poll()) {
             hits.push_back(*hit);
         }
         talk->poll(way, wifi);
@@ -220,8 +220,9 @@ struct BoardRobot final : app::Bells {
     std::unique_ptr<ports::Conversation> talk;
     std::vector<app::Expression> faces;
     std::uint32_t way = 1;
-    bool wifi = false; // Only of interest without a way.
-    bool deaf = false; // The audio task hangs.
+    bool wifi = false;  // Only of interest without a way.
+    bool deaf = false;  // The audio task hangs.
+    bool stuck = false; // The wake task hangs.
     std::size_t audio_allocations = 0;
 };
 

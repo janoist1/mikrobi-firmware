@@ -57,6 +57,8 @@ class Registry {
     // the server sees it time out.
     void call(const wire::Call &asked, std::uint64_t received_us, std::uint64_t now_us) noexcept;
     void poll(std::uint64_t now_us) noexcept;
+    // A new tuning is wanted that nobody has taken yet.
+    bool waits() const noexcept { return !device_.tuning().settled(); }
     // The session is over. Its results are dropped, and a job goes on to its outcome.
     void close() noexcept;
 

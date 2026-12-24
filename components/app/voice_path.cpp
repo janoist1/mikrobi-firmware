@@ -381,7 +381,11 @@ bool VoicePath::tune(std::uint16_t gain_q8, hal::SampleDuration tail) noexcept {
     }
     if (gain_q8 != front_.gain_q8()) {
         front_.set_gain(gain_q8);
-        clean_ = std::max(clean_, heard()); // The history before has the old one.
+        // The history before has the old one. If the tail is over, listening on cannot begin there.
+        if (const auto now = heard(); now > clean_) {
+            clean_ = now;
+            playing_ = 0;
+        }
     }
     history_.set_tail(tail);
     tail_ = tail.value;

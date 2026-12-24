@@ -65,7 +65,10 @@ void Tuning::want(Knob knob, std::uint16_t value) noexcept {
 
 void Tuning::want_factory() noexcept {
     for (std::size_t i = 0; i < knobs; ++i) {
-        wanted_[i].store(factory_[i].load(relaxed), relaxed);
+        const auto usual = factory_[i].load(relaxed);
+        if (usual != 0) { // Its owner may be about to offer it.
+            wanted_[i].store(usual, relaxed);
+        }
     }
 }
 

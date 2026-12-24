@@ -139,7 +139,8 @@ void Conversation::tell(cues::Way way, cues::By attempt) noexcept {
     facts.way = way;
     facts.attempt = attempt;
     facts.opener = link_.resuming() ? By::itself : link_.doubtful() ? By::phrase : By::button;
-    facts.opening = phase == Phase::queued || phase == Phase::reserved || phase == Phase::capture;
+    facts.opening = phase == Phase::queued || phase == Phase::reserved || phase == Phase::capture ||
+                    link_.reopening();
     facts.working = !facts.opening && phase != Phase::idle && phase != Phase::waiting;
     facts.thinking = phase == Phase::thinking;
     facts.questions = counts.questions;

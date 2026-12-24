@@ -94,6 +94,8 @@ class Link final : private wss::Session, private session::Speaker {
     // Also during such another attempt, until it has a result.
     bool denied() const noexcept { return client_.state() == wss::State::denied || retrying_; }
     const session::State &state() const noexcept { return turn_.state(); }
+    // The turn is over and the server has asked to listen on, but a new tuning comes first.
+    bool reopening() const noexcept { return advice_.has_value(); }
     // The latest start came from the advice of the server and not from the user.
     bool resuming() const noexcept { return resuming_; }
     // It came from a detector, which may be wrong, and nobody has pressed the button since.
@@ -118,7 +120,10 @@ class Link final : private wss::Session, private session::Speaker {
 
   private:
     static constexpr std::uint64_t unsure_us = 1'500'000; // After a wake phrase.
-    static constexpr std::uint64_t mark_reach = 8000;     // PROTOCOL.md: 500 ms before the opener.
+    // How long listening on waits for a new tuning. The parts look every 10 ms, and nothing is
+    // heard in the hold after the reply anyway.
+    static constexpr std::uint64_t retune_us = 200'000;
+    static constexpr std::uint64_t mark_reach = 8000; // PROTOCOL.md: 500 ms before the opener.
     static constexpr unsigned control_slots = 2; // Of the client, besides the frame being sent.
     struct Message {
         wss::Kind kind{};
@@ -189,6 +194,7 @@ class Link final : private wss::Session, private session::Speaker {
     void purge(std::uint32_t turn, bool upload_only) noexcept;
     void watch_transport() noexcept;
     void retry_refused() noexcept;
+    void listen_on(std::uint64_t detected_us) noexcept;
     void lose(std::uint64_t detected_us) noexcept;
     void settle_abort() noexcept;
     bool offer(const Wish &wish) noexcept;
@@ -226,7 +232,8 @@ class Link final : private wss::Session, private session::Speaker {
     std::uint64_t detected_us_ = 0;
     std::optional<session::Cause> fault_;
     std::optional<wire::Status> violation_;
-    std::optional<session::Tag> advice_;
+    std::optional<session::Tag> advice_; // To listen on.
+    std::uint64_t advice_due_us_ = 0;
     std::optional<std::uint32_t> close_;
     bool receive_ = false;
     std::optional<std::uint64_t> full_since_us_; // First hold since the pool was relieved.

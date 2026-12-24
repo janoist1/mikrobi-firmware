@@ -41,6 +41,7 @@ struct SyntheticServer::State {
     std::string record_sid;
     std::uint32_t record_turn = 0;
     std::uint64_t now = 0;
+    std::optional<std::uint64_t> end_us;
 
     std::uint32_t turn = 0, turns_seen = 0, playback = 0, ended_turn = 0;
     std::uint32_t upload = 0, packets = 0;
@@ -135,6 +136,7 @@ struct SyntheticServer::State {
         sid = "session-" + std::to_string(session);
         turn = playback = upload = packets = ended_turn = 0;
         capturing = replying = waiting_drain = false;
+        end_us.reset();
         if (!streams.reset(ack)) {
             violate("profile");
         }
@@ -301,14 +303,23 @@ struct SyntheticServer::State {
             return;
         }
         replying = false;
-        ended_turn = turn;
-        send(turn, 0, wire::TurnEnd{"ok", plan().next});
+        end_us = now + plan().end_after_ms * std::uint64_t{1000};
+        end_turn();
+    }
+
+    void end_turn() {
+        if (end_us && now >= *end_us) {
+            end_us.reset();
+            ended_turn = turn;
+            send(turn, 0, wire::TurnEnd{"ok", plan().next});
+        }
     }
 
     void cancel_by_robot(const wire::Cancel &request) {
         log("cancel " + std::string(request.reason));
         streams.fence();
         replying = capturing = false;
+        end_us.reset();
         if (plan().settles) {
             ++settled;
             ended_turn = turn;
@@ -496,6 +507,7 @@ void SyntheticServer::step(std::uint64_t now_us) {
     state_->now = now_us;
     if (!state_->sid.empty()) {
         state_->reply();
+        state_->end_turn();
     }
 }
 

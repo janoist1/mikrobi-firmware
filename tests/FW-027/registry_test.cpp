@@ -320,6 +320,15 @@ TEST_CASE("the ends of a range are allowed and nothing beyond them or between tw
     }
 }
 
+TEST_CASE("factory values leave a value alone whose owner has not come yet") {
+    tools::Tuning tuning{{300, 200, 0, 0, 0}};
+    tuning.want(tools::Knob::hold, 400);
+    tuning.want(tools::Knob::wake_a, 853); // As the owner does it, just before it is complete.
+    tuning.want_factory();
+    CHECK(tuning.wanted(tools::Knob::hold) == 200);
+    CHECK(tuning.wanted(tools::Knob::wake_a) == 853);
+}
+
 TEST_CASE("a hearing with wrong members or of a page that is too old changes nothing") {
     Desk desk;
     const auto now = std::to_string(desk.worker.hearing.revision());

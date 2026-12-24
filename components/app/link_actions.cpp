@@ -61,6 +61,7 @@ Result Link::step(const session::Input &input, std::uint64_t detected_us,
     detected_us_ = detected_us;
     const bool was_online = online();
     const bool was_live = live(turn_.state().phase);
+    const bool advised = advice_.has_value();
     const auto actions = turn_.step(now(), input);
     for (std::size_t i = 0; i < actions.size; ++i) {
         apply(actions.items[i], event);
@@ -80,16 +81,28 @@ Result Link::step(const session::Input &input, std::uint64_t detected_us,
         fault_.reset();
         abort_turn(cause, detected_us);
     }
+    if (advised && (stopping_us_ || turn_.state().phase != Phase::idle)) {
+        advice_.reset(); // Something else has begun in the meantime.
+    }
     if (advice_) {
-        const auto advice = *advice_;
-        advice_.reset();
-        begin_marks(diag::Origin::resume);
-        voice_.arm_resume();
-        doubtful_ = false;
-        resuming_ =
-            step(session::Start{advice, session::Origin::resume}, detected_us) == Result::accept;
+        listen_on(detected_us);
     }
     return actions.result;
+}
+
+// In a conversation the turns follow each other without a pause. So a tuning that waits for the end
+// of the turn comes here, between two of them.
+void Link::listen_on(std::uint64_t detected_us) noexcept {
+    if (tools_ != nullptr && tools_->waits() && now() < advice_due_us_) {
+        return; // The next step looks again.
+    }
+    const auto advice = *advice_;
+    advice_.reset();
+    begin_marks(diag::Origin::resume);
+    voice_.arm_resume();
+    doubtful_ = false;
+    resuming_ =
+        step(session::Start{advice, session::Origin::resume}, detected_us) == Result::accept;
 }
 
 void Link::apply(const session::Action &action, const wire::Event *event) noexcept {
@@ -226,6 +239,7 @@ void Link::apply_reply(const session::Action &action, const wire::Event *event) 
         note(ending.name, tag.turn, 0, static_cast<int>(next));
         if (config_.follow && !stopping_us_ && next == session::Next::listen) {
             advice_ = tag;
+            advice_due_us_ = now() + retune_us;
         }
         break;
     }

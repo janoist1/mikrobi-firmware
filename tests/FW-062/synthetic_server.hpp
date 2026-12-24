@@ -16,6 +16,7 @@ struct TurnPlan {
     unsigned endpoint_after = 25;   // Upload packets before its endpoint, zero to wait for a stop.
     unsigned reply_samples = 12000; // 24 kHz. An incomplete last frame is padded.
     std::string next = "idle";
+    unsigned end_after_ms = 0; // Between the last sound of the reply and the end of the turn.
     bool filler = false;       // A short filler stream before the answer.
     bool settles = true;       // Answer a cancel. Otherwise stay silent.
     unsigned cancel_after = 0; // Cancel the turn itself after this many reply packets.

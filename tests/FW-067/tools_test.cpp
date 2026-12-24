@@ -305,6 +305,116 @@ TEST_CASE("between the question and its reply a new hearing waits too") {
     CHECK(ears.now(Knob::hold) == 400);
 }
 
+namespace {
+// Turns after which the server asks the robot to listen on, and a last one without that.
+Plan conversation(std::size_t turns, const std::string &outcome = {}) {
+    TurnPlan turn;
+    turn.next = "listen";
+    turn.outcome = outcome;
+    Plan plan;
+    plan.turns.assign(turns, turn);
+    plan.turns.back().next = "idle";
+    return plan;
+}
+} // namespace
+
+TEST_CASE("a new hearing comes between two turns, and the robot listens on by itself") {
+    Ears ears{conversation(3)};
+    auto &robot = ears.robot;
+    robot.run(700);
+    ears.set("speech_gain", 1600);
+    robot.press();
+    REQUIRE(robot.reaches(Phase::capture));
+    SUBCASE("one value of each part") {
+        CHECK(ears.set("speech_gain", 100) == R"("waits":true,"value":1600})");
+        CHECK(ears.set("wake_b", 800) == R"("waits":true,"value":900})");
+    }
+    SUBCASE("factory values") { CHECK(ears.set(R"("factory":true)") == R"("waits":true})"); }
+    REQUIRE(robot.until([&] { return robot.talk->link().counts().completed == 1; }));
+    CHECK_FALSE(ears.tuning().settled());
+    const auto ended = robot.clock.now().us;
+    REQUIRE(robot.reaches(Phase::capture));
+    CHECK(ears.tuning().settled());
+    CHECK(robot.clock.now().us - ended < 400'000); // The hold is 200 ms of it.
+    REQUIRE(robot.until([&] { return robot.talk->link().counts().completed == 3; }));
+    CHECK(robot.talk->link().counts().uploads == 3);
+    CHECK(robot.hits.empty());
+    CHECK(robot.server.violations.empty());
+}
+
+TEST_CASE("a part that takes nothing does not stop the conversation") {
+    Ears ears{conversation(2)};
+    auto &robot = ears.robot;
+    robot.press();
+    REQUIRE(robot.reaches(Phase::capture));
+    ears.tuning().want(Knob::wake_gain, 600);
+    robot.stuck = true;
+    REQUIRE(robot.until([&] { return robot.talk->link().counts().completed == 2; }));
+    CHECK_FALSE(ears.tuning().settled());
+    CHECK(robot.server.violations.empty());
+}
+
+TEST_CASE("a press while the hearing changes starts one question and no second one") {
+    Ears ears{conversation(2)};
+    auto &robot = ears.robot;
+    ears.set("hold", 100); // So the new question is open before the pause would be over.
+    robot.press();
+    REQUIRE(robot.reaches(Phase::capture));
+    ears.tuning().want(Knob::wake_gain, 600);
+    robot.stuck = true;
+    REQUIRE(robot.until([&] { return robot.talk->link().counts().completed == 1; }));
+    robot.run(20);
+    REQUIRE(robot.talk->link().state().phase == Phase::idle);
+    robot.press();
+    REQUIRE(robot.reaches(Phase::capture));
+    CHECK_FALSE(robot.talk->link().resuming());
+    robot.run(300);
+    CHECK(robot.talk->link().state().phase == Phase::capture);
+    REQUIRE(robot.until([&] { return robot.talk->link().counts().completed == 2; }));
+    robot.run(500);
+    CHECK(robot.talk->link().state().phase == Phase::idle);
+    CHECK(robot.talk->link().counts().uploads == 2);
+    CHECK(robot.talk->link().counts().cancels == 0);
+    CHECK(robot.talk->link().counts().speech_lost == 0);
+    CHECK(robot.server.violations.empty());
+}
+
+TEST_CASE("a hearing that comes late cuts what was said before it") {
+    for (const int gain : {300, 600}) {
+        CAPTURE(gain);
+        auto plan = conversation(2);
+        plan.turns[0].end_after_ms = 450; // The hold is over by then.
+        Ears ears{plan};
+        auto &robot = ears.robot;
+        robot.press();
+        REQUIRE(robot.reaches(Phase::capture));
+        if (gain != 300) {
+            ears.set("speech_gain", gain);
+        }
+        REQUIRE(robot.until([&] { return robot.talk->link().counts().uploads == 2; }));
+        CHECK(ears.now(Knob::speech_gain) == gain);
+        const auto before = robot.value_of("listen_open"); // The samples before the opening.
+        CHECK((gain == 300 ? before > 16 * 150 : before < 16 * 60));
+        REQUIRE(robot.until([&] { return robot.talk->link().counts().completed == 2; }));
+        CHECK(robot.server.violations.empty());
+    }
+}
+
+TEST_CASE("an empty question makes no sound if the hearing changes before the next one") {
+    Ears ears{conversation(2, "empty")};
+    auto &robot = ears.robot;
+    robot.press();
+    REQUIRE(robot.reaches(Phase::capture));
+    ears.set("speech_gain", 600);
+    REQUIRE(robot.until([&] { return robot.talk->link().counts().empty == 1; }));
+    robot.rig.i2s.heard.clear();
+    REQUIRE(robot.reaches(Phase::capture));
+    robot.run(50);
+    const auto &heard = robot.rig.i2s.heard;
+    CHECK(std::all_of(heard.begin(), heard.end(), [](auto sample) { return sample == 0; }));
+    CHECK(ears.now(Knob::speech_gain) == 600);
+}
+
 TEST_CASE("an upload keeps its hearing even if the face is behind") {
     Ears ears{long_reply()};
     auto &robot = ears.robot;
