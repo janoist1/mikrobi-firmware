@@ -22,6 +22,7 @@ class MemoryNetwork final : public hal::Network {
         : server_(server), pool_(pool), clock_(clock) {}
 
     bool refuse = false;             // Fail the next connects.
+    bool untrusted = false;          // The next connects find a wrong certificate.
     bool blocked = false;            // The peer takes no bytes.
     bool deaf = false;               // Our writes fail. What has landed can still be read.
     std::uint64_t down_us = 0;       // Latency on the way to the robot.
@@ -71,11 +72,13 @@ class MemoryNetwork final : public hal::Network {
     void poll() noexcept override {
         const auto now = clock_.now();
         if (auto *entry = connects_.pending()) {
-            if (!refuse) {
+            const auto status = refuse      ? hal::Status::io_error
+                                : untrusted ? hal::Status::verification_failed
+                                            : hal::Status::ok;
+            if (status == hal::Status::ok) {
                 open_ = true;
                 server_.connected();
             }
-            const auto status = refuse ? hal::Status::io_error : hal::Status::ok;
             connects_.finish(*entry, status, now, {{entry->request.operation, status}, {}});
         }
         if (deaf) {

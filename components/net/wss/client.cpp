@@ -106,7 +106,7 @@ void Client::connect() noexcept {
     sequence_ = 0;
     state_ = State::connecting;
     deliveries_ = 0;
-    ending_ = reply_ = committed_ = ping_writing_ = hello_written_ = token_refused_ = false;
+    ending_ = reply_ = committed_ = ping_writing_ = hello_written_ = refused_ = false;
     pending_close_.reset();
     pending_open_ = 0;
     ack_due_ = awaiting_turn_ = 0;
@@ -125,6 +125,7 @@ void Client::connect() noexcept {
 }
 
 void Client::fail(Status status) noexcept {
+    refused_ = refused_ || (state_ == State::connecting && status == Status::verification_failed);
     if (held_) {
         verdict();
         if (!live(state_)) {

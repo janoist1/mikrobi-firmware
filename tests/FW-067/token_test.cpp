@@ -7,7 +7,7 @@ using namespace mikrobi::test;
 using app::Expression;
 using session::Phase;
 using Greeting = Plan::Greeting;
-constexpr std::uint64_t pause_ms = app::Link::token_retry_us / 1000;
+constexpr std::uint64_t pause_ms = app::Link::refused_retry_us / 1000;
 
 Plan refusing(std::string status = "401 Unauthorized") {
     Plan plan;
@@ -73,14 +73,43 @@ TEST_CASE("a token that is refused in the middle of a reply is tried again later
     CHECK(robot.network.connects == 3);
 }
 
-TEST_CASE("other refusals wait for a new way, as before") {
-    for (auto plan : {refusing("404 Not Found"), Plan{}}) {
-        CAPTURE(plan.refusal);
-        plan.greeting = plan.greeting == Greeting::accept ? Greeting::policy : plan.greeting;
-        BoardRobot robot{plan};
+TEST_CASE("every refusal of the server or of its certificate keeps the slow pace") {
+    BoardRobot robot{refusing("404 Not Found")};
+    REQUIRE(refused(robot));
+    int attempts = 1;
+    const auto next = [&](const char *status, bool trusted) {
+        CAPTURE(attempts);
+        robot.server.plan.refusal = status;
+        robot.network.untrusted = !trusted;
+        robot.rest(pause_ms - 1000);
+        CHECK(robot.network.connects == attempts);
+        robot.run(1500);
+        CHECK(robot.network.connects == ++attempts);
+        CHECK(robot.talk->link().denied());
+    };
+    next("409 Conflict", true);
+    next("401 Unauthorized", false);
+    next("404 Not Found", true);
+    robot.server.plan.greeting = Greeting::accept;
+    robot.rest(pause_ms - 1000);
+    REQUIRE(robot.online());
+    CHECK(robot.network.connects == attempts + 1);
+}
+
+TEST_CASE("a session that the server closes for policy waits for a new way, also after a refusal") {
+    for (const bool before : {false, true}) {
+        CAPTURE(before);
+        BoardRobot robot{refusing()};
+        robot.server.plan.greeting = before ? Greeting::no_upgrade : Greeting::policy;
         REQUIRE(refused(robot));
+        if (before) {
+            robot.server.plan.greeting = Greeting::policy;
+            robot.rest(pause_ms + 1000);
+        }
+        const auto connects = robot.network.connects;
+        CHECK(connects == (before ? 2 : 1));
         robot.rest(pause_ms + 1000);
-        CHECK(robot.network.connects == 1);
+        CHECK(robot.network.connects == connects); // Another client may have taken over.
         CHECK(robot.talk->link().denied());
     }
 }

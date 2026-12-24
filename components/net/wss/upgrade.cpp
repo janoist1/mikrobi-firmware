@@ -201,7 +201,7 @@ bool control(char c) {
     return byte < ' ' || byte == 127;
 }
 
-State parse(Bytes response, Bytes expected_accept, Time &delay, bool &token_refused) {
+State parse(Bytes response, Bytes expected_accept, Time &delay, bool &refused) {
     auto end = response.find("\r\n");
     const auto status = response.substr(0, end);
     const auto version = status.substr(0, 9);
@@ -234,7 +234,7 @@ State parse(Bytes response, Bytes expected_accept, Time &delay, bool &token_refu
         delay = fields.delay;
         return State::waiting;
     }
-    token_refused = code == "401" || code == "403";
+    refused = code != "101"; // Otherwise it speaks another protocol than this client.
     return State::denied;
 }
 } // namespace
@@ -276,7 +276,7 @@ void Client::connected() noexcept {
 void Client::upgrade() noexcept {
     Time delay{};
     const auto after = parse({response_.data(), response_size_}, {accept_.data(), accept_.size()},
-                             delay, token_refused_);
+                             delay, refused_);
     const Time now = clock_.now().us;
     if (after != State::hello) {
         retire(after, now, delay);

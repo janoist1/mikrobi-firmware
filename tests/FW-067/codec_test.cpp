@@ -106,23 +106,47 @@ TEST_CASE("one disturbed check restarts nothing") {
     CHECK(whole.robot.vitals().faults == 0);
 }
 
-TEST_CASE("a reply is never cut for the codec, which starts again behind it") {
+TEST_CASE("a reply is never cut for a codec that does not answer, because it may still sound") {
     Whole whole{long_reply()};
     whole.robot.press();
     REQUIRE(whole.until([&] { return whole.phase() == Phase::playing; }, 20'000));
-    whole.robot.rig.chip.reset();
+    whole.robot.rig.chip.answers_at = never;
     REQUIRE(whole.until(
         [&] {
-            REQUIRE((whole.opened() == 1 || whole.phase() == Phase::idle));
-            return whole.opened() == 2;
+            REQUIRE((whole.robot.vitals().faults == 0 || whole.phase() == Phase::idle));
+            return whole.robot.vitals().faults != 0;
         },
         20'000));
     CHECK(whole.robot.talk->link().counts().completed == 1);
     CHECK(whole.robot.talk->link().counts().broken == 0);
-    REQUIRE(whole.recovers(1000));
+    whole.robot.rig.chip.answers_at = 0;
+    REQUIRE(whole.recovers(6000));
     CHECK(whole.sounds());
     whole.run(100);
     whole.talk();
+    CHECK(whole.robot.server.violations.empty());
+}
+
+TEST_CASE("a codec that was reset in a reply starts again at once, and the reply ends") {
+    Whole whole{long_reply()};
+    whole.run(4000);
+    whole.robot.press();
+    REQUIRE(whole.until([&] { return whole.phase() == Phase::playing; }, 20'000));
+    whole.run(500);
+    whole.robot.rig.chip.reset();
+    REQUIRE(whole.until([&] { return whole.opened() == 2; }, 4500)); // Of the 10 s of the reply.
+    REQUIRE(whole.recovers(1000));
+    whole.run(100);
+    CHECK(whole.sounds());
+    CHECK(whole.phase() == Phase::idle);
+    CHECK(whole.robot.talk->link().counts().completed == 0);
+    CHECK(whole.robot.talk->link().counts().broken == 1);
+    CHECK(whole.robot.shared.expression == Expression::error); // Nobody waits for the rest.
+    // The restart holds the session up for too long, so it connects again.
+    REQUIRE(whole.until([&] { return whole.robot.talk->link().online(); }, 2000));
+    whole.robot.server.plan.turns[0].reply_samples = 24'000;
+    whole.talk();
+    CHECK(whole.opened() == 2);
     CHECK(whole.robot.server.violations.empty());
 }
 
@@ -177,29 +201,47 @@ TEST_CASE("a dead codec shows the error, is tried three times and then once a mi
     whole.talk();
 }
 
-TEST_CASE("a codec that gets lost after every start does not restart for ever") {
+TEST_CASE("wrong values that persist end the judging and not the sound") {
     Whole whole;
-    const auto lose = [&whole](int ms) { // Whenever it runs.
-        for (int i = 0; i < ms; i += 2) {
-            whole.step();
-            if (whole.robot.shared.sound == ports::Shared::Sound::running && whole.sounds()) {
-                whole.robot.rig.chip.reset();
-            }
-        }
-    };
-    lose(30'000);
+    REQUIRE(whole.front.part->codec_known());
+    whole.robot.rig.chip.write_only = true; // It sounds, and reads back nonsense.
+    whole.run(30'000);
+    CHECK(whole.opened() == 4); // The first start and three attempts.
+    CHECK(whole.robot.noted("codec_doubted") == 1);
+    CHECK(whole.robot.vitals().audio);
+    CHECK(whole.robot.faces.back() == Expression::neutral);
+    whole.talk();
+    whole.run(130'000); // Also after the minute that forgives.
     CHECK(whole.opened() == 4);
-    CHECK(whole.robot.faces.back() == Expression::error);
-    lose(120'000);
-    CHECK(whole.opened() == 6);
-    REQUIRE(whole.until([&] { return whole.sounds(); }, 70'000));
-    // A minute of health forgives, so the next faults are repaired quickly again.
-    whole.run(70'000);
-    for (int i = 0; i < 2; ++i) {
-        whole.robot.rig.chip.reset();
-        REQUIRE(whole.fails());
-        REQUIRE(whole.recovers(6000));
+    CHECK(whole.robot.vitals().audio);
+    whole.robot.rig.chip.write_only = false;
+    whole.run(5000);
+    whole.robot.rig.chip.reset();
+    whole.run(10'000);
+    CHECK(whole.opened() == 4); // Until the next boot.
+    CHECK(whole.robot.noted("codec_doubted") == 1);
+
+    whole.robot.rig.chip.answers_at = never; // This still counts.
+    REQUIRE(whole.fails());
+    whole.robot.rig.chip.answers_at = 0;
+    REQUIRE(whole.recovers(6000));
+    whole.run(100);
+    CHECK(whole.sounds());
+}
+
+TEST_CASE("a minute of sound forgives, so the next resets are repaired quickly again") {
+    Whole whole;
+    for (int round = 0; round < 2; ++round) {
+        for (int i = 0; i < 3; ++i) {
+            whole.robot.rig.chip.reset();
+            REQUIRE(whole.fails());
+            REQUIRE(whole.recovers(6000));
+        }
+        whole.run(61'000);
     }
+    CHECK(whole.opened() == 7);
+    CHECK(whole.sounds());
+    CHECK(whole.robot.noted("codec_doubted") == 0);
 }
 
 TEST_CASE("a chip whose registers never read back is not restarted, unless it stops answering") {

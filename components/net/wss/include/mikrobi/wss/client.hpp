@@ -152,10 +152,11 @@ class Client {
     void stop() noexcept;
     void poll() noexcept;
     State state() const noexcept { return state_; }
-    // The latest attempt ended with HTTP 401 or 403. Only the server can correct that, so the owner
-    // may start again after a long pause. Every other denial needs a correction on this side, or it
-    // ended a session that somebody else has replaced.
-    bool token_refused() const noexcept { return token_refused_; }
+    // The latest attempt was denied by an HTTP answer without an upgrade, or by a certificate that
+    // is not valid. Somebody may repair the server or the clock, so the owner may start again after
+    // a long pause. Every other denial needs a correction on this side, or it ended a session that
+    // somebody else has replaced.
+    bool server_refused() const noexcept { return refused_; }
     Time generation() const noexcept { return generation_; }
     // When the read ended that brought the message which message() is delivering. A
     // hold does not change it.
@@ -278,7 +279,7 @@ class Client {
     std::uint32_t pending_open_{};
     std::uint32_t awaiting_turn_{};
     bool committed_{}, ping_writing_{}, hello_written_{};
-    bool power_held_{}, ending_{}, wanted_{}, token_refused_{};
+    bool power_held_{}, ending_{}, wanted_{}, refused_{};
     std::optional<Time> ready_at_;
     Time deliveries_{};
     std::array<char, 28> accept_{};

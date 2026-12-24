@@ -79,6 +79,10 @@ Conversation::Conversation(const app::Link::Ports &ports, const app::Link::Confi
             config, std::move(random)) {}
 
 void Conversation::watch_sound(Shared::Sound sound) noexcept {
+    if (!doubted_ && shared_.doubted.load(std::memory_order_relaxed)) {
+        doubted_ = true;
+        observer_.note({clock_.now().us, "codec_doubted", 0, 0, 0});
+    }
     if (sound == Shared::Sound::off || broken_ == (sound == Shared::Sound::failed)) {
         return;
     }
@@ -219,11 +223,21 @@ void AudioPart::fail(audio::driver::Step step) noexcept {
     shared_.sound.store(Shared::Sound::failed, std::memory_order_release);
 }
 
-// Not while a reply plays or is on its way. The codec may only have lost its bus and still sound.
-bool AudioPart::codec_lost() const noexcept {
-    if (shared_.lost.load(std::memory_order_relaxed) !=
-            shared_.starts.load(std::memory_order_relaxed) ||
-        !sound_.idle()) {
+// A codec that was reset is silent, so nothing is worth waiting for. One that does not answer may
+// only have lost its bus and still sound, so a reply that plays or is on its way comes first.
+bool AudioPart::codec_lost() noexcept {
+    if (shared_.lost.load(std::memory_order_acquire) !=
+        shared_.starts.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    if (shared_.reset.load(std::memory_order_relaxed)) {
+        // Wrong again after all quick restarts. Then rather the check is wrong than the sound.
+        if (retries_ >= quick_retries) {
+            shared_.doubted.store(true, std::memory_order_relaxed);
+        }
+        return !shared_.doubted.load(std::memory_order_relaxed);
+    }
+    if (!sound_.idle()) {
         return false;
     }
     const auto expression = shared_.expression.load(std::memory_order_relaxed);
@@ -232,7 +246,7 @@ bool AudioPart::codec_lost() const noexcept {
 }
 
 // A transfer that stands still, or a codec that has stopped, only comes back with a restart. That
-// blocks for up to 1.7 s, but there is no sound to disturb.
+// blocks for up to 1.7 s, but there is no sound to disturb. A turn ends with the usual error.
 void AudioPart::poll() noexcept {
     remote_.serve(voice_);
     const auto health = duplex_.poll();
@@ -344,8 +358,8 @@ void FrontPart::apply_volume(std::uint64_t now) noexcept {
 }
 
 // The I2S port runs on without a codec, so somebody has to ask it. About 2 ms on the I2C bus. A
-// chip that has never read back as written cannot be judged by its registers, and restarts would
-// not change that.
+// chip that has never read back as written cannot be judged by its registers, nor can one that
+// restarts did not cure.
 void FrontPart::watch_codec(std::uint64_t now) noexcept {
     if (now < check_us_ ||
         shared_.sound.load(std::memory_order_acquire) != Shared::Sound::running) {
@@ -353,14 +367,17 @@ void FrontPart::watch_codec(std::uint64_t now) noexcept {
     }
     check_us_ = now + check_every_us;
     const auto status = board_.codec.check();
-    if (status == Status::ok || (status == Status::unavailable && !codec_known_)) {
+    const bool wrong = status == Status::unavailable; // It answers, but with other values.
+    if (status == Status::ok ||
+        (wrong && (!codec_known_ || shared_.doubted.load(std::memory_order_relaxed)))) {
         codec_known_ = codec_known_ || status == Status::ok;
         if (bad_checks_ >= lost_after) { // It is back before the audio had to act.
             shared_.lost.store(0, std::memory_order_relaxed);
         }
         bad_checks_ = 0;
     } else if (++bad_checks_ >= lost_after) {
-        shared_.lost.store(start_, std::memory_order_relaxed); // Too late if it has a new start.
+        shared_.reset.store(wrong, std::memory_order_relaxed);
+        shared_.lost.store(start_, std::memory_order_release); // Too late if it has a new start.
     }
 }
 

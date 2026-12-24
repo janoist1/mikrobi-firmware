@@ -462,29 +462,45 @@ TEST_CASE("a denial holds until stop and start") {
     }
 }
 
-TEST_CASE("only an HTTP 401 or 403 of the latest attempt counts as a refused token") {
-    const auto refuses = [](const std::string &status) {
+TEST_CASE("a refusal is what the server or its certificate says before the session") {
+    const auto refuses = [](const std::string &response) {
         Robot r;
         r.begin();
-        r.peer.input = "HTTP/1.1 " + status + "\r\n\r\n";
+        r.peer.input = response;
         r.pump();
-        return r.client.token_refused();
+        return r.client.server_refused();
     };
-    CHECK(refuses("401 Denied"));
-    CHECK(refuses("403"));
-    for (const auto *status : {"400 Bad", "404 Gone", "409 Conflict", "426 Upgrade", "503 Busy"}) {
+    for (const auto *status : {"200 OK", "302 Found", "400 Bad", "401 Denied", "403", "404 Gone",
+                               "409 Conflict", "426 Upgrade"}) {
         CAPTURE(status);
-        CHECK_FALSE(refuses(status));
+        CHECK(refuses("HTTP/1.1 " + std::string(status) + "\r\n\r\n"));
     }
+    // The client has its own pace for these three. The others are no HTTP or a wrong upgrade.
+    for (const auto *response :
+         {"HTTP/1.1 408 Late\r\n\r\n", "HTTP/1.1 429 Slow\r\n\r\n", "HTTP/1.1 503 Busy\r\n\r\n",
+          "SSH-2.0-x\r\n\r\n", "HTTP/1.1 101 Upgrade\r\n\r\n"}) {
+        CAPTURE(response);
+        CHECK_FALSE(refuses(response));
+    }
+    Robot policy;
+    policy.begin();
+    policy.peer.input = upgrade;
+    policy.pump();
+    policy.peer.input = packet(136, "\x03\xf0"); // Close 1008.
+    policy.pump();
+    CHECK(policy.client.state() == State::denied);
+    CHECK_FALSE(policy.client.server_refused());
+
     Robot r;
+    r.peer.validation = Status::verification_failed;
     r.begin();
-    r.peer.input = "HTTP/1.1 401 Denied\r\n\r\n";
     r.pump();
     REQUIRE(r.client.state() == State::denied);
+    CHECK(r.client.server_refused());
+    r.peer.validation = Status::ok;
     r.client.stop();
     r.client.start();
-    r.peer.input.clear();
     r.pump();
     CHECK(r.peer.connects == 2);
-    CHECK_FALSE(r.client.token_refused()); // Nothing is known about this one yet.
+    CHECK_FALSE(r.client.server_refused()); // Nothing is known about this attempt yet.
 }

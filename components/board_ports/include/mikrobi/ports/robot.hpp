@@ -59,6 +59,10 @@ struct Shared {
     // found dead. Only the audio task acts on it, because the codec is its own.
     std::atomic<std::uint32_t> starts{0};
     std::atomic<std::uint32_t> lost{0};
+    // The lost codec answers with wrong values, so it was reset. Written before `lost`.
+    std::atomic<bool> reset{false};
+    // Restarts have not cured the wrong values, so nobody judges by them until the next boot.
+    std::atomic<bool> doubted{false};
     // When the audio task last found the driver well. Wraps. The driver fails if either direction
     // stands still for 60 ms, and the microphone is always read.
     std::atomic<std::uint32_t> well_ms{0};
@@ -102,7 +106,7 @@ class Conversation {
   public:
     // Without a bearer it never connects and shows an error. Without sound it shows an error too,
     // refuses the button and ends the turn. The observer hears of each change once: `audio_failed`
-    // with the step, and `audio_back`.
+    // with the step, and `audio_back`. `codec_doubted` comes once, see Shared::doubted.
     Conversation(const app::Link::Ports &ports, const app::Link::Config &config,
                  app::Link::Random random, Shared &shared);
 
@@ -138,7 +142,8 @@ class Conversation {
     app::Observer &observer_;
     Shared &shared_;
     const bool allowed_;
-    bool broken_ = false; // The sound, as last told.
+    bool broken_ = false;  // The sound, as last told.
+    bool doubted_ = false; // As last told.
     Controls controls_{shared_};
     tools::Registry tools_{controls_};
     app::Link link_;
@@ -186,7 +191,7 @@ class AudioPart {
     static constexpr unsigned quick_retries = 3;
 
     void fail(audio::driver::Step step) noexcept;
-    bool codec_lost() const noexcept;
+    bool codec_lost() noexcept;
 
     audio::driver::Duplex &duplex_;
     const hal::MonotonicClock &clock_;
@@ -246,8 +251,8 @@ class FrontPart {
     void poll() noexcept;
     bool resting() const noexcept { return light_ == power::Light::off; }
     const std::optional<power::Charge> &charge() const noexcept { return battery_.charge(); }
-    // The codec has shown once that its registers can be read back. Until then only a missing
-    // answer counts as a fault.
+    // The codec has shown once that its registers can be read back. Until then, and after
+    // Shared::doubted, only a missing answer counts as a fault.
     bool codec_known() const noexcept { return codec_known_; }
     // Poll until it returns true.
     bool close() noexcept;

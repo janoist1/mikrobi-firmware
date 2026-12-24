@@ -840,9 +840,9 @@ Register capabilities, deadlines and one-shot results for status, volume, Wi-Fi 
 
 **Status** Implemented on the host, see [evidence](evidence/FW-078.md). The robot is open.
 
-Notice a codec that stops while the I2S transfer runs, and start the audio again within bounds. Ask a server that refused the token again, slowly.
+Notice a codec that stops while the I2S transfer runs, and start the audio again within bounds. Ask a server that refused again, slowly.
 
-- **Accept** The codec comes back without a person and without cutting a reply. A dead one shows the error face and is tried slowly. A repaired server needs no restart of the robot and never sees more than one attempt in five minutes.
+- **Accept** The codec comes back without a person and without cutting a reply that may still sound. A dead one shows the error face and is tried slowly. A repaired server needs no restart of the robot and never sees more than one attempt in five minutes.
 - **Verify** Run the whole robot on driver spies with one fault, repeated faults, a fault during a reply and a recovery.
 - **Source** The known gaps of FW-055 and FW-067.
 

@@ -44,7 +44,7 @@ class Link final : private wss::Session, private session::Speaker {
     // Fill with unpredictable bytes. A scenario may inject a seeded generator.
     using Random = std::function<bool(std::uint8_t *, std::size_t)>;
 
-    static constexpr std::uint64_t token_retry_us = 300'000'000;
+    static constexpr std::uint64_t refused_retry_us = 300'000'000;
 
     struct Ports {
         hal::Network &network;
@@ -67,8 +67,9 @@ class Link final : private wss::Session, private session::Speaker {
     // Instead of start, for a network that comes and goes. The number names one state of the way to
     // the server, zero for none. Without a way the session ends at once, because nobody would hear
     // a goodbye. Every other change starts over, also after a denial, and offers the session again.
-    // While the way stays, a refused token is tried again every `token_retry_us`, because somebody
-    // may repair the server. Nothing else does that sooner, not even the button.
+    // While the way stays, a server that refuses or has no valid certificate is asked again every
+    // `refused_retry_us`, because somebody may repair it. Nothing else does that sooner, not even
+    // the button.
     void follow(std::uint32_t way) noexcept;
     // Lose the connection on purpose. The client reconnects on its own.
     // Like the intents below: false if it had no effect.
@@ -187,7 +188,7 @@ class Link final : private wss::Session, private session::Speaker {
     bool submit(const Message &item) noexcept;
     void purge(std::uint32_t turn, bool upload_only) noexcept;
     void watch_transport() noexcept;
-    void retry_token() noexcept;
+    void retry_refused() noexcept;
     void lose(std::uint64_t detected_us) noexcept;
     void settle_abort() noexcept;
     bool offer(const Wish &wish) noexcept;
