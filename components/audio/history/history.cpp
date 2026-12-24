@@ -31,7 +31,6 @@ Status History::push(hal::SamplePosition first, const SpeechBlock &speech,
     }
 
     if (state_ == State::reading) {
-        constexpr auto live_limit = 3200U;
         const auto live = next_ - std::max(cursor_, prefix_end_);
         if (gap || cursor_ < oldest_ || live > live_limit) {
             state_ = State::lost;
@@ -105,7 +104,7 @@ Opening History::resume(hal::Generation id) noexcept {
 
 Opening History::open(std::uint64_t first) noexcept {
     MIKROBI_REQUIRE(playing_ == 0 && first <= next_ && generation_ != 0);
-    if (first < oldest_ || first < clean_) {
+    if (first < oldest_ || first < clean_ || next_ - first > reach) {
         state_ = State::idle;
         return {CaptureStatus::retry_capture};
     }

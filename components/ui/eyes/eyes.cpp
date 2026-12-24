@@ -173,6 +173,21 @@ bool Eyes::update(const VisibleState &state, hal::MonotonicTime now) noexcept {
     return switched;
 }
 
+// What is left of the last peak.
+int Eyes::falling(hal::MonotonicTime now) const noexcept {
+    const auto passed = std::min(elapsed_ms(peak_since_, now), close_ms);
+    return static_cast<int>(peak_ * (close_ms - passed) / close_ms);
+}
+
+void Eyes::sound(std::uint8_t loudness, hal::MonotonicTime now) noexcept {
+    const auto open = std::max(loudness_, loudness); // The one before counts up to now.
+    if (open >= falling(now)) {
+        peak_ = open;
+        peak_since_ = now;
+    }
+    loudness_ = loudness;
+}
+
 std::uint16_t Eyes::color() const noexcept { return look(activity_, emotion_).color; }
 
 Pose Eyes::pose(hal::MonotonicTime now) const noexcept {
@@ -280,14 +295,8 @@ void Eyes::draw_mark(Layer &layer, std::uint64_t elapsed) const noexcept {
         shapes[1] = pill(runner, tint);
         break;
     }
-    case Activity::speaking: {
-        // Alternate narrow and wide openings, so the mouth moves on every frame tick.
-        const auto beat = elapsed / 80;
-        const int random = static_cast<int>(noise(seed_, beat) % 3);
-        const int height = std::max(1, area.height * (beat % 2 == 0 ? 1 + random : 6 + random) / 8);
-        shapes[0] = pill(centered(area, (8 + random) * unit, height), tint);
+    case Activity::speaking: // See draw_mouth.
         break;
-    }
     case Activity::sleeping: {
         std::size_t begin = 0;
         const std::string_view snore{"z z z"};
@@ -307,6 +316,14 @@ void Eyes::draw_mark(Layer &layer, std::uint64_t elapsed) const noexcept {
         break;
     }
     }
+}
+
+// A thin line in a pause.
+void Eyes::draw_mouth(Layer &layer, int open) const noexcept {
+    const auto area = layout_.regions[mark];
+    const int unit = std::max(1, std::min(area.height / 4, area.width / 16));
+    const int height = std::max(1, area.height * (32 + 224 * open / 255) / 256);
+    layer.shapes[0] = pill(centered(area, (8 + 2 * open / 255) * unit, height), color());
 }
 
 // An outline with a pole and a filling as long as the charge.
@@ -354,7 +371,11 @@ Scene Eyes::scene(hal::MonotonicTime now) const noexcept {
     const auto face = animated(now);
     draw_eye(result[left_eye], regions[left_eye], face, false);
     draw_eye(result[right_eye], regions[right_eye], face, true);
-    draw_mark(result[mark], elapsed_ms(activity_since_, now));
+    if (activity_ == Activity::speaking) {
+        draw_mouth(result[mark], std::max(int{loudness_}, falling(now)));
+    } else {
+        draw_mark(result[mark], elapsed_ms(activity_since_, now));
+    }
     draw_caption(result[caption], now);
 
     if (jobs_ != 0) {

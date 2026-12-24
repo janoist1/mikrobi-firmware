@@ -167,11 +167,10 @@ TEST_CASE("the end of a question is heard while the robot thinks") {
     REQUIRE(robot.reaches(Phase::thinking));
     CHECK(sounds(robot, 50));
     CHECK(robot.shared.notice == cues::Notice::none);
-    robot.press(); // Cancels. The user knows that.
-    REQUIRE(robot.reaches(Phase::idle));
-    robot.run(300);
+    robot.press(); // Cancels and listens. The user knows that.
+    REQUIRE(robot.reaches(Phase::capture));
     CHECK_FALSE(sounds(robot, 200));
-    robot.press(); // The same again, so a cancel takes no later cue away.
+    // The same again, so a cancel takes no later cue away.
     REQUIRE(robot.reaches(Phase::thinking));
     CHECK(sounds(robot, 50));
 }
@@ -228,5 +227,29 @@ TEST_CASE("a wake phrase that nobody meant ends without a sound and without a wo
         CHECK(robot.shared.notice == (tapped ? cues::Notice::unclear : cues::Notice::none));
         robot.run(300);
         CHECK(sounded(robot) == tapped);
+    }
+}
+
+// The owner stopped a tale, said nothing, and the robot complained (alpha.8).
+TEST_CASE("silence after the press that stopped a reply ends without a sound and without a word") {
+    for (const bool spoken : {false, true}) {
+        CAPTURE(spoken);
+        Plan plan;
+        plan.turns[0].reply_samples = 240'000;
+        plan.turns.push_back(ending("empty").turns[0]);
+        plan.turns[1].timeout = !spoken;
+        BoardRobot robot{plan};
+        REQUIRE(robot.online());
+        robot.press();
+        REQUIRE(robot.reaches(Phase::playing));
+        robot.run(300);
+        robot.press();
+        REQUIRE(robot.reaches(Phase::capture));
+        robot.run(100);
+        robot.rig.i2s.heard.clear();
+        REQUIRE(robot.until([&robot] { return robot.talk->link().counts().empty == 1; }));
+        CHECK(robot.shared.notice == (spoken ? cues::Notice::unclear : cues::Notice::none));
+        robot.run(300);
+        CHECK_FALSE(sounded(robot));
     }
 }

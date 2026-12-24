@@ -31,9 +31,9 @@ VisibleState scripted(const Look &look, unsigned tick) {
 // Pinned, approval pending. The pictures are original and make no claim about the legacy ones.
 TEST_CASE("reference pictures match on the desktop screen") {
     constexpr std::array<std::uint32_t, looks.size()> expected{
-        0xd760d6fdU, 0x81c53eb5U, 0x5d9394c5U, 0x48db8941U, 0xd40d4b35U, 0xdbcb13bdU,
-        0x3442682dU, 0xd6582d05U, 0xe5bf19e5U, 0xb18222ddU, 0x8fdc0735U, 0xc4522625U,
-        0xf3ae07cdU, 0x0ab15c39U, 0x0a4eaf63U, 0x31820205U, 0x769278d5U};
+        0xd760d6fdU, 0x81c53eb5U, 0x5d9394c5U, 0x48db8941U, 0xd40d4b35U, 0x1930fd65U,
+        0x3442682dU, 0xd6582d05U, 0xef5acacdU, 0x5dfbbc8dU, 0x7edd45b5U, 0xc30ecc25U,
+        0xf274dd85U, 0x993b9489U, 0x30a9549bU, 0x44c518e5U, 0x6fbb03bdU};
     const auto pool = std::make_unique<StripPool>();
     SteppedClock clock;
     const std::atomic<bool> closing{false};
@@ -50,6 +50,7 @@ TEST_CASE("reference pictures match on the desktop screen") {
         REQUIRE(display.show(scripted(looks[i], 300 * static_cast<unsigned>(i))) ==
                 hal::Status::ok);
         const auto allocations = allocation_count();
+        display.sound(160);
         for (std::uint64_t t = 0; t <= 720'000; t += frame_us) {
             clock.set(start + t);
             display.poll();
@@ -67,10 +68,10 @@ TEST_CASE("the 32665 frame run reproduces every state digest") {
     constexpr unsigned total = 32'665;
     constexpr std::array<std::uint64_t, looks.size()> expected{
         0x0a9b839279738baaU, 0xefa1d2b1474b994aU, 0x6315441daed3b258U, 0x473900d9c8777f89U,
-        0x6ac545284d89f621U, 0xa4cd37c7acb0a87dU, 0x1f3e9ea720c48088U, 0x2e965c10aa935800U,
-        0xcbe0d52865f4938cU, 0x1063091826f31c09U, 0x3bf9bbab0cc4c53cU, 0x976c8fb7dc5d7e50U,
-        0x28b39abb6d19c734U, 0x43ee5026d3fcbba0U, 0xbf79ae5afb8fdb9bU, 0x82969ecc1555c74aU,
-        0xeb3326e95cbc4831U};
+        0x6ac545284d89f621U, 0x83fc10e68a40408aU, 0x1f3e9ea720c48088U, 0x2e965c10aa935800U,
+        0x6e0c6a5646b81b4bU, 0x7c5dee9478433e30U, 0x46a6fdfb0cdd5e90U, 0xff23c37892194498U,
+        0xa534cfdb3d61e5ecU, 0xc59acaddcaee16e5U, 0xeb974a8c6163c0aaU, 0x42b33a1f00a5fe5eU,
+        0xc539645dfd40b14fU};
     const auto rig = std::make_unique<Rig>();
     unsigned frames = 0;
     for (std::size_t i = 0; i < looks.size(); ++i) {
@@ -81,6 +82,7 @@ TEST_CASE("the 32665 frame run reproduces every state digest") {
             if (tick % 50 == 0) { // Every scripted change falls on such a tick.
                 rig->show(scripted(looks[i], tick));
             }
+            rig->sound(static_cast<std::uint8_t>(tick * 97 % 256));
             rig->settle();
             digest = (digest ^ rig->panel.hash) * 0x100000001b3U;
             if (frames % 61 == 0) {

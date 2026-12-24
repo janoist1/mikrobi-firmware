@@ -5,6 +5,27 @@
 
 namespace mikrobi::audio {
 
+// The mean magnitude on a logarithmic scale. Integers only, and cheap enough for each block.
+std::uint8_t loudness(const std::int16_t *pcm, std::size_t frames) noexcept {
+    constexpr std::uint32_t quiet = 7, octaves = 5; // From 2^7 to 2^12.
+    std::uint32_t sum = 0;
+    for (std::size_t i = 0; i < frames; ++i) {
+        const std::int32_t sample = pcm[i];
+        sum += static_cast<std::uint32_t>(sample < 0 ? -sample : sample);
+    }
+    const auto mean = frames == 0 ? 0 : sum / static_cast<std::uint32_t>(frames);
+    if (mean < 1U << quiet) {
+        return 0;
+    }
+    std::uint32_t octave = quiet;
+    while (mean >> (octave + 1) != 0) {
+        ++octave;
+    }
+    const auto part = ((mean - (1U << octave)) << 8U) >> octave; // Of this octave, 0 to 255.
+    const auto level = ((octave - quiet) * 256 + part) * 255 / (octaves * 256);
+    return static_cast<std::uint8_t>(std::min<std::uint32_t>(level, 255));
+}
+
 template <class Event>
 Status Stream<Event>::validate(const hal::Request &request, hal::Buffer buffer,
                                hal::Receiver<Event> receiver) noexcept {
@@ -116,6 +137,19 @@ template <class Event> void Stream<Event>::dispatch(bool waiting) noexcept {
         state_ = State::idle;
     }
     check();
+}
+
+template <class Event> void Stream<Event>::follow_sound() noexcept {
+    const auto end = jobs_.begin() + size_;
+    const auto job = std::find_if(jobs_.begin(), end,
+                                  [](const Job &each) { return !each.terminal && each.sent != 0; });
+    if (job == end) {
+        sounds_ = 0;
+        measured_ = {};
+    } else if (!(job->request.operation == measured_)) {
+        measured_ = job->request.operation;
+        sounds_ = loudness(pcm(*job).data(), job->buffer.bytes / hal::pcm16_frame_bytes);
+    }
 }
 
 template class Stream<hal::CapturedAudio>;

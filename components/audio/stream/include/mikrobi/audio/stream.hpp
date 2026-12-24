@@ -31,6 +31,9 @@ constexpr std::size_t normal_loans = 4;
 constexpr unsigned max_period_ticks = 5;
 constexpr std::size_t live_playback_loans = max_period_ticks + 2;
 
+// How loud a block sounds: 0 up to -48 dB of full scale, 255 from -18 dB, even steps between them.
+std::uint8_t loudness(const std::int16_t *pcm, std::size_t frames) noexcept;
+
 // The loan and operation rules of the HAL for both audio ports, on the host and on the robot.
 // Composition and both ports share one pool and one serialized owner.
 // Only the core may access a free slot. Only its borrowing port may access a loan.
@@ -72,6 +75,8 @@ template <class Event> class Stream {
     State state() const noexcept { return state_; }
     const Counts &counts() const noexcept { return counts_; }
     void drain() noexcept;
+    // The loudness of what the speaker plays now, not of what waits. Zero for silence.
+    std::uint8_t sounds() const noexcept { return sounds_; }
 
   protected:
     struct Job {
@@ -92,6 +97,8 @@ template <class Event> class Stream {
     void dispatch(bool waiting = false) noexcept;
     bool retire(hal::Generation through) noexcept;
     bool tick() noexcept;
+    // The oldest block that the device still has is the one that sounds. Looks at its samples once.
+    void follow_sound() noexcept;
     Pool::Pcm &pcm(const Job &job) noexcept {
         MIKROBI_REQUIRE(!job.terminal && !pool_.available(job.buffer.handle));
         return pool_.slots_[job.buffer.handle.slot];
@@ -117,6 +124,8 @@ template <class Event> class Stream {
     State state_ = State::idle;
     hal::Operation latest_{};
     std::uint64_t retired_{}, last_tick_{}, position_{};
+    std::uint8_t sounds_{};
+    hal::Operation measured_{}; // The block that `sounds_` belongs to.
 };
 } // namespace mikrobi::audio
 #endif

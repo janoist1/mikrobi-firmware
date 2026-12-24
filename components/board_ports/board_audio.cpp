@@ -203,12 +203,14 @@ void BoardPlayback::poll() noexcept {
             }
         }
     }
+    follow_sound();
     dispatch();
 }
 
 void BoardPlayback::cancel(hal::Generation through) noexcept {
     if (retire(through)) {
         purge(Status::cancelled);
+        follow_sound();
         check();
     }
 }

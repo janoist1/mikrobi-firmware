@@ -138,7 +138,9 @@ void Conversation::tell(cues::Way way, cues::By attempt) noexcept {
     cues::Facts facts;
     facts.way = way;
     facts.attempt = attempt;
-    facts.opener = link_.resuming() ? By::itself : link_.doubtful() ? By::phrase : By::button;
+    facts.opener = link_.resuming() || link_.stopped() ? By::itself
+                   : link_.doubtful()                  ? By::phrase
+                                                       : By::button;
     facts.opening = phase == Phase::queued || phase == Phase::reserved || phase == Phase::capture ||
                     link_.reopening();
     facts.working = !facts.opening && phase != Phase::idle && phase != Phase::waiting;
@@ -278,6 +280,7 @@ bool AudioPart::codec_lost() noexcept {
 // blocks for up to 1.7 s, but there is no sound to disturb. A turn ends with the usual error.
 void AudioPart::poll() noexcept {
     remote_.serve(voice_);
+    shared_.loudness.store(voice_.loudness(), std::memory_order_relaxed);
     tune();
     const auto health = duplex_.poll();
     if (health == Status::ok) {
@@ -558,6 +561,7 @@ void FrontPart::poll() noexcept {
         shown_ = next;
         show(next);
     }
+    face_.sound(shared_.loudness.load(std::memory_order_relaxed));
     face_.poll();
 }
 

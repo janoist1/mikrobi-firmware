@@ -39,6 +39,7 @@ class HostSound final : public Sound {
     bool capturing() const noexcept override { return capture_.state() == audio::State::running; }
     std::uint64_t accepted() const noexcept override { return tap_.samples(); }
     std::uint64_t written() const noexcept override { return playback_.counts().host_frames; }
+    std::uint8_t loudness() const noexcept override { return playback_.sounds(); }
 
     std::array<std::int16_t, 240> &samples(hal::BufferHandle handle) noexcept override {
         return pool_.samples(handle);

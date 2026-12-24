@@ -29,6 +29,7 @@ class EyesFace final : public Face {
     // Draws nothing until `wake`, which repaints everything. The latest `show` counts.
     void sleep() noexcept { eyes_.pause(); }
     void wake() noexcept { eyes_.resume(); }
+    void sound(std::uint8_t loudness) noexcept override { eyes_.sound(loudness); }
     void poll() noexcept override { eyes_.poll(); }
     bool close() noexcept override;
     const ui::EyesFeedback &feedback() const noexcept { return eyes_.feedback(); }

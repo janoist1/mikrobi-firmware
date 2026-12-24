@@ -267,6 +267,7 @@ TEST_CASE("pause fences the frame and resume repaints the whole screen") {
     rig.display.poll();
     rig.drain();
     rig.at(80'000);
+    rig.speak();
     rig.display.poll();
     rig.display.pause();
     rig.display.pause();

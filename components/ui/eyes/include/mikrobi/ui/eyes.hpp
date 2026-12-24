@@ -64,7 +64,7 @@ struct Pose {
     int skew{};  // Extra closing of the right eye.
 };
 
-// Pure animation: a scene depends only on the updates, their times, the seed and `now`.
+// Pure animation: a scene depends only on the updates, the sound, their times, the seed and `now`.
 // Integer math throughout, so every target computes the same scene.
 class Eyes {
   public:
@@ -75,6 +75,10 @@ class Eyes {
     // The pose eases into the new one. Glances, sweeps and blinks belong to an activity and
     // restart with it, so only a change of emotion alone is free of jumps.
     bool update(const VisibleState &state, hal::MonotonicTime now) noexcept;
+    // The loudness of the speech from now on, 0 to 255. Zero is a pause. The mouth opens at once
+    // and closes over `close_ms`, so a peak between two frames still shows and nothing flickers.
+    void sound(std::uint8_t loudness, hal::MonotonicTime now) noexcept;
+    static constexpr std::uint64_t close_ms = 160;
     // A time before the last update shows that update at its start.
     Scene scene(hal::MonotonicTime now) const noexcept;
     const Layout &layout() const noexcept { return layout_; }
@@ -84,6 +88,8 @@ class Eyes {
     Pose animated(hal::MonotonicTime now) const noexcept;
     void draw_eye(Layer &layer, Rect region, const Pose &face, bool right) const noexcept;
     void draw_mark(Layer &layer, std::uint64_t elapsed_ms) const noexcept;
+    int falling(hal::MonotonicTime now) const noexcept;
+    void draw_mouth(Layer &layer, int open) const noexcept;
     void draw_battery(Layer &layer) const noexcept;
     void draw_caption(Layer &layer, hal::MonotonicTime now) const noexcept;
     std::uint16_t color() const noexcept;
@@ -101,6 +107,9 @@ class Eyes {
     hal::MonotonicTime pose_since_{};
     hal::MonotonicTime caption_since_{};
     Pose from_{};
+    std::uint8_t loudness_{};
+    std::uint8_t peak_{}; // The mouth closes from here.
+    hal::MonotonicTime peak_since_{};
 };
 
 } // namespace mikrobi::ui

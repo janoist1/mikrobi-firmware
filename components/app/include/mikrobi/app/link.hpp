@@ -75,9 +75,10 @@ class Link final : private wss::Session, private session::Speaker {
     // Like the intents below: false if it had no effect.
     bool drop() noexcept;
 
-    // The talk button. Opens a turn, ends the capture or interrupts the reply. It acts when it
-    // comes up, but the speech of a new turn starts when it went down, `held_ms` ago. Who presses
-    // it soon after a wake phrase was only not sure that the robot listens, so the capture goes on.
+    // The talk button. Opens a turn, ends the capture, or stops the reply and opens the next turn.
+    // It acts when it comes up, but the speech of a new turn starts when it went down, `held_ms`
+    // ago. Who presses it soon after a wake phrase was only not sure that the robot listens, so the
+    // capture goes on.
     bool talk(std::uint32_t held_ms = 0) noexcept;
     bool finish() noexcept;
     bool cancel() noexcept;
@@ -98,6 +99,8 @@ class Link final : private wss::Session, private session::Speaker {
     bool reopening() const noexcept { return advice_.has_value(); }
     // The latest start came from the advice of the server and not from the user.
     bool resuming() const noexcept { return resuming_; }
+    // It came from the press that stopped a reply. Maybe the user only wanted silence.
+    bool stopped() const noexcept { return stopped_; }
     // It came from a detector, which may be wrong, and nobody has pressed the button since.
     bool doubtful() const noexcept { return doubtful_; }
     std::uint64_t next_due() const noexcept;
@@ -137,6 +140,7 @@ class Link final : private wss::Session, private session::Speaker {
         Opener opener;
         std::uint64_t mark{};  // Where speech starts, on the capture clock.
         bool detected = false; // By a detector.
+        bool stops = false;    // The same press has stopped a reply.
     };
 
     // wss::Session
@@ -185,6 +189,7 @@ class Link final : private wss::Session, private session::Speaker {
     void mark(diag::Event event) noexcept { marker_.mark(event, clock_.now()); }
     void begin_marks(diag::Origin origin) noexcept;
     bool give_up(session::Cause cause) noexcept;
+    bool interrupt() noexcept;
     void abort_turn(session::Cause cause, std::uint64_t detected_us) noexcept;
 
     void send(wss::Kind kind, const wire::Event &event) noexcept;
@@ -244,6 +249,7 @@ class Link final : private wss::Session, private session::Speaker {
     bool announced_ = false;     // The session knows the tools.
     bool detected_ = false;      // Of the wake that is being sent.
     bool resuming_ = false;      // The latest start came from advice, not from the user.
+    bool stopped_ = false;       // Or from the press that stopped a reply.
     bool doubtful_ = false;      // Or from a detector alone, at this time.
     std::uint64_t phrase_us_ = 0;
     std::deque<Message> outbox_;

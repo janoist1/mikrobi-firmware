@@ -81,6 +81,7 @@ void Robot::show() noexcept {
         // Captions come with timed cues, whose capability the robot does not offer yet.
         face_.show(next, {});
     }
+    face_.sound(media_.loudness());
     face_.poll();
 }
 

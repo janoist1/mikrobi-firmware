@@ -70,6 +70,8 @@ class EyesDisplay {
 
     // Constant work, no drawing. Returns invalid for an unsupported configuration.
     hal::Status show(const VisibleState &state) noexcept;
+    // Any number of times between two frames. The next one on the tick shows it.
+    void sound(std::uint8_t loudness) noexcept { eyes_.sound(loudness, clock_.now()); }
     // Poll the port once, then paint and submit at most one strip. Never waits.
     void poll() noexcept;
     // Stop drawing while the panel is dimmed or another owner uses it. Drain with poll().

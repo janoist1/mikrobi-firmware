@@ -38,6 +38,7 @@ void Link::offer_wanted() noexcept {
     const auto wish = *std::exchange(wanted_, std::nullopt);
     voice_.arm(wish.mark);
     resuming_ = false;
+    stopped_ = wish.stops;
     detected_ = wish.detected;
     const auto result = std::visit([this](const auto &input) { return step(input); }, wish.opener);
     if (result == Result::retry) {
@@ -81,11 +82,25 @@ bool Link::talk(std::uint32_t held_ms) noexcept {
             const auto back = std::min({std::uint64_t{held_ms} * 16, mark_reach, heard});
             return offer({session::Start{turn_.tag()}, heard - back});
         }
-        [[fallthrough]]; // The second press takes the first one back.
-    default:
+        return cancel();  // The second press takes the first one back.
+    case Phase::reserved: // The answer to a wake phrase has not begun either.
         return cancel();
+    default:
+        return interrupt();
     }
     return true;
+}
+
+// The press stops the reply, and the user speaks next. The capture opens once the cancel is settled
+// and behind the acoustic tail, so nothing of the reply gets into it. Until then the next press
+// takes it back.
+bool Link::interrupt() noexcept {
+    const bool acts = cancel();
+    if (turn_.state().phase == Phase::waiting) { // Not after a lost connection.
+        note("talk");
+        offer({session::Start{turn_.tag()}, voice_.heard(), false, true});
+    }
+    return acts;
 }
 
 bool Link::finish() noexcept {

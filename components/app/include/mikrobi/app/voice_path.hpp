@@ -62,6 +62,8 @@ class VoicePath : public Voice, private opus::Meter {
     // is open and while something sounds. No later upload has speech of both gains.
     bool tune(std::uint16_t gain_q8, hal::SampleDuration tail) noexcept;
 
+    // Of what the speaker plays now, for the mouth.
+    std::uint8_t loudness() const noexcept { return sound_.loudness(); }
     std::uint64_t gaps() const noexcept { return front_.dropped_blocks(); }
     std::uint64_t underruns() const noexcept { return sound_.underruns(); }
 
