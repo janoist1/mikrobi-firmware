@@ -69,16 +69,22 @@ TEST_CASE("every activity and emotion has its own picture") {
     CHECK(seen.size() == looks.size());
 }
 
-TEST_CASE("a new activity is visible in its first frame") {
+TEST_CASE("a new activity is visible in its first frame, or with one color for all in its second") {
     for (const auto &before : looks) {
         for (const auto &after : looks) {
             if (before.activity == after.activity) {
                 continue;
             }
-            auto eyes = shown({before.activity, before.emotion});
-            const auto old = eyes.scene(ms(3000));
-            CHECK(eyes.update({after.activity, after.emotion}, ms(3000)));
-            CHECK_FALSE(same_scene(old, eyes.scene(ms(3000))));
+            for (const auto style : {classic, modern}) {
+                if (style == classic && before.activity == Activity::attention &&
+                    after.activity == Activity::neutral) {
+                    continue; // The classic start of attention is one jump that ends as neutral.
+                }
+                auto eyes = shown({before.activity, before.emotion}, reference_size, 25, style);
+                const auto old = eyes.scene(ms(3000));
+                CHECK(eyes.update({after.activity, after.emotion}, ms(3000)));
+                CHECK_FALSE(same_scene(old, eyes.scene(ms(style == modern ? 3000 : 3080))));
+            }
         }
     }
 }
@@ -210,7 +216,7 @@ int mouth(const Eyes &eyes, std::uint64_t t) {
 } // namespace
 
 TEST_CASE("the mouth opens with the voice at once and closes a little slower") {
-    auto eyes = shown({Activity::speaking});
+    auto eyes = shown({Activity::speaking}, reference_size, 25, modern);
     const int closed = mouth(eyes, 0);
     for (std::uint64_t t = 0; t < 5000; t += 80) {
         CHECK(mouth(eyes, t) == closed); // Time alone never moves it.
@@ -246,7 +252,7 @@ TEST_CASE("the mouth is the same however often it hears of the voice") {
 }
 
 TEST_CASE("a short peak between two frames still opens the mouth") {
-    auto eyes = shown({Activity::speaking});
+    auto eyes = shown({Activity::speaking}, reference_size, 25, modern);
     const int closed = mouth(eyes, 0);
     eyes.sound(255, ms(10));
     eyes.sound(0, ms(20));

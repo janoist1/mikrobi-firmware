@@ -410,8 +410,8 @@ TEST_CASE("the front takes a new look while the robot speaks and repaints all of
     Front front;
     auto &looks = front.shared.tuning;
     CHECK(looks.wanted(Knob::eyes) == 1);
-    CHECK(looks.wanted(Knob::mouth) == 2);
-    CHECK(looks.wanted(Knob::colors) == 2);
+    CHECK(looks.wanted(Knob::mouth) == 1);
+    CHECK(looks.wanted(Knob::colors) == 1);
     front.shared.expression = Expression::speaking;
     front.shared.loudness = 200;
     front.run(1000);

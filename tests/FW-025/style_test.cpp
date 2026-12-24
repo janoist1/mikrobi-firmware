@@ -33,8 +33,8 @@ std::array<int, 7> bars(const Eyes &eyes, std::uint64_t at_ms) {
 }
 } // namespace
 
-TEST_CASE("the first face is the classic one with the modern mouth and colors") {
-    CHECK(Style{} == Style{EyeStyle::classic, MouthStyle::modern, Palette::modern});
+TEST_CASE("the first face is all classic") {
+    CHECK(Style{} == Style{EyeStyle::classic, MouthStyle::classic, Palette::classic});
     CHECK(EyesConfig{}.style == Style{});
 }
 

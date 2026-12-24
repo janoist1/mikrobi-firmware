@@ -50,8 +50,8 @@ enum class Palette : std::uint8_t { classic, modern };
 
 struct Style {
     EyeStyle eyes{EyeStyle::classic}; // The defaults of every robot.
-    MouthStyle mouth{MouthStyle::modern};
-    Palette colors{Palette::modern};
+    MouthStyle mouth{MouthStyle::classic};
+    Palette colors{Palette::classic};
 };
 constexpr bool operator==(const Style &left, const Style &right) noexcept {
     return left.eyes == right.eyes && left.mouth == right.mouth && left.colors == right.colors;
