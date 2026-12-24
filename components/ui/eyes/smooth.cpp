@@ -58,7 +58,7 @@ class Lens {
           upper_(fine.upper - half_.y), lower_(half_.y - fine.lower),
           curve_(std::min<int>(fine.lower, fine.height * 11 / 64)),
           slope_(fine.tilt * 1024 / std::max(1, half_.x)),
-          level_(1024 * 1024 / length(1024, slope_)),
+          level_(1024 * 1024 / std::max(1024, length(1024, slope_))),
           lids_{fine.upper != 0 || fine.tilt != 0, fine.lower != 0} {}
 
     int depth(Point p) const noexcept {
