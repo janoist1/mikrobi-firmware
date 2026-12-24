@@ -9,7 +9,7 @@ The wire contract is `services-v1.0`, unchanged: [device services](../../mikrobi
 3. **Manifest values of this firmware**, all compared exactly: `board` `t25s`, `layout` `t25s-dual-4m`, `bootloader` `rollback`, `app` `mikrobi-1`, `pack` `none`, `store` `settings-v2`. One selection keeps one digest: a change needs a new selection.
 4. **Report.** `hello.build` names the running version. SV-043 owns the field of `status` for the rest. Proposed: `update` with `selection`, `phase`, `attempts`, `outcome` and `refused`. There is no progress message in v1, and the robot shows the progress on its screen.
 
-`refused` is one of: `records_off`, `records_unreadable`, `unconfirmed`, `conversation`, `power`, `memory`, `server`, `manifest`, `incompatible`, `changed`, `legacy`, `transfer`, `image`, `digest`, `flash`. Only `transfer`, `image`, `digest` and `flash` spend one of the three downloads of a selection. A person who starts to talk stops a download without spending one.
+`refused` is one of: `records_off`, `records_failed`, `unconfirmed`, `conversation`, `power`, `memory`, `server`, `manifest`, `incompatible`, `changed`, `legacy`, `transfer`, `image`, `digest`, `flash`. Only `transfer`, `image`, `digest` and `flash` spend one of the three downloads of a selection. A person who starts to talk stops a download without spending one.
 
 ## On the robot
 
@@ -30,3 +30,9 @@ After the start the screen offers the previous version for a moment. Press the b
 ## What the digest protects against
 
 The SHA-256 comes over TLS from the server that this robot trusts. It catches a damaged or truncated download, a wrong file, a fault while writing and somebody on the network. It does **not** protect against a server, release store or certificate key in the wrong hands, nor against somebody with a cable. That needs signed images, a later product step.
+
+## State
+
+- **Done, on the host only:** health, trial, way back and records (`components/update/health`), manifest reader (`components/wire`), HTTPS fetch and updater (`components/update/download`), with fakes for flash, records and server. Nothing of it runs in the firmware yet, and no target build has compiled it.
+- **Still to do:** the ESP-IDF adapter for `Slots` and `Hash`; the wiring in `main` (reset cause, `another_image_failed`, the offer of the way back, the parts of the trial, a second TLS port for the fetch while no voice session is open, the restart); the server side SV-043 with the `status` field; the owner's decisions to turn on `keep_settings` and to write the permission record; proof of rollback, stack and memory on the target (FW-065, FW-053).
+- **First next step:** write `main/update/esp_update.{hpp,cpp}` over `esp_ota_*`, `esp_partition_read` and `psa_hash_*`, and compile it in a hosted target build.

@@ -584,6 +584,8 @@ Integrate bootloader state, local watchdog, settings/resource checks and DMA/wak
 - **Verify** Drive a fake partition state machine through pending, reset, invalid and valid paths. Check target linkage. Real proof in FW-016.
 - **Source** `F/main/ota.cc`, `F/main/application.cc`, `B/partitions.csv`
 
+**Status** Partly done: logic and host tests, not wired and no target adapter, see [evidence](evidence/FW-009.md).
+
 ### FW-045 · Build the app-only flash and layout preflight tools
 
 **L · 60 min** · **SIM-only** · **Bench** 0 min · **Owner** 10 min · **Calendar** 0 min
@@ -1019,6 +1021,8 @@ Fetch pinned release metadata and artifact in maintenance. Check size, target, i
 - **Accept** Active image and selection unchanged after wrong board, oversized, truncated, corrupt or incompatible manifest download. No update starts under speech. Full restart of an interrupted download works without reusing partial bytes.
 - **Verify** Interrupt every write boundary with fake flash and SV-043 fixtures. Exercise selection, crash and undo via FW-065. Review cache-off call graph.
 - **Source** `F/main/ota.cc`, `B/partitions.csv`
+
+**Status** Partly done: logic and host tests, not wired and no target adapter, see [evidence](evidence/FW-038.md).
 
 ### FW-039 · Keep resources readable across A/B
 

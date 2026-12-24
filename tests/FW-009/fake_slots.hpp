@@ -224,7 +224,8 @@ struct FakeSlots final : update::Slots {
         ++selects;
         const auto now = next();
         const std::uint32_t top = std::max(entries[0].sequence, entries[1].sequence);
-        const std::uint32_t sequence = top + (top % 2 == running ? 1U : 2U); // (seq - 1) % 2.
+        const std::uint32_t sequence =
+            top + (top % 2 == running ? 2U : 1U); // Its slot is the other one.
         return refuse_select ? Status::io_error
                              : rewrite(now ? 1 - *now : 0, {sequence, SlotState::fresh});
     }

@@ -40,6 +40,8 @@ sdk = []
 "components/tools/tuning" = ["components/wire"]
 "components/ui/boot" = ["components/contract", "components/hal"]
 "components/ui/eyes" = ["components/contract", "components/hal", "components/ui/boot"]
+"components/update/download" = ["components/contract", "components/hal", "components/store", "components/update/health", "components/wire"]
+"components/update/health" = ["components/board", "components/contract", "components/hal", "components/store"]
 "components/wake" = ["components/contract", "components/hal"]
 "components/wire" = ["components/contract"]
 

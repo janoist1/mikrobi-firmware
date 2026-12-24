@@ -37,6 +37,10 @@ OPUS = "/libopus_subset.a"
 # Compiled like every portable source, but nothing in the image uses them. The first serves the gates
 # of the host, the second waits for camera and BLE. The console is in the diagnostic profile only.
 IDLE = {"components/gate_smoke/gate_smoke.cpp", "components/resources/lease_owner.cpp"}
+# Updates are not wired in yet, see docs/UPDATE.md.
+IDLE |= {f"components/update/download/{name}.cpp" for name in ("http_get", "image", "updater")}
+IDLE |= {f"components/update/health/{name}.cpp" for name in ("boot", "hand_back", "journal", "trial")}
+IDLE |= {"components/wire/manifest.cpp"}
 CONSOLE = {f"components/diagnostics/{name}.cpp" for name in ("command", "journal", "report")}
 UNUSED = {"diagnostic": IDLE, "release": IDLE | CONSOLE}
 # The S3 maps its internal SRAM on two buses: 0x40378000 and 0x3fc88000 are the same byte.
