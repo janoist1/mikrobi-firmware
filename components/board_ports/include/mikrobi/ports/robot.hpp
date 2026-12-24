@@ -34,7 +34,10 @@ struct Shared {
     std::atomic<std::uint32_t> pressed_ms{0}; // When the latest one went down. It may wrap.
     std::atomic<std::uint32_t> heard{0};      // Wake phrases since the start, also refused ones.
     static constexpr std::uint8_t first_volume{store::Settings{}.volume_percent};
-    std::atomic<std::uint8_t> volume{first_volume}; // In percent.
+    std::atomic<std::uint8_t> volume{first_volume}; // In percent, as somebody wants it.
+    // The volume that the codec has taken, from the front. The start of the audio writes the first
+    // one, and without that start nothing sounds.
+    std::atomic<std::uint8_t> applied{first_volume};
     // A volume that somebody asked for by voice: its job, and the percent in the lowest byte. The
     // front takes it, and says which job the codec has.
     std::atomic<std::uint32_t> asked{0};

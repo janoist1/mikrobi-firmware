@@ -1,3 +1,6 @@
+#include <algorithm>
+#include <string>
+
 #include "board_robot.hpp"
 #include "front.hpp"
 
@@ -19,8 +22,15 @@ struct Both {
             robot.run(2);
         }
     }
+    std::string status() {
+        robot.server.call("s" + std::to_string(++asked), "status", "{}");
+        run(20);
+        const auto &result = robot.server.results.back();
+        return result.substr(result.find(' ') + 1);
+    }
     BoardRobot robot;
     Front front;
+    int asked = 0;
 };
 Plan long_reply() {
     Plan plan;
@@ -88,6 +98,64 @@ TEST_CASE("a codec that does not answer leaves the outcome open and the turn alo
     CHECK(both.front.house.left == 24); // It has it now, and the server is not told twice.
     CHECK(server.results.size() == 1);
     CHECK(server.violations.empty());
+}
+
+TEST_CASE("a write that fails once delays the new level in the status, and the answer is true") {
+    Both both;
+    auto &server = both.robot.server;
+    CHECK(both.status() == R"(ok {"level":50})");
+    both.front.house.right_failures = 1;
+    server.call("a", "volume", R"({"level":70})", 2000);
+    both.run(20);
+    CHECK(both.front.house.right_failures == 0);
+    CHECK(both.status() == R"(ok {"level":50})");
+    both.run(1100);
+    CHECK(server.results.back() == R"(a ok {"level":70})");
+    CHECK(both.front.house.right == 24);
+    CHECK(both.status() == R"(ok {"level":70})");
+    CHECK(server.violations.empty());
+}
+
+TEST_CASE("the status keeps the old level while the codec refuses the voice and the button") {
+    Both both;
+    auto &server = both.robot.server;
+    both.run(20);
+    both.front.house.codec_dead = true;
+    server.call("a", "volume", R"({"level":70})", 2000);
+    both.run(20);
+    CHECK(both.status() == R"(ok {"level":50})");
+    both.run(200);
+    CHECK(both.front.line()); // The screen shows the wish.
+    both.front.press(900);
+    const std::uint8_t wanted = both.robot.shared.volume;
+    CHECK(wanted == 80);
+    CHECK(both.status() == R"(ok {"level":50})");
+    both.run(2000);
+    CHECK(std::count(server.results.begin(), server.results.end(), "a unknown") == 1);
+    CHECK(both.status() == R"(ok {"level":50})");
+
+    both.front.house.codec_dead = false;
+    both.run(1100);
+    CHECK(both.front.house.left == 16);
+    CHECK(both.status() == R"(ok {"level":80})"); // The latest wish, from the button.
+    both.front.press(900);
+    CHECK(both.status() == R"(ok {"level":70})");
+    CHECK(server.violations.empty());
+}
+
+TEST_CASE("a job, a refused write and a button in one time end with the level that sounds") {
+    Both both;
+    auto &server = both.robot.server;
+    both.run(20);
+    both.front.house.codec_dead = true;
+    server.call("a", "volume", R"({"level":70})", 30'000);
+    both.run(20);
+    both.front.press(900);
+    both.front.house.codec_dead = false;
+    both.run(1100);
+    CHECK(server.results == Said{R"(a ok {"level":80})"});
+    CHECK(both.status() == R"(ok {"level":80})");
+    CHECK(both.front.house.right == 16);
 }
 
 TEST_CASE("a job outlives its session, and the next one may ask for its outcome") {

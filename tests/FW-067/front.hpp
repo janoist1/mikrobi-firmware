@@ -35,11 +35,16 @@ struct House final : Spy {
                         std::uint8_t *in, std::size_t in_bytes,
                         std::uint32_t timeout_us) noexcept override {
         ++transfers_i2c;
-        if (codec_dead) {
+        const bool right_side = out_bytes == 2 && out[0] == 0x1b;
+        if (codec_dead || (right_side && right_failures > 0)) {
+            right_failures -= right_side && right_failures > 0 ? 1 : 0;
             return Status::io_error;
         }
         if (out_bytes == 2 && out[0] == 0x1a) {
             left = out[1];
+        }
+        if (right_side) {
+            right = out[1];
         }
         return Spy::transfer_i2c(address, out, out_bytes, in, in_bytes, timeout_us);
     }
@@ -48,6 +53,8 @@ struct House final : Spy {
         return Spy::set_backlight(percent);
     }
     int left = -1;
+    int right = -1;
+    int right_failures = 0; // So many writes of the right side fail, after the left one worked.
     int light = -1;
     int transfers_i2c = 0;
     bool codec_dead = false;

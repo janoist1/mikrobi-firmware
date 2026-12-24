@@ -714,6 +714,7 @@
     "ports::the front shows what the session wants and counts the taps",
     "ports::a hold turns the volume in the codec, shows it for a while and does not talk",
     "ports::the volume follows a codec that starts again or does not answer",
+    "ports::a write that failed halfway is repeated, also for the volume from before",
     "ports::light and renderer sleep together after five idle minutes",
     "ports::button, wake phrase, turn and cable bring the screen back at once",
     "ports::a long story keeps the screen on, an error and a flapping network do not",
@@ -798,6 +799,9 @@
     "board_robot::the server hears what this robot can do, and its volume and battery",
     "board_robot::a volume by voice reaches the codec during a reply, shows and disturbs nothing",
     "board_robot::a codec that does not answer leaves the outcome open and the turn alone",
+    "board_robot::a write that fails once delays the new level in the status, and the answer is true",
+    "board_robot::the status keeps the old level while the codec refuses the voice and the button",
+    "board_robot::a job, a refused write and a button in one time end with the level that sounds",
     "board_robot::a job outlives its session, and the next one may ask for its outcome"
   ],
   "doctest_prefixes": {

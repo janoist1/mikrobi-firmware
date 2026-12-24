@@ -53,7 +53,7 @@ bool radio_may_start(const Shared &shared, hal::MonotonicTime since,
 
 tools::State Controls::state() const noexcept {
     tools::State state;
-    state.volume = shared_.volume.load(std::memory_order_relaxed);
+    state.volume = shared_.applied.load(std::memory_order_relaxed);
     const auto battery = shared_.battery.load(std::memory_order_relaxed);
     if (battery != Shared::unmeasured) {
         state.battery = static_cast<std::uint8_t>(battery % Shared::external);
@@ -299,10 +299,12 @@ void FrontPart::apply_volume(std::uint64_t now) noexcept {
             return;
         }
         if (board_.codec.attenuate(power::attenuation(volume)) != Status::ok) {
+            applied_.reset(); // One side may have it, so the old volume needs a write too.
             codec_us_ = now + retry_us;
             return;
         }
         applied_ = volume;
+        shared_.applied.store(volume, std::memory_order_relaxed); // Before `obeyed`.
     }
     shared_.obeyed.store(asked_ >> 8U, std::memory_order_release);
 }

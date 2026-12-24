@@ -87,6 +87,22 @@ TEST_CASE("the volume follows a codec that starts again or does not answer") {
     CHECK(front.house.left == 8);
 }
 
+TEST_CASE("a write that failed halfway is repeated, also for the volume from before") {
+    Front front;
+    front.run(20);
+    REQUIRE(front.house.right == 40);
+    front.house.right_failures = 1;
+    front.shared.volume = 70;
+    front.run(20);
+    CHECK(front.house.left == 24);
+    CHECK(front.house.right == 40);
+    CHECK(front.shared.applied == 50);
+    front.shared.volume = 50; // Back again before the next attempt.
+    front.run(1100);
+    CHECK(front.house.left == 40);
+    CHECK(front.shared.applied == 50);
+}
+
 TEST_CASE("light and renderer sleep together after five idle minutes") {
     Front front;
     front.shared.expression = Expression::neutral;

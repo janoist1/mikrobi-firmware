@@ -1,6 +1,6 @@
 # Firmware work breakdown
 
-**74 firmware tasks** · 48 h 05 min of agent effort. [Device calendar](SCHEDULE.md) · [Server and shared tasks](../../mikrobi-server/docs/TASKS.md) · [Protocol](../../mikrobi-server/docs/PROTOCOL.md) · [Measurement and rollback](../../mikrobi-server/docs/MIGRATION.md).
+**75 firmware tasks** · 48 h 20 min of agent effort. [Device calendar](SCHEDULE.md) · [Server and shared tasks](../../mikrobi-server/docs/TASKS.md) · [Protocol](../../mikrobi-server/docs/PROTOCOL.md) · [Measurement and rollback](../../mikrobi-server/docs/MIGRATION.md).
 
 ## How to take one task
 
@@ -813,6 +813,22 @@ Register capabilities, deadlines and one-shot results for status, volume, Wi-Fi 
 - **Accept** Duplicate call executes once. Unknown, stale, unauthorized and late calls fail safely. A stuck job cannot block a turn.
 - **Verify** Drive synthetic IDs and deadlines with a fake worker. Inspect handlers on session close.
 - **Source** `F/main/mcp_server.cc`, `B/bag_manager.cc`
+
+### FW-077 · Report the volume that the codec has
+
+**S · 15 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
+
+**Needs** FW-024, FW-027 · **Lane** Control
+
+**Own** `components/board_ports/robot.cpp`
+
+**Status** Implemented on the host, see [evidence](evidence/FW-077.md).
+
+`status` and the answer to `volume` tell the level that the codec has taken, not the one that somebody wants. The screen shows the wish.
+
+- **Accept** While the codec refuses a level by voice or button, `status` keeps the old one. After the recovery it tells the new one.
+- **Verify** Run the whole robot on driver spies with a write that fails once, fails for longer than the deadline and recovers, with a button change in between.
+- **Source** The review of FW-027.
 
 ### FW-028 · Apply live audio tuning safely
 
