@@ -748,7 +748,7 @@
     "board_robot::the board and the sim tell the same story of a turn, an abort and a lost network",
     "board_robot::one turn on the board: faces, marks and no allocation in the audio task",
     "board_robot::without a bearer the robot never connects and shows an error",
-    "board_robot::a lost network silences the reply at once and stays quiet until it is back",
+    "board_robot::a lost network silences the reply at once, and no turn starts until it is back",
     "board_robot::another way to the server replaces the session, also after a denial",
     "board_robot::an audio task that hangs fails the turn in a bounded time and not the robot",
     "board_robot::a transfer that stands still ends the turn, and the driver starts again",
