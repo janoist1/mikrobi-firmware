@@ -150,7 +150,7 @@ TEST_CASE("a classic eye closes to become another form and else moves on without
                 now += 130;
                 const auto old = eyes.scene(ms(now))[right_eye].shapes[0];
                 eyes.update({look.activity, look.emotion}, ms(now));
-                const auto &next = eyes.scene(ms(now))[right_eye].shapes[0];
+                const auto next = eyes.scene(ms(now))[right_eye].shapes[0];
                 CHECK(std::abs(old.box.height - next.box.height) <= 2);
                 CHECK(std::abs(old.box.x - next.box.x) <= 2);
             }
