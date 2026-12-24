@@ -19,6 +19,17 @@ std::uint32_t milliseconds(std::uint64_t us) noexcept {
 }
 } // namespace
 
+bool busy(app::Expression expression) noexcept {
+    switch (expression) {
+    case app::Expression::neutral:
+    case app::Expression::sleeping:
+    case app::Expression::error:
+        return false;
+    default:
+        return true;
+    }
+}
+
 Vitals vitals(const Shared &shared, const app::RemoteVoice &remote,
               hal::MonotonicTime now) noexcept {
     Vitals result;
@@ -159,6 +170,7 @@ std::optional<wake::Hit> WakePart::poll() noexcept {
         ears_.pop();
     }
     if (hit) {
+        shared_.heard.fetch_add(1, std::memory_order_relaxed);
         shared_.wake.store(static_cast<std::uint32_t>(hit->end / block) * 2 + hit->model,
                            std::memory_order_relaxed);
     }
@@ -167,9 +179,130 @@ std::optional<wake::Hit> WakePart::poll() noexcept {
 
 void FrontPart::pressed(const hal::ButtonEvent &event) noexcept {
     reading_ = false;
-    if (event.result.status == Status::ok && event.edge == hal::ButtonEdge::pressed) {
+    if (event.result.status != Status::ok) {
+        return;
+    }
+    if (event.edge == hal::ButtonEdge::pressed) {
+        key_.press(event.observed_at);
+        const auto now = clock_.now();
+        screen_.touch(now);
+        battery_until_us_ = now.us + battery_shown_us;
+    } else if (key_.release(event.observed_at)) {
         shared_.presses.fetch_add(1, std::memory_order_relaxed);
     }
+}
+
+// The front is the only one that changes the volume after the start.
+void FrontPart::turn_volume(std::uint64_t now) noexcept {
+    if (const auto volume = key_.turn(shared_.volume.load(std::memory_order_relaxed), {now})) {
+        shared_.volume.store(*volume, std::memory_order_relaxed);
+        volume_until_us_ = now + volume_shown_us;
+        screen_.touch({now});
+    }
+}
+
+// About a millisecond on the I2C bus after each change. Again after each start of the codec,
+// because the start may have written the volume from before.
+void FrontPart::apply_volume(std::uint64_t now) noexcept {
+    if (shared_.sound.load(std::memory_order_acquire) != Shared::Sound::running) {
+        applied_.reset();
+        return;
+    }
+    const auto volume = shared_.volume.load(std::memory_order_relaxed);
+    if (applied_ == volume || now < codec_us_) {
+        return;
+    }
+    if (board_.codec.attenuate(power::attenuation(volume)) == Status::ok) {
+        applied_ = volume;
+    } else {
+        codec_us_ = now + retry_us;
+    }
+}
+
+void FrontPart::watch_battery(hal::MonotonicTime now) noexcept {
+    if (now.us >= sample_us_) {
+        sample_us_ = now.us + power::Battery::sample_us;
+        const auto before = battery_.charge();
+        power::Sample sample;
+        if (board_.supply.read(sample)) {
+            battery_.add(sample);
+        }
+        if (before && before->external != battery_.charge()->external) {
+            screen_.touch(now);
+            battery_until_us_ = now.us + battery_shown_us;
+        }
+    }
+    const auto &known = battery_.charge();
+    if (!known || !known->low) {
+        warned_ = false;
+        warning_until_us_ = 0;
+    } else if (!warned_ && light_ == power::Light::on) { // Somebody may see it then.
+        warned_ = true;
+        warning_until_us_ = now.us + warning_shown_us;
+    }
+}
+
+void FrontPart::watch_people(hal::MonotonicTime now) noexcept {
+    const auto heard = shared_.heard.load(std::memory_order_relaxed);
+    if (heard != heard_ || busy(shared_.expression.load(std::memory_order_relaxed))) {
+        heard_ = heard;
+        screen_.touch(now);
+    }
+}
+
+// The panel keeps its picture in the dark, so the eyes are there before they are drawn again.
+void FrontPart::set_light(hal::MonotonicTime now) noexcept {
+    const auto light = screen_.light(now);
+    if (light == light_ || board_.bring_up.set_light(power::brightness(light)) != Status::ok) {
+        return;
+    }
+    if (light == power::Light::off) {
+        face_.sleep();
+    } else if (light_ == power::Light::off) {
+        face_.wake();
+    }
+    light_ = light;
+}
+
+bool FrontPart::View::operator==(const View &other) const noexcept {
+    return expression == other.expression && volume == other.volume && warning == other.warning &&
+           battery == other.battery && percent == other.percent;
+}
+
+FrontPart::View FrontPart::look(std::uint64_t now) const noexcept {
+    View view;
+    view.expression = shared_.expression.load(std::memory_order_relaxed);
+    if (light_ != power::Light::on && view.expression == app::Expression::neutral) {
+        view.expression = app::Expression::sleeping;
+    }
+    view.volume = now < volume_until_us_ ? shared_.volume.load(std::memory_order_relaxed) : 0;
+    view.warning = now < warning_until_us_;
+    const auto &known = battery_.charge();
+    if (known && (known->low || now < battery_until_us_)) {
+        view.battery = known->low        ? ui::Battery::low
+                       : known->external ? ui::Battery::external
+                                         : ui::Battery::normal;
+        view.percent = known->percent;
+    }
+    return view;
+}
+
+void FrontPart::show(const View &view) noexcept {
+    constexpr std::string_view title = "Hangerő ";
+    std::array<char, title.size() + 4> text{}; // Up to "100%".
+    app::EyesFace::Notice notice{{}, view.battery, view.percent};
+    if (view.volume != 0) {
+        std::copy(title.begin(), title.end(), text.begin());
+        auto size = title.size();
+        for (int unit = view.volume < 100 ? 10 : 100; unit > 0; unit /= 10) { // Never below 10.
+            text[size++] = static_cast<char>('0' + view.volume / unit % 10);
+        }
+        text[size++] = '%';
+        notice.line = {text.data(), size};
+    } else if (view.warning) {
+        notice.line = "Merülök, tölts fel!";
+    }
+    face_.show(view.expression, notice);
 }
 
 void FrontPart::poll() noexcept {
@@ -180,11 +313,16 @@ void FrontPart::poll() noexcept {
                                  }}) == Status::ok;
     }
     button_.poll();
-    const auto expression = shared_.expression.load(std::memory_order_relaxed);
-    if (expression != shown_ || !started_) {
-        started_ = true;
-        shown_ = expression;
-        face_.show(expression, {});
+    const auto now = clock_.now();
+    turn_volume(now.us);
+    apply_volume(now.us);
+    watch_people(now);
+    watch_battery(now);
+    set_light(now);
+    const auto next = look(now.us);
+    if (!shown_ || !(*shown_ == next)) {
+        shown_ = next;
+        show(next);
     }
     face_.poll();
 }

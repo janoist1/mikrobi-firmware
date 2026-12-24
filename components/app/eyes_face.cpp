@@ -30,6 +30,19 @@ void EyesFace::show(Expression expression, std::string_view caption) noexcept {
     ui::VisibleState state;
     state.activity = activity_of(expression);
     state.caption = caption;
+    show(state);
+}
+
+void EyesFace::show(Expression expression, const Notice &notice) noexcept {
+    ui::VisibleState state;
+    state.activity = activity_of(expression);
+    state.transit = notice.line;
+    state.battery = notice.battery;
+    state.battery_percent = notice.battery_percent;
+    show(state);
+}
+
+void EyesFace::show(const ui::VisibleState &state) noexcept {
     [[maybe_unused]] const auto status = eyes_.show(state);
     MIKROBI_ENSURE(status == hal::Status::ok); // Only an unsupported panel size is refused.
 }

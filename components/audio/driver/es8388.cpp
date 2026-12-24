@@ -88,7 +88,7 @@ Status Es8388::start() noexcept {
             return status;
         }
     }
-    const auto status = attenuate(attenuation_);
+    const auto status = attenuate(attenuation_.load(std::memory_order_relaxed));
     if (status != Status::ok) {
         return status;
     }
@@ -116,7 +116,7 @@ Status Es8388::attenuate(std::uint8_t half_db) noexcept {
     if (half_db > max_attenuation) {
         return Status::invalid;
     }
-    attenuation_ = half_db;
+    attenuation_.store(half_db, std::memory_order_relaxed);
     const auto status = write(left_volume, half_db);
     return status == Status::ok ? write(right_volume, half_db) : status;
 }

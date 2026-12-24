@@ -21,6 +21,7 @@ components/board_ports/board_audio.cpp
 components/board_ports/button_port.cpp
 components/board_ports/panel_display.cpp
 components/board_ports/robot.cpp
+components/board_ports/settings_part.cpp
 components/diagnostics/command.cpp
 components/diagnostics/journal.cpp
 components/diagnostics/recorder.cpp
@@ -36,6 +37,8 @@ components/net/wss/client.cpp
 components/net/wss/frames.cpp
 components/net/wss/upgrade.cpp
 components/opus/codec.cpp
+components/power/battery.cpp
+components/power/volume.cpp
 components/resources/lease_owner.cpp
 components/session/limits/limits.cpp
 components/session/state/peer.cpp
@@ -43,6 +46,7 @@ components/session/state/turn.cpp
 components/startup/health.cpp
 components/startup/startup.cpp
 components/store/record.cpp
+components/store/record_storage.cpp
 components/store/store.cpp
 components/ui/boot/boot.cpp
 components/ui/eyes/eyes.cpp

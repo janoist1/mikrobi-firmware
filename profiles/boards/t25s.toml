@@ -72,11 +72,11 @@ pin = 0
 active_low = true
 
 # This robot has no volume keys. The vendor firmware reads a resistor ladder on GPIO 9, which stays
-# at 0 mV here.
+# at 0 mV here. So a hold of the button turns the volume, see components/power.
 
 [battery] # inferred
-sense_adc = 3     # behind a divider
-reference_adc = 4 # a fixed voltage, which also tells external power
+sense_adc = 3     # behind a divider by two
+reference_adc = 4 # 1.27 V on battery, clearly more with external power
 
 [camera] # seen
 i2c_address = 0x21

@@ -61,4 +61,28 @@ Status NvsText::read(const char *key, char *output, std::size_t capacity) noexce
     }
 }
 
+Status NvsText::read_bytes(const char *key, std::uint8_t *output, std::size_t capacity,
+                           std::size_t &size) noexcept {
+    if (opened_ != Status::ok) {
+        return opened_;
+    }
+    size = capacity;
+    switch (nvs_get_blob(handle_, key, output, &size)) {
+    case ESP_OK:
+        return Status::ok;
+    case ESP_ERR_NVS_NOT_FOUND:
+        return Status::not_found;
+    case ESP_ERR_NVS_INVALID_LENGTH:
+        return Status::no_space;
+    default:
+        return Status::io_error;
+    }
+}
+
+std::size_t NvsText::free_entries() const noexcept {
+    nvs_stats_t stats{};
+    return started_ && nvs_get_stats(partition_.label, &stats) == ESP_OK ? stats.available_entries
+                                                                         : 0;
+}
+
 } // namespace mikrobi::net

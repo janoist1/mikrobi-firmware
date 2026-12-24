@@ -18,11 +18,23 @@ class EyesFace final : public Face {
         : eyes_(display, clock, pool, ui::EyesConfig{size, pool_id, {}, seed}) {}
 
     void show(Expression expression, std::string_view caption) noexcept override;
+    // What the robot says about itself, small and beside the eyes.
+    struct Notice {
+        std::string_view line{}; // Borrowed for the call.
+        ui::Battery battery{ui::Battery::hidden};
+        std::uint8_t battery_percent{};
+    };
+    void show(Expression expression, const Notice &notice) noexcept;
+    // Draws nothing until `wake`, which repaints everything. The latest `show` counts.
+    void sleep() noexcept { eyes_.pause(); }
+    void wake() noexcept { eyes_.resume(); }
     void poll() noexcept override { eyes_.poll(); }
     bool close() noexcept override;
     const ui::EyesFeedback &feedback() const noexcept { return eyes_.feedback(); }
 
   private:
+    void show(const ui::VisibleState &state) noexcept;
+
     ui::EyesDisplay eyes_;
 };
 

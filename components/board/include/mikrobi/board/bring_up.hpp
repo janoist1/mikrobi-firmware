@@ -65,6 +65,8 @@ class BringUp {
     Outcome start(Painter painter, Canvas canvas) noexcept;
     // After a successful start, every 10 ms or so.
     std::optional<Edge> poll_button() noexcept;
+    // The backlight in percent, after a successful start.
+    hal::Status set_light(std::uint8_t percent) noexcept;
     const Markers &markers() const noexcept { return markers_; }
 
   private:

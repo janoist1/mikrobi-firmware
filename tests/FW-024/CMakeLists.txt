@@ -1,0 +1,8 @@
+get_filename_component(power_repo "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+find_package(Threads REQUIRED)
+add_executable(power_test battery_test.cpp volume_test.cpp storage_test.cpp)
+target_include_directories(power_test SYSTEM PRIVATE "${power_repo}/third_party/doctest")
+target_include_directories(power_test PRIVATE "${power_repo}/tests" "${power_repo}/tests/FW-061")
+target_link_libraries(power_test PRIVATE mikrobi::power mikrobi::store platform_test_main Threads::Threads)
+include("${power_repo}/third_party/doctest/doctest.cmake")
+doctest_discover_tests(power_test TEST_PREFIX "power::" PROPERTIES TIMEOUT 20)

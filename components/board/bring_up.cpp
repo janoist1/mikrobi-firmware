@@ -113,6 +113,10 @@ void BringUp::undo(Step failed) noexcept {
     }
 }
 
+Status BringUp::set_light(std::uint8_t percent) noexcept {
+    return running_ ? driver_.set_backlight(percent) : Status::unavailable;
+}
+
 std::optional<Edge> BringUp::poll_button() noexcept {
     if (!running_) {
         return std::nullopt;

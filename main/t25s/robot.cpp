@@ -1,11 +1,14 @@
 #include "robot.hpp"
 
 #include "audio/esp_i2s.hpp"
+#include "board/adc_supply.hpp"
 #include "home_network.hpp"
 #include "mikrobi/app/build_name.hpp"
 #include "mikrobi/net/built_server.hpp"
 #include "mikrobi/ports/board_clock.hpp"
 #include "mikrobi/ports/robot.hpp"
+#include "mikrobi/ports/settings_part.hpp"
+#include "nvs_records.hpp"
 #include "wake/tflm_engine.hpp"
 
 #include <algorithm>
@@ -42,21 +45,22 @@ struct Plan {
 // around it.
 constexpr Plan audio_plan{"audio", 1, 17, 28 * 1024};
 // Wi-Fi, TLS, WebSocket and the turn. Below the tasks of the radio and of lwIP, which feed it. The
-// TLS handshake computes in here, and so do the restart of the radio and the read of NVS, which
+// TLS handshake computes in here, and so do the restart of the radio and the use of NVS, which
 // needs an internal stack. The compiler's frames give no bound for Mbed TLS.
 constexpr Plan session_plan{"session", 0, 7, 16 * 1024};
 // The wake phrases, if there are models. Never next to Opus, because the detector gets nothing
 // while the robot listens or speaks. The queue covers 160 ms, and a late detector only starts
 // afresh.
 constexpr Plan wake_plan{"wake", 1, 5, 8 * 1024};
-// Button and eyes. Everything else may delay a picture.
+// Button, eyes, light, volume and battery. Everything else may delay a picture.
 constexpr Plan front_plan{"front", 1, 2, 6 * 1024};
 
 constexpr TickType_t pass = pdMS_TO_TICKS(2);
 static_assert(pass > 0, "the tick is too slow for the eyes and the session");
 
-// Half of dB below full scale. A careful value for the first trial, not a judged one.
-constexpr std::uint8_t volume = 40;
+// In the dark there is only the button, whose edge takes three looks.
+constexpr TickType_t rest = pdMS_TO_TICKS(10);
+static_assert(power::attenuation(0) <= audio::driver::Es8388::max_attenuation);
 
 template <const Plan &plan> struct Task {
     StackType_t stack[plan.stack];
@@ -126,6 +130,7 @@ struct Parts {
     audio::driver::EspI2s i2s;
     audio::driver::Es8388 codec;
     audio::driver::Duplex duplex;
+    board::AdcSupply supply;
     TaskBells bells;
     app::RemoteVoice remote;
     ports::Shared shared;
@@ -149,8 +154,9 @@ void run_audio(void *) {
     auto &audio = *new (robot.audio_place)
                       ports::AudioPart(robot.duplex, robot.clock, robot.remote, robot.shared,
                                        &robot.recorder, robot.ears ? &*robot.ears : nullptr);
-    robot.codec.attenuate(volume); // The start writes it again and checks it.
-    audio.start();                 // The session reports a failure and shows it.
+    // The start writes it again and checks it. Later changes come from the front.
+    robot.codec.attenuate(power::attenuation(robot.shared.volume));
+    audio.start(); // The session reports a failure and shows it.
     const auto wait = [&robot] { robot.i2s.wait(10'000); };
     while (!audio_task.stopping) {
         wait();
@@ -210,8 +216,11 @@ void run_session(void *) {
                      ports::Conversation({home.port(), robot.clock, robot.remote, log,
                                           slot(pool, 0), slot(pool, 1), &robot.recorder},
                                          link_config(usable), fill_random, robot.shared);
+    static net::NvsRecords records; // After `start`, which reads the networks from the same store.
+    static ports::SettingsPart settings{records, robot.clock, robot.shared};
     const auto poll = [&] {
         home.poll();
+        settings.poll();
         talk.poll(home.ready());
         if (talk.doubts_time()) {
             home.doubt_time();
@@ -304,13 +313,37 @@ bool prepare_wake() noexcept {
     return true;
 }
 
+// For the owner who compares it with a meter: about each 5 % and each change of the cable.
+void log_battery(const power::Charge &now, std::optional<power::Charge> &logged) noexcept {
+    if (logged && logged->external == now.external && logged->low == now.low &&
+        std::max(logged->percent, now.percent) - std::min(logged->percent, now.percent) < 5) {
+        return;
+    }
+    logged = now;
+    ESP_LOGI(tag, "battery %u %%, %u mV, %s%s, %u B of the front's stack left",
+             static_cast<unsigned>(now.percent), static_cast<unsigned>(now.millivolts),
+             now.external ? "external power" : "on battery", now.low ? ", low" : "",
+             static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+}
+
 void run_front(void *) {
     auto &robot = *parts;
-    static ports::FrontPart front{robot.board_.bring_up, robot.board_.panel, robot.clock,
-                                  robot.board_.strips,   esp_random(),       robot.shared};
+    if (!robot.supply.start()) {
+        ESP_LOGE(tag, "no battery measurement");
+    }
+    static ports::FrontPart front{
+        {robot.board_.bring_up, robot.board_.panel, robot.codec, robot.supply},
+        robot.clock,
+        robot.board_.strips,
+        esp_random(),
+        robot.shared};
+    std::optional<power::Charge> logged;
     while (!front_task.stopping) {
         front.poll();
-        vTaskDelay(pass);
+        if (front.charge()) {
+            log_battery(*front.charge(), logged);
+        }
+        vTaskDelay(front.resting() ? rest : pass);
     }
     while (!front.close()) {
         vTaskDelay(pass);

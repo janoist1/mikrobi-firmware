@@ -1,6 +1,7 @@
 #ifndef MIKROBI_PORTS_ROBOT_HPP
 #define MIKROBI_PORTS_ROBOT_HPP
 
+#include <array>
 #include <atomic>
 #include <optional>
 
@@ -11,6 +12,10 @@
 #include "mikrobi/ports/board_audio.hpp"
 #include "mikrobi/ports/button_port.hpp"
 #include "mikrobi/ports/panel_display.hpp"
+#include "mikrobi/power/battery.hpp"
+#include "mikrobi/power/screen.hpp"
+#include "mikrobi/power/volume.hpp"
+#include "mikrobi/store/store.hpp"
 #include "mikrobi/wake/detector.hpp"
 #include "mikrobi/wake/queue.hpp"
 
@@ -22,7 +27,10 @@ namespace mikrobi::ports {
 // What the parts tell each other. In internal RAM, because it is atomic.
 struct Shared {
     std::atomic<app::Expression> expression{app::Expression::sleeping};
-    std::atomic<std::uint32_t> presses{0}; // Since the start.
+    std::atomic<std::uint32_t> presses{0}; // Taps since the start.
+    std::atomic<std::uint32_t> heard{0};   // Wake phrases since the start, also refused ones.
+    static constexpr std::uint8_t first_volume{store::Settings{}.volume_percent};
+    std::atomic<std::uint8_t> volume{first_volume}; // In percent.
     // The latest wake that the session has not taken: twice the block that ended it, plus the
     // model. Zero for none. 32 bits, because the chip has no larger atomics. The block may wrap.
     std::atomic<std::uint32_t> wake{0};
@@ -37,6 +45,9 @@ struct Shared {
     std::uint64_t online_us = 0; // Of the first session. Written once, before `online`.
     std::atomic<bool> online{false};
 };
+
+// Whether somebody talks with the robot. A robot that is offline or shows an error is not busy.
+bool busy(app::Expression expression) noexcept;
 
 // The robot in three numbers, for whoever judges its health.
 struct Vitals {
@@ -164,30 +175,81 @@ class WakePart {
     Shared &shared_;
 };
 
-// Button and eyes. The board is up and lit already.
+// Button, eyes, light, volume and battery. The board is up and lit already.
+//
+// A press lights the screen at once. A tap talks when the button comes up again, and a hold turns
+// the volume. The screen and its renderer sleep together after five minutes without a person.
 class FrontPart {
   public:
-    FrontPart(board::BringUp &board, board::Panel &panel, const hal::MonotonicClock &clock,
-              ui::StripPool &pool, std::uint32_t seed, Shared &shared) noexcept
-        : shared_(shared), button_(board, clock), display_(panel, clock, pool),
-          face_(display_, clock, pool, {panel.shape().width(), panel.shape().height()}, seed) {}
+    // What the front works with besides button and panel.
+    struct Board {
+        board::BringUp &bring_up;
+        board::Panel &panel;
+        audio::driver::Es8388 &codec;
+        power::Supply &supply;
+    };
+    FrontPart(const Board &board, const hal::MonotonicClock &clock, ui::StripPool &pool,
+              std::uint32_t seed, Shared &shared) noexcept
+        : board_(board), clock_(clock), shared_(shared), button_(board.bring_up, clock),
+          display_(board.panel, clock, pool),
+          face_(display_, clock, pool, {board.panel.shape().width(), board.panel.shape().height()},
+                seed),
+          screen_(clock.now()) {}
 
-    // Every 2 ms, so that a new expression is complete within 50 ms.
+    // Every 2 ms, so that a new expression is complete within 50 ms. Every 10 ms is enough while it
+    // rests.
     void poll() noexcept;
+    bool resting() const noexcept { return light_ == power::Light::off; }
+    const std::optional<power::Charge> &charge() const noexcept { return battery_.charge(); }
     // Poll until it returns true.
     bool close() noexcept;
 
   private:
-    void pressed(const hal::ButtonEvent &event) noexcept;
+    static constexpr std::uint64_t volume_shown_us = 2'500'000;
+    static constexpr std::uint64_t battery_shown_us = 5'000'000;
+    static constexpr std::uint64_t warning_shown_us = 8'000'000;
+    static constexpr std::uint64_t retry_us = 1'000'000; // Of a codec that does not answer.
 
+    // Everything in the picture.
+    struct View {
+        app::Expression expression{app::Expression::neutral};
+        std::uint8_t volume = 0; // Zero hides it.
+        bool warning = false;
+        ui::Battery battery{ui::Battery::hidden};
+        std::uint8_t percent = 0;
+        bool operator==(const View &other) const noexcept;
+    };
+
+    void pressed(const hal::ButtonEvent &event) noexcept;
+    void turn_volume(std::uint64_t now) noexcept;
+    void apply_volume(std::uint64_t now) noexcept;
+    void watch_battery(hal::MonotonicTime now) noexcept;
+    void watch_people(hal::MonotonicTime now) noexcept;
+    void set_light(hal::MonotonicTime now) noexcept;
+    View look(std::uint64_t now) const noexcept;
+    void show(const View &view) noexcept;
+
+    const Board board_;
+    const hal::MonotonicClock &clock_;
     Shared &shared_;
     ButtonPort button_;
     PanelDisplay display_;
     app::EyesFace face_;
-    app::Expression shown_ = app::Expression::neutral;
-    bool started_ = false;
+    power::Screen screen_;
+    power::TalkButton key_;
+    power::Battery battery_;
+    power::Light light_ = power::Light::on;
+    std::optional<View> shown_{};
+    std::optional<std::uint8_t> applied_{}; // The volume in the codec that runs.
     bool reading_ = false;
+    bool warned_ = false; // Once for each time that the battery gets low.
+    std::uint32_t heard_ = 0;
     std::uint64_t reads_ = 0;
+    std::uint64_t codec_us_ = 0;  // Not before this time.
+    std::uint64_t sample_us_ = 0; // The next one.
+    std::uint64_t volume_until_us_ = 0;
+    std::uint64_t battery_until_us_ = 0;
+    std::uint64_t warning_until_us_ = 0;
 };
 
 } // namespace mikrobi::ports

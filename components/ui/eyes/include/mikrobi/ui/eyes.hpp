@@ -33,6 +33,9 @@ enum class Emotion : std::uint8_t {
     relaxed,
 };
 
+// The small battery in the corner, in the place of the job badge.
+enum class Battery : std::uint8_t { hidden, normal, low, external };
+
 // Resolve a wire emotion identifier. An unknown one is neutral.
 Emotion emotion_named(std::string_view name) noexcept;
 
@@ -43,7 +46,9 @@ struct VisibleState {
     Emotion emotion{Emotion::neutral};
     std::uint8_t jobs{}; // Background tasks. Zero hides the badge.
     std::string_view caption{};
-    std::string_view transit{}; // The owner of the information line expires it.
+    std::string_view transit{};       // The owner of the information line expires it.
+    Battery battery{Battery::hidden}; // Only without jobs.
+    std::uint8_t battery_percent{};
 };
 
 // Eye geometry in 1/256 of its region or, for gaze, of the free space around the eye.
@@ -79,6 +84,7 @@ class Eyes {
     Pose animated(hal::MonotonicTime now) const noexcept;
     void draw_eye(Layer &layer, Rect region, const Pose &face, bool right) const noexcept;
     void draw_mark(Layer &layer, std::uint64_t elapsed_ms) const noexcept;
+    void draw_battery(Layer &layer) const noexcept;
     void draw_caption(Layer &layer, hal::MonotonicTime now) const noexcept;
     std::uint16_t color() const noexcept;
 
@@ -87,6 +93,8 @@ class Eyes {
     Activity activity_{Activity::neutral};
     Emotion emotion_{Emotion::neutral};
     std::uint8_t jobs_{};
+    Battery battery_{Battery::hidden};
+    std::uint8_t battery_percent_{};
     Text caption_{};
     Text transit_{};
     hal::MonotonicTime activity_since_{};

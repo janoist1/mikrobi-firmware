@@ -1,5 +1,7 @@
 mikrobi_component(NAME board_ports SOURCES board_audio.cpp button_port.cpp panel_display.cpp robot.cpp
-    DEPENDS app_core audio_driver audio_stream board contract diagnostics hal ui_boot wake)
+    settings_part.cpp
+    DEPENDS app_core audio_driver audio_stream board contract diagnostics hal power
+    store ui_boot wake)
 
 if(BUILD_TESTING AND NOT ESP_PLATFORM)
     add_subdirectory("../../tests/FW-067" "${CMAKE_BINARY_DIR}/tests/FW-067")

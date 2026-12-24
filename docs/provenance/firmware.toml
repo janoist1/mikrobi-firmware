@@ -255,7 +255,7 @@ verification_step = "Owner provides original vendor terms and confirms which com
 
 [[component]]
 id = "t25s-board-facts"
-source = "firmware/boards/ai-chatbot-t25s/config.h and README.md (pin numbers, addresses, clocks, panel size and polarity)"
+source = "firmware/boards/ai-chatbot-t25s/config.h and README.md (pin numbers, addresses, clocks, panel size and polarity, battery divider and reference voltage)"
 version = "Values in profiles/boards/t25s.toml, read from stock 1.0.6 by disassembly"
 owner = "Unconfirmed"
 license = "None. Owner decision for facts, without a vendor grant"
@@ -265,7 +265,7 @@ commercial_distribution = "hold"
 notice = "Facts only. No vendor code, table or sequence comes with them. The owner allowed them in the public repository on 2026-12-23."
 disposition = "use"
 replacement = "Measure the values on the board."
-tasks = ["FW-005","FW-070"]
+tasks = ["FW-005","FW-024","FW-070"]
 evidence = ["legacy:firmware/boards/ai-chatbot-t25s/README.md:3-6","legacy:firmware/boards/ai-chatbot-t25s/config.h:1-90"]
 approval = "owner-approved"
 verified = true

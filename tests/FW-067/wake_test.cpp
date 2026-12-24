@@ -94,6 +94,7 @@ TEST_CASE("a wake without a server is forgotten") {
     say(robot, 0);
     robot.run(10);
     CHECK(robot.shared.wake.load() == 0);
+    CHECK(robot.shared.heard.load() == 1); // The screen comes back nevertheless.
     robot.way = 1;
     REQUIRE(robot.online());
     robot.run(1000);

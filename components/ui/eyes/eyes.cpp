@@ -162,6 +162,8 @@ bool Eyes::update(const VisibleState &state, hal::MonotonicTime now) noexcept {
     activity_ = state.activity;
     emotion_ = state.emotion;
     jobs_ = state.jobs;
+    battery_ = state.battery;
+    battery_percent_ = state.battery_percent;
     const auto words = decode_text(state.caption);
     if (!(words == caption_)) {
         caption_ = words;
@@ -307,6 +309,23 @@ void Eyes::draw_mark(Layer &layer, std::uint64_t elapsed) const noexcept {
     }
 }
 
+// An outline with a pole and a filling as long as the charge.
+void Eyes::draw_battery(Layer &layer) const noexcept {
+    const int unit = layout_.text_scale;
+    const auto tint = battery_ == Battery::low        ? amber
+                      : battery_ == Battery::external ? mint
+                                                      : silver;
+    const auto body = centered(layout_.regions[badge], 11 * unit, 6 * unit);
+    const Rect hollow{body.x + unit, body.y + unit, body.width - 2 * unit, body.height - 2 * unit};
+    auto filling = hollow;
+    filling.width = std::max(1, hollow.width * std::min<int>(battery_percent_, 100) / 100);
+    layer.shapes[0] = {Kind::rounded, body, unit, 0, 0, tint};
+    layer.shapes[1] = {Kind::rounded, hollow, 0, 0, 0, 0};
+    layer.shapes[2] = {Kind::rounded, filling, 0, 0, 0, tint};
+    layer.shapes[3] = {
+        Kind::rounded, {body.x + body.width, body.y + 2 * unit, unit, 2 * unit}, 0, 0, 0, tint};
+}
+
 // Two lines per page. Each page stays for its reading time, the last one until it is replaced.
 void Eyes::draw_caption(Layer &layer, hal::MonotonicTime now) const noexcept {
     const auto area = layout_.regions[caption];
@@ -346,6 +365,8 @@ Scene Eyes::scene(hal::MonotonicTime now) const noexcept {
                         area.width / layout_.text_scale);
         place_line(line, area, layout_.text_scale, 0);
         result[badge].shapes[0] = pill(area, amber);
+    } else if (battery_ != Battery::hidden) {
+        draw_battery(result[badge]);
     }
     auto &info = result[transit].lines[0];
     info = fit_line(transit_, regions[transit].width / layout_.text_scale);
