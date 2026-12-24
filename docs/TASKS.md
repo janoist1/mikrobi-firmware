@@ -806,6 +806,8 @@ Adapt start, end and completion cues, local connectivity errors and quiet policy
 
 **Own** `components/tools/registry/`
 
+**Status** Implemented for status and volume, see [evidence](evidence/FW-027.md). Wi-Fi setup and resource leases wait until the build has them.
+
 Register capabilities, deadlines and one-shot results for status, volume, Wi-Fi setup and extension points. Run optional work through resource leases.
 
 - **Accept** Duplicate call executes once. Unknown, stale, unauthorized and late calls fail safely. A stuck job cannot block a turn.
