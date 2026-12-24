@@ -9,10 +9,12 @@ namespace mikrobi::ports {
 // What the robot remembers over a restart, today the volume. For the session task: a write stops
 // both cores for some milliseconds, now and then for the time of one flash erase, so it waits until
 // the robot is silent and hears nobody. Without a readable store the robot just does not remember.
+// Without `keep` it never touches the records, and each start has the first volume.
 class SettingsPart {
   public:
-    SettingsPart(store::Records &records, const hal::MonotonicClock &clock, Shared &shared) noexcept
-        : clock_(clock), shared_(shared), storage_(records, buffer_, clock) {}
+    SettingsPart(store::Records &records, const hal::MonotonicClock &clock, Shared &shared,
+                 bool keep) noexcept
+        : clock_(clock), shared_(shared), storage_(records, buffer_, clock), keep_(keep) {}
 
     void poll() noexcept;
     store::Diagnostics diagnostics() const noexcept { return store_.diagnostics(); }
@@ -30,6 +32,7 @@ class SettingsPart {
     store::RecordBuffer buffer_{};
     store::RecordStorage storage_;
     store::Store store_{storage_, {1}, store::RecordStorage::handle, buffer_};
+    const bool keep_;
     enum class Phase : std::uint8_t { fresh, loading, ready } phase_ = Phase::fresh;
     std::uint8_t seen_ = 0;
     std::uint64_t due_us_ = 0;

@@ -723,6 +723,7 @@
     "ports::the volume outlives a restart and is written once, in silence",
     "ports::who turns the volume before it is read keeps it",
     "ports::a store that is broken or full costs the memory and nothing else",
+    "ports::without a permission to keep settings nothing is read or written",
     "power::the first sample gives a level between empty and full",
     "power::on battery the reference takes the error of the converter out",
     "power::a sample that no cell can give changes nothing",

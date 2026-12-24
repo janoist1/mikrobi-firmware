@@ -5,6 +5,10 @@
 
 namespace mikrobi::net {
 
+// Whether this firmware may write to the settings partition of the earlier one. The owner decides,
+// see docs/evidence/FW-024.md. While it is false, no code that writes is in the image.
+inline constexpr bool keep_settings = false;
+
 // The records of this firmware in a namespace of its own, in the settings partition that it shares
 // with the earlier firmware. Entries of others are never read or changed here, and nothing ever
 // erases the partition.

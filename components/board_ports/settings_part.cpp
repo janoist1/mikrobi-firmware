@@ -18,6 +18,9 @@ void SettingsPart::loaded() noexcept {
 }
 
 void SettingsPart::poll() noexcept {
+    if (!keep_) {
+        return;
+    }
     const auto now = clock_.now().us;
     if (phase_ == Phase::fresh) {
         phase_ = Phase::loading;

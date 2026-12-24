@@ -343,7 +343,7 @@ TEST_CASE("the volume outlives a restart and is written once, in silence") {
     auto &records = memory.records;
     {
         ports::Shared shared;
-        ports::SettingsPart part(records, memory.clock, shared);
+        ports::SettingsPart part(records, memory.clock, shared, true);
         memory.run(part, 10'000);
         CHECK(shared.volume == ports::Shared::first_volume);
         CHECK(records.writes == 0); // The defaults are no reason to write.
@@ -360,7 +360,7 @@ TEST_CASE("the volume outlives a restart and is written once, in silence") {
         CHECK(records.writes == 1);
     }
     ports::Shared shared;
-    ports::SettingsPart part(records, memory.clock, shared);
+    ports::SettingsPart part(records, memory.clock, shared, true);
     memory.run(part, 10'000);
     CHECK(shared.volume == 70);
     CHECK(records.writes == 1);
@@ -371,7 +371,7 @@ TEST_CASE("who turns the volume before it is read keeps it") {
     auto &records = memory.records;
     for (const std::uint8_t volume : {std::uint8_t{80}, std::uint8_t{30}}) {
         ports::Shared shared;
-        ports::SettingsPart part(records, memory.clock, shared);
+        ports::SettingsPart part(records, memory.clock, shared, true);
         shared.volume = volume;
         memory.run(part, 10'000);
         CHECK(shared.volume == volume);
@@ -387,11 +387,34 @@ TEST_CASE("a store that is broken or full costs the memory and nothing else") {
         records.broken = broken ? hal::Status::io_error : hal::Status::ok;
         records.full = true;
         ports::Shared shared;
-        ports::SettingsPart part(records, memory.clock, shared);
+        ports::SettingsPart part(records, memory.clock, shared, true);
         shared.volume = 90;
         memory.run(part, 15 * minute);
         CHECK(shared.volume == 90);
         CHECK(records.writes == (broken ? 0 : 2)); // Again after ten minutes.
         CHECK(records.reads <= 2);
     }
+}
+
+TEST_CASE("without a permission to keep settings nothing is read or written") {
+    Memory memory;
+    auto &records = memory.records;
+    const auto start = [&](bool keep, std::uint8_t turned) {
+        const auto reads = records.reads;
+        ports::Shared shared;
+        ports::SettingsPart part(records, memory.clock, shared, keep);
+        memory.run(part, 10'000);
+        const std::uint8_t first = shared.volume;
+        shared.volume = turned;
+        memory.run(part, 15 * minute);
+        CHECK((records.reads != reads) == keep);
+        CHECK(shared.volume == turned); // It works until the next start.
+        return first;
+    };
+    start(true, 70);
+    REQUIRE(records.writes == 1);
+    CHECK(start(false, 90) == ports::Shared::first_volume);
+    CHECK(start(false, 90) == ports::Shared::first_volume);
+    CHECK(records.writes == 1);
+    CHECK(start(true, 70) == 70);
 }

@@ -26,7 +26,7 @@ struct Key {
     std::array<char, NVS_KEY_NAME_MAX_SIZE> text{};
 };
 
-Status status_of(esp_err_t error) noexcept {
+[[maybe_unused]] Status status_of(esp_err_t error) noexcept {
     switch (error) {
     case ESP_OK:
         return Status::ok;
@@ -37,7 +37,8 @@ Status status_of(esp_err_t error) noexcept {
     }
 }
 
-esp_err_t put(const char *key, const std::uint8_t *input, std::size_t size) noexcept {
+[[maybe_unused]] esp_err_t put(const char *key, const std::uint8_t *input,
+                               std::size_t size) noexcept {
     nvs_handle_t handle{};
     auto error = nvs_open(name_space, NVS_READWRITE, &handle);
     if (error != ESP_OK) {
@@ -59,24 +60,29 @@ Status NvsRecords::read(hal::RecordKey key, std::uint8_t *output, std::size_t ca
 }
 
 Status NvsRecords::write(hal::RecordKey key, const std::uint8_t *input, std::size_t size) noexcept {
-    {
-        const NvsText store(name_space);
-        const auto opened = store.opened();
-        if (opened != Status::ok && opened != Status::not_found) {
-            return opened;
+    if constexpr (keep_settings) {
+        {
+            const NvsText store(name_space);
+            const auto opened = store.opened();
+            if (opened != Status::ok && opened != Status::not_found) {
+                return opened;
+            }
+            const auto room = store.free_entries();
+            ESP_LOGI(tag, "%u entries free", static_cast<unsigned>(room));
+            if (room < spare_entries) {
+                return Status::no_space;
+            }
         }
-        const auto room = store.free_entries();
-        ESP_LOGI(tag, "%u entries free", static_cast<unsigned>(room));
-        if (room < spare_entries) {
-            return Status::no_space;
+        auto error = nvs_flash_init(); // Never followed by an erase, whatever it says.
+        if (error == ESP_OK) {
+            error = put(Key(key).text.data(), input, size);
+            nvs_flash_deinit();
         }
+        return status_of(error);
+    } else {
+        static_cast<void>(key), static_cast<void>(input), static_cast<void>(size);
+        return Status::unsupported;
     }
-    auto error = nvs_flash_init(); // Never followed by an erase, whatever it says.
-    if (error == ESP_OK) {
-        error = put(Key(key).text.data(), input, size);
-        nvs_flash_deinit();
-    }
-    return status_of(error);
 }
 
 } // namespace mikrobi::net

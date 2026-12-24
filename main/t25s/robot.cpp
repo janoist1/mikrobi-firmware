@@ -217,7 +217,11 @@ void run_session(void *) {
                                           slot(pool, 0), slot(pool, 1), &robot.recorder},
                                          link_config(usable), fill_random, robot.shared);
     static net::NvsRecords records; // After `start`, which reads the networks from the same store.
-    static ports::SettingsPart settings{records, robot.clock, robot.shared};
+    static ports::SettingsPart settings{records, robot.clock, robot.shared, net::keep_settings};
+    if constexpr (!net::keep_settings) {
+        ESP_LOGW(tag, "settings are not kept, the volume starts at %u %%",
+                 static_cast<unsigned>(ports::Shared::first_volume));
+    }
     const auto poll = [&] {
         home.poll();
         settings.poll();
