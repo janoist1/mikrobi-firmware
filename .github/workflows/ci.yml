@@ -5,6 +5,10 @@ on:
     branches: [main, 'gate/**']
   pull_request:
   merge_group:
+  # The whole matrix, see "Lighter rules until the switch" in docs/QUALITY.md.
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,9 +19,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04]
+        os: ${{ fromJSON(contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && '["macos-15", "ubuntu-24.04"]' || '["ubuntu-24.04"]') }}
         # Every job runs all common gates plus one preset. Together they are tools/ci.sh.
-        preset: [host-debug, host-release, host-tsan]
+        preset: ${{ fromJSON(contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && '["host-debug", "host-release", "host-tsan"]' || '["host-debug", "host-tsan"]') }}
     timeout-minutes: 30
     runs-on: ${{ matrix.os }}
     steps:
