@@ -12,6 +12,6 @@ idf_build_set_property(MINIMAL_BUILD ON)
 
 # The version of the firmware, only here. The app descriptor, the boot log and the hello take it from
 # this line. The manifest names the commit.
-set(PROJECT_VER 1.0.0-alpha.5)
+set(PROJECT_VER 1.0.0-alpha.6)
 project(mikrobi_firmware)
 add_subdirectory(tools/build)
