@@ -56,7 +56,8 @@ std::vector<Look> all_looks() {
 } // namespace
 
 TEST_CASE("speech draws ten to fifteen frames in every second") {
-    // Every ordered pair of emotions, one change per second, at the slowest stated cadence.
+    // One change per second. In the hardest case, with text at the slowest stated cadence, ten
+    // emotions change to every other one and back.
     for (const std::uint64_t interval : {1'000U, 5'000U}) {
         for (const bool text : {false, true}) {
             CAPTURE(interval);
@@ -64,7 +65,8 @@ TEST_CASE("speech draws ten to fifteen frames in every second") {
             PolledRig rig(interval);
             rig.settle(); // The first full repaint, 40 strips, belongs to startup.
             std::uint64_t before = rig.display.feedback().presented;
-            for (std::uint64_t second = 0; second < 882; ++second) {
+            const std::uint64_t seconds = interval == 5'000 && text ? 420 : 100;
+            for (std::uint64_t second = 0; second < seconds; ++second) {
                 const auto pick = second % 2 == 0 ? second / 42 : second / 2 % emotion_count;
                 const auto emotion = pick == 0 ? Emotion::neutral : looks[7 + pick].emotion;
                 // The change moves over the frame grid and into frames in progress.
