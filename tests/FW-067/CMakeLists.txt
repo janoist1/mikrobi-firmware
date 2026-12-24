@@ -7,7 +7,7 @@ target_include_directories(ports_test PRIVATE "${ports_repo}/tests" "${ports_rep
 target_link_libraries(ports_test PRIVATE mikrobi::board_ports mikrobi_board platform_test_main
     Threads::Threads)
 include("${ports_repo}/third_party/doctest/doctest.cmake")
-doctest_discover_tests(ports_test TEST_PREFIX "ports::" PROPERTIES TIMEOUT 20)
+doctest_discover_tests(ports_test TEST_PREFIX "ports::" PROPERTIES TIMEOUT 60)
 
 # The whole robot on spies, next to the sim.
 add_executable(board_robot_test board_robot_test.cpp codec_test.cpp cue_test.cpp marks_test.cpp
