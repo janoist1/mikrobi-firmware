@@ -34,7 +34,7 @@ State Startup::start(board::Painter first_picture) noexcept {
     // Before anything that could have been the reason. If the bootloader does not return to the old
     // release, this ends the loop of every crash that `failed` can tell.
     reset_ = machine_.reset_reason();
-    if (failed(reset_)) {
+    if (failed(reset_) && !machine_.another_image_failed()) {
         outputs_off();
         return State::held;
     }

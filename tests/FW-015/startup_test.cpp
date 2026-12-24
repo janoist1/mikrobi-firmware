@@ -21,6 +21,7 @@ struct FakeMachine final : startup::Machine {
         call("ask");
         return reset;
     }
+    bool another_image_failed() noexcept override { return fallback; }
     diag::Recorder &start_diagnostics() noexcept override {
         call("diagnostics");
         return recorder;
@@ -46,6 +47,7 @@ struct FakeMachine final : startup::Machine {
 
     Spy &spy;
     startup::Reset reset = startup::Reset::power_on;
+    bool fallback = false;
     bool starts = true, stops = true;
     startup::Vitals now;
     std::uint64_t robot_at = 0;
@@ -182,6 +184,14 @@ TEST_CASE("after a failed run nothing starts and everything is dark") {
     CHECK(rig.run() == State::held);
     CHECK(rig.spy.log == Log{"ask", "light 0", "rail off"});
     CHECK_FALSE(rig.start.poll());
+}
+
+TEST_CASE("the image before a failed one starts normally") {
+    Rig rig;
+    rig.machine.reset = startup::Reset::panic;
+    rig.machine.fallback = true;
+    CHECK(rig.run() == State::running);
+    CHECK(rig.order() == Log{"ask"} + board_up + Log{"diagnostics", "robot"});
 }
 
 TEST_CASE("a robot that does not start leaves an error face") {

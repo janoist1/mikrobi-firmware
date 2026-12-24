@@ -45,6 +45,9 @@ class Machine {
     virtual ~Machine() = default;
 
     virtual Reset reset_reason() noexcept = 0;
+    // Asked only after a reset that `failed` names. True: another image ended the previous run, and
+    // the bootloader has just returned to this one. See update::judge.
+    virtual bool another_image_failed() noexcept { return false; }
     // Once. The recorder lives as long as the program.
     virtual diag::Recorder &start_diagnostics() noexcept = 0;
     // Takes the memory, then starts the tasks. The radio starts in here and nowhere else.

@@ -60,6 +60,10 @@ components/ui/eyes/eyes.cpp
 components/ui/eyes/eyes_display.cpp
 components/ui/eyes/scene.cpp
 components/ui/eyes/text.cpp
+components/update/health/boot.cpp
+components/update/health/hand_back.cpp
+components/update/health/journal.cpp
+components/update/health/trial.cpp
 components/wake/detector.cpp
 components/wake/queue.cpp
 components/wire/codec.cpp
