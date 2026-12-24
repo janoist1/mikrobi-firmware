@@ -73,45 +73,57 @@ TEST_CASE("a token that is refused in the middle of a reply is tried again later
     CHECK(robot.network.connects == 3);
 }
 
-TEST_CASE("every refusal of the server or of its certificate keeps the slow pace") {
+// Each pause of five minutes costs a sanitizer about 15 s, and a test has 60 s.
+void refuses_again(BoardRobot &robot, const char *status, bool trusted) {
+    const auto before = robot.network.connects;
+    robot.server.plan.refusal = status;
+    robot.network.untrusted = !trusted;
+    robot.rest(pause_ms - 1000);
+    CHECK(robot.network.connects == before);
+    robot.run(1500);
+    CHECK(robot.network.connects == before + 1);
+    CHECK(robot.talk->link().denied());
+}
+
+TEST_CASE("every refusal of the server keeps the slow pace") {
     BoardRobot robot{refusing("404 Not Found")};
     REQUIRE(refused(robot));
-    int attempts = 1;
-    const auto next = [&](const char *status, bool trusted) {
-        CAPTURE(attempts);
-        robot.server.plan.refusal = status;
-        robot.network.untrusted = !trusted;
-        robot.rest(pause_ms - 1000);
-        CHECK(robot.network.connects == attempts);
-        robot.run(1500);
-        CHECK(robot.network.connects == ++attempts);
-        CHECK(robot.talk->link().denied());
-    };
-    next("409 Conflict", true);
-    next("401 Unauthorized", false);
-    next("404 Not Found", true);
+    refuses_again(robot, "409 Conflict", true);
     robot.server.plan.greeting = Greeting::accept;
     robot.rest(pause_ms - 1000);
     REQUIRE(robot.online());
-    CHECK(robot.network.connects == attempts + 1);
+    CHECK(robot.network.connects == 3);
 }
 
-TEST_CASE("a session that the server closes for policy waits for a new way, also after a refusal") {
-    for (const bool before : {false, true}) {
-        CAPTURE(before);
-        BoardRobot robot{refusing()};
-        robot.server.plan.greeting = before ? Greeting::no_upgrade : Greeting::policy;
-        REQUIRE(refused(robot));
-        if (before) {
-            robot.server.plan.greeting = Greeting::policy;
-            robot.rest(pause_ms + 1000);
-        }
-        const auto connects = robot.network.connects;
-        CHECK(connects == (before ? 2 : 1));
-        robot.rest(pause_ms + 1000);
-        CHECK(robot.network.connects == connects); // Another client may have taken over.
-        CHECK(robot.talk->link().denied());
-    }
+TEST_CASE("a certificate that is refused keeps the slow pace") {
+    BoardRobot robot{refusing("404 Not Found")};
+    REQUIRE(refused(robot));
+    refuses_again(robot, "401 Unauthorized", false);
+    refuses_again(robot, "404 Not Found", true);
+}
+
+void waits_for_a_new_way(BoardRobot &robot) {
+    const auto connects = robot.network.connects;
+    robot.rest(pause_ms + 1000);
+    CHECK(robot.network.connects == connects); // Another client may have taken over.
+    CHECK(robot.talk->link().denied());
+}
+
+TEST_CASE("a session that the server closes for policy waits for a new way") {
+    BoardRobot robot{refusing()};
+    robot.server.plan.greeting = Greeting::policy;
+    REQUIRE(refused(robot));
+    CHECK(robot.network.connects == 1);
+    waits_for_a_new_way(robot);
+}
+
+TEST_CASE("a session closed for policy waits for a new way also after a refusal") {
+    BoardRobot robot{refusing()};
+    REQUIRE(refused(robot));
+    robot.server.plan.greeting = Greeting::policy;
+    robot.rest(pause_ms + 1000);
+    CHECK(robot.network.connects == 2);
+    waits_for_a_new_way(robot);
 }
 
 TEST_CASE("a server that is gone at the next attempt is no longer one that refuses") {
