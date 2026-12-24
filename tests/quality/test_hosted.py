@@ -17,15 +17,23 @@ class HostedTest(unittest.TestCase):
         text = (ROOT / ".github/workflows/ci.yml").read_text()
         workflow = yaml.safe_load(text)
         self.assertEqual(workflow[True], {"push": {"branches": ["main", "gate/**"]},
-                                          "pull_request": None, "merge_group": None})
+                                          "pull_request": None, "merge_group": None,
+                                          "schedule": [{"cron": "17 1 * * *"}],
+                                          "workflow_dispatch": None})
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertNotIn("secrets", text)
         self.assertEqual(list(workflow["jobs"]), ["host"])
         host = workflow["jobs"]["host"]
         presets = sorted(p["name"] for p in json.loads(
             (ROOT / "host/CMakePresets.json").read_text())["configurePresets"] if not p.get("hidden"))
+
+        # Every night and on request the whole matrix, for a change the two jobs that find most.
+        def nightly(whole, change):
+            return ("${{ fromJSON(contains(fromJSON('[\"schedule\", \"workflow_dispatch\"]'), github.event_name)"
+                    f" && '{json.dumps(whole)}' || '{json.dumps(change)}') }}}}")
         self.assertEqual(host["strategy"], {"fail-fast": False, "matrix": {
-            "os": ["macos-15", "ubuntu-24.04"], "preset": presets}})
+            "os": nightly(["macos-15", "ubuntu-24.04"], ["ubuntu-24.04"]),
+            "preset": nightly(presets, ["host-debug", "host-tsan"])}})
         self.assertFalse({"if", "continue-on-error", "permissions"} & set(host))
         gates = [s for s in host["steps"] if s.get("name") == "Run repository gates"]
         self.assertEqual(gates, [{"name": "Run repository gates",
