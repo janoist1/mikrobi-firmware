@@ -27,6 +27,7 @@ struct DeskFace final : app::Face {
         eyes.show(expression, caption);
     }
     void sound(std::uint8_t loudness) noexcept override { eyes.sound(loudness); }
+    void dress(const ui::Style &style) noexcept override { eyes.dress(style); }
     void poll() noexcept override { eyes.poll(); }
     bool close() noexcept override { return eyes.close(); }
 

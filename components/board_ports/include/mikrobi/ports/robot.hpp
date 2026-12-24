@@ -46,8 +46,17 @@ struct Shared {
     std::atomic<std::uint32_t> asked{0};
     std::atomic<std::uint32_t> obeyed{0};
     // How well the robot hears. The audio task takes the speech gain and the hold, the wake task
-    // the rest, both only while nobody talks. That task also brings the values of its models.
-    static constexpr tools::Values first_tuning{300, 200, 0, 0, 0};
+    // the rest, both only while nobody talks. That task also brings the values of its models. The
+    // front takes the look of the face at any time.
+    static constexpr ui::Style first_style{};
+    static constexpr tools::Values first_tuning{300,
+                                                200,
+                                                0,
+                                                0,
+                                                0,
+                                                app::number(first_style.eyes),
+                                                app::number(first_style.mouth),
+                                                app::number(first_style.colors)};
     tools::Tuning tuning{first_tuning};
     // The battery in percent, plus `external` with the cable, or `unmeasured`.
     static constexpr std::uint8_t external = 128;

@@ -21,21 +21,26 @@ Robot::Robot(const Parts &parts, Config config, Link::Random random)
     device_.now.battery = config_.battery;
     device_.hearing.offer(tools::Knob::speech_gain, 100);
     device_.hearing.offer(tools::Knob::hold, static_cast<std::uint16_t>(config_.tail_ms));
+    constexpr ui::Style style{};
+    device_.hearing.offer(tools::Knob::eyes, number(style.eyes));
+    device_.hearing.offer(tools::Knob::mouth, number(style.mouth));
+    device_.hearing.offer(tools::Knob::colors, number(style.colors));
 }
 
 std::uint64_t Robot::next_due() const noexcept {
     return std::min(link_.next_due(), next_audio_us_);
 }
 
-// As the audio task of the board.
+// As the audio task and the front of the board.
 void Robot::tune() noexcept {
     using tools::Knob;
     auto &tuning = device_.hearing;
+    dress(face_, tuning);
     const auto phase = link_.state().phase;
     device_.talks = link_.online() && phase != Phase::idle && phase != Phase::waiting;
     const auto gain = tuning.wanted(Knob::speech_gain);
     const auto hold = tuning.wanted(Knob::hold);
-    if (!device_.talks && !tuning.settled() &&
+    if (!device_.talks && !(tuning.settled(Knob::speech_gain) && tuning.settled(Knob::hold)) &&
         media_.tune(static_cast<std::uint16_t>(gain * 256U / 100U), {hold * 16U})) {
         tuning.took(Knob::speech_gain, gain);
         tuning.took(Knob::hold, hold);

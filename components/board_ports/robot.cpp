@@ -245,7 +245,7 @@ void AudioPart::tune() noexcept {
     auto &tuning = shared_.tuning;
     const auto gain = tuning.wanted(Knob::speech_gain);
     const auto hold = tuning.wanted(Knob::hold);
-    if ((gain == tuning.applied(Knob::speech_gain) && hold == tuning.applied(Knob::hold)) ||
+    if ((tuning.settled(Knob::speech_gain) && tuning.settled(Knob::hold)) ||
         busy(shared_.expression.load(std::memory_order_relaxed)) ||
         !voice_.tune(static_cast<std::uint16_t>(gain * 256U / 100U), {hold * 16U})) {
         return;
@@ -320,7 +320,10 @@ WakePart::WakePart(wake::Engine &engine, const wake::Rules &rules, wake::Queue &
 
 void WakePart::tune() noexcept {
     auto &tuning = shared_.tuning;
-    if (tuning.settled() || busy(shared_.expression.load(std::memory_order_relaxed))) {
+    using tools::Knob;
+    if ((tuning.settled(Knob::wake_gain) && tuning.settled(Knob::wake_a) &&
+         tuning.settled(Knob::wake_b)) ||
+        busy(shared_.expression.load(std::memory_order_relaxed))) {
         return;
     }
     const auto loud = tuning.wanted(tools::Knob::wake_gain);
@@ -561,6 +564,7 @@ void FrontPart::poll() noexcept {
         shown_ = next;
         show(next);
     }
+    app::dress(face_, shared_.tuning);
     face_.sound(shared_.loudness.load(std::memory_order_relaxed));
     face_.poll();
 }
