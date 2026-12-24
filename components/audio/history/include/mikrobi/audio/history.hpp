@@ -31,8 +31,10 @@ struct Read {
 // including cues. Only a successful opening signals visual feedback. No audio cue.
 class History {
   public:
-    using Ring = std::array<std::int16_t, 8000>;
-    static_assert(sizeof(Ring) == 16000);
+    static constexpr std::size_t reach = 8000;       // An opening goes back at most 500 ms.
+    static constexpr std::size_t live_limit = 32000; // The writer may be 2 s behind the opening.
+    using Ring = std::array<std::int16_t, reach + live_limit>;
+    static_assert(sizeof(Ring) == 80000);
 
     explicit History(hal::SampleDuration acoustic_tail) noexcept : tail_(acoustic_tail) {}
     History(const History &) = delete;
@@ -59,7 +61,7 @@ class History {
 
     // Reserve downstream space first. Copy and consume up to one tick, prefix then
     // live. Only [0, count) is written. A stalled reader losing even one unread
-    // sample or exceeding 200 ms of live backlog gets retry_capture until fenced.
+    // sample or exceeding live_limit gets retry_capture until fenced.
     Read read(hal::Generation id, SpeechBlock &out) noexcept;
 
     // Close or cancel through this generation synchronously. Discard old eligibility

@@ -9,8 +9,8 @@ namespace mikrobi::session {
 // this decision. It reads the state of Turn, never changes it and holds no clock.
 class Limits {
   public:
-    // Finish the upload with `limit` once this much was sent. The rest of the 30 s covers the
-    // 200 ms that may still wait in the capture history.
+    // Finish the upload with `limit` once this much was sent. The voice path then takes from the
+    // capture history only what still fits in the 30 s.
     static constexpr Count capture_samples = 16'000 * 30 - 16'000 / 2;
     static constexpr Clock capture_us = 30'000'000; // A microphone that delivers nothing.
     static constexpr Clock reply_us = 30'000'000;

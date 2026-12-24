@@ -19,7 +19,8 @@ constexpr std::uint64_t capture_lag = 2U * audio::capture_frames;
 constexpr unsigned block_frames(dsp::Source source) noexcept {
     return source == dsp::Source::capture24 ? audio::playback_frames : audio::capture_frames;
 }
-constexpr std::uint64_t history_reach = 8000; // PROTOCOL.md: at most 500 ms before the opener.
+constexpr std::uint64_t history_reach = audio::History::reach; // PROTOCOL.md: at most 500 ms.
+constexpr std::uint64_t stream_samples = 16'000 * 30 - 4'800;  // PROTOCOL.md: 30 s, with reserve.
 } // namespace
 
 VoicePath::VoicePath(const hal::MonotonicClock &clock, Sound &sound, hal::SampleDuration tail,
@@ -296,7 +297,10 @@ CaptureStatus VoicePath::encode(Upload &out) noexcept {
 
 void VoicePath::finish() noexcept {
     if (uploading_ && !end_) {
-        end_ = front_.next().value;
+        // What still waits may be longer than what the stream may still take.
+        const auto taken = samples_ + filled_;
+        const auto room = stream_samples - std::min<std::uint64_t>(taken, stream_samples);
+        end_ = std::min(front_.next().value, position_ + room);
         MIKROBI_ENSURE(*end_ >= position_);
     }
 }
