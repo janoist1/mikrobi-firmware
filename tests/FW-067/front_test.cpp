@@ -24,8 +24,10 @@ TEST_CASE("the front shows what the session wants and counts the taps") {
     CHECK(front.house.memory != asleep);
     CHECK(front.house.transfers.size() - transfers <= 24);
 
-    front.press(60);
+    const auto down = static_cast<std::uint32_t>(front.house.time / 1000);
+    front.press(500);
     CHECK(front.shared.presses == 1);
+    CHECK(front.shared.pressed_ms - down <= 20); // After the debouncing.
     front.press(60);
     CHECK(front.shared.presses == 2);
 

@@ -154,7 +154,25 @@ struct BoardRobot final : app::Bells {
     bool online() {
         return until([this] { return talk->link().online(); });
     }
-    void press() { ++shared.presses; }
+    // A tap that went down so long ago and comes up now.
+    void press(std::uint32_t held_ms = 0) {
+        shared.pressed_ms = static_cast<std::uint32_t>(clock.now().us / 1000) - held_ms;
+        ++shared.presses;
+    }
+    // Until the hit of a wake phrase, and not longer.
+    void say(unsigned model = 0) {
+        const auto before = hits.size();
+        engine.says.at(model) = 1;
+        REQUIRE(until([this, before] { return hits.size() != before; }, 1000));
+        engine.says = {};
+    }
+    // Of the latest event with this name, or -1.
+    std::int64_t value_of(const std::string &name) const {
+        const auto at =
+            std::find_if(log.events.rbegin(), log.events.rend(),
+                         [&name](const app::Event &event) { return event.name == name; });
+        return at == log.events.rend() ? -1 : at->value;
+    }
     ports::Vitals vitals() const { return ports::vitals(shared, remote, clock.now()); }
     std::size_t noted(const std::string &name) const {
         return static_cast<std::size_t>(

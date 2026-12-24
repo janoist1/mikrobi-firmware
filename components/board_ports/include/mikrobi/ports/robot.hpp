@@ -29,8 +29,9 @@ namespace mikrobi::ports {
 struct Shared {
     std::atomic<app::Expression> expression{app::Expression::sleeping};
     std::atomic<cues::Notice> notice{cues::Notice::none};
-    std::atomic<std::uint32_t> presses{0}; // Taps since the start.
-    std::atomic<std::uint32_t> heard{0};   // Wake phrases since the start, also refused ones.
+    std::atomic<std::uint32_t> presses{0};    // Taps since the start.
+    std::atomic<std::uint32_t> pressed_ms{0}; // When the latest one went down. It may wrap.
+    std::atomic<std::uint32_t> heard{0};      // Wake phrases since the start, also refused ones.
     static constexpr std::uint8_t first_volume{store::Settings{}.volume_percent};
     std::atomic<std::uint8_t> volume{first_volume}; // In percent.
     // The latest wake that the session has not taken: twice the block that ended it, plus the
@@ -101,7 +102,7 @@ class Conversation {
     void watch_sound(Shared::Sound sound) noexcept;
     void take_wake(std::uint32_t wake) noexcept;
     cues::Way reach(std::uint32_t way, bool wifi) const noexcept;
-    void tell(cues::Way way, bool attempt) noexcept;
+    void tell(cues::Way way, cues::By attempt) noexcept;
 
     const hal::MonotonicClock &clock_;
     app::Voice &voice_;
@@ -248,6 +249,7 @@ class FrontPart {
     power::Light light_ = power::Light::on;
     std::optional<View> shown_{};
     std::optional<std::uint8_t> applied_{}; // The volume in the codec that runs.
+    std::uint32_t pressed_ms_ = 0;          // The button, for the last time.
     bool reading_ = false;
     bool warned_ = false; // Once for each time that the battery gets low.
     std::uint32_t heard_ = 0;

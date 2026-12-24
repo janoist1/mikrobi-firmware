@@ -67,8 +67,10 @@ class Link final : private wss::Session, private session::Speaker {
     // Like the intents below: false if it had no effect.
     bool drop() noexcept;
 
-    // The talk button. Opens a turn, ends the capture or interrupts the reply.
-    bool talk() noexcept;
+    // The talk button. Opens a turn, ends the capture or interrupts the reply. It acts when it
+    // comes up, but the speech of a new turn starts when it went down, `held_ms` ago. Who presses
+    // it soon after a wake phrase was only not sure that the robot listens, so the capture goes on.
+    bool talk(std::uint32_t held_ms = 0) noexcept;
     bool finish() noexcept;
     bool cancel() noexcept;
     // The microphone or the speaker is gone, so whatever turn there is ends.
@@ -85,6 +87,8 @@ class Link final : private wss::Session, private session::Speaker {
     const session::State &state() const noexcept { return turn_.state(); }
     // The latest start came from the advice of the server and not from the user.
     bool resuming() const noexcept { return resuming_; }
+    // It came from a detector, which may be wrong, and nobody has pressed the button since.
+    bool doubtful() const noexcept { return doubtful_; }
     std::uint64_t next_due() const noexcept;
 
     struct Counts {
@@ -104,6 +108,8 @@ class Link final : private wss::Session, private session::Speaker {
     const wss::Counts &transport() const noexcept { return client_.counts(); }
 
   private:
+    static constexpr std::uint64_t unsure_us = 1'500'000; // After a wake phrase.
+    static constexpr std::uint64_t mark_reach = 8000;     // PROTOCOL.md: 500 ms before the opener.
     static constexpr unsigned control_slots = 2; // Of the client, besides the frame being sent.
     struct Message {
         wss::Kind kind{};
@@ -176,6 +182,7 @@ class Link final : private wss::Session, private session::Speaker {
     void lose(std::uint64_t detected_us) noexcept;
     void settle_abort() noexcept;
     bool offer(const Wish &wish) noexcept;
+    bool confirms(std::uint64_t held_us) const noexcept;
     void offer_wanted() noexcept;
     void playback() noexcept;
     void open_capture() noexcept;
@@ -216,6 +223,8 @@ class Link final : private wss::Session, private session::Speaker {
     std::optional<Wish> wanted_; // A start that waits for the last turn to settle.
     bool detected_ = false;      // Of the wake that is being sent.
     bool resuming_ = false;      // The latest start came from advice, not from the user.
+    bool doubtful_ = false;      // Or from a detector alone, at this time.
+    std::uint64_t phrase_us_ = 0;
     std::deque<Message> outbox_;
     session::Tag cancel_tag_, cancelled_tag_;
     bool blocked_ = false;

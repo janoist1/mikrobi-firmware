@@ -2,6 +2,7 @@ components/app/eyes_face.cpp
 components/app/line.cpp
 components/app/link.cpp
 components/app/link_actions.cpp
+components/app/link_intents.cpp
 components/app/mood.cpp
 components/app/remote_voice.cpp
 components/app/voice_path.cpp

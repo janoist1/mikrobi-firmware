@@ -24,6 +24,7 @@ struct TurnPlan {
     bool bad_endpoint = false; // Claim packets that were never sent.
     bool stalls = false;       // Never reply.
     bool floods = false;       // Send the reply without any pacing.
+    bool timeout = false;      // Its endpoint says that nobody spoke.
     std::string outcome{};     // End the turn with this outcome instead of a reply.
 };
 

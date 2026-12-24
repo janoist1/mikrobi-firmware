@@ -4,20 +4,6 @@ namespace {
 using namespace mikrobi;
 using namespace mikrobi::test;
 using session::Phase;
-
-std::int64_t value(const BoardRobot &robot, const std::string &name) {
-    const auto &events = robot.log.events;
-    const auto at = std::find_if(events.begin(), events.end(),
-                                 [&name](const app::Event &event) { return event.name == name; });
-    return at == events.end() ? -1 : at->value;
-}
-
-// Until the hit, and not longer.
-void say(BoardRobot &robot, unsigned model) {
-    robot.engine.says.at(model) = 1;
-    REQUIRE(robot.until([&robot] { return !robot.hits.empty(); }, 1000));
-    robot.engine.says = {};
-}
 } // namespace
 
 TEST_CASE("a wake phrase starts a whole turn without the button") {
@@ -26,7 +12,7 @@ TEST_CASE("a wake phrase starts a whole turn without the button") {
         BoardRobot robot;
         REQUIRE(robot.online());
         robot.run(700);
-        say(robot, model);
+        robot.say(model);
         REQUIRE(robot.reaches(Phase::playing));
         REQUIRE(robot.reaches(Phase::idle));
         CHECK(robot.server.violations.empty());
@@ -46,9 +32,9 @@ TEST_CASE("the upload of a wake goes back 400 ms and never past what the protoco
     BoardRobot robot;
     REQUIRE(robot.online());
     robot.run(700);
-    say(robot, 0);
+    robot.say(0);
     REQUIRE(robot.reaches(Phase::capture));
-    const auto before = value(robot, "listen_open");
+    const auto before = robot.value_of("listen_open");
     CHECK(before >= 16 * 400);
     CHECK(before <= 16 * 500);
 }
@@ -91,7 +77,7 @@ TEST_CASE("a wake without a server is forgotten") {
     BoardRobot robot;
     robot.way = 0;
     robot.run(700);
-    say(robot, 0);
+    robot.say(0);
     robot.run(10);
     CHECK(robot.shared.wake.load() == 0);
     CHECK(robot.shared.heard.load() == 1); // The screen comes back nevertheless.
@@ -109,7 +95,7 @@ TEST_CASE("a session that trails the capture still finds the beginning") {
     const auto ahead = static_cast<std::uint32_t>(robot.remote.heard() / 160) + 3;
     robot.shared.wake = ahead * 2;
     REQUIRE(robot.reaches(Phase::capture));
-    const auto before = value(robot, "listen_open");
+    const auto before = robot.value_of("listen_open");
     CHECK(before >= 16 * 400);
     CHECK(before <= 16 * 500);
 }
@@ -125,4 +111,45 @@ TEST_CASE("a wake task that hangs costs blocks and disturbs nobody") {
     REQUIRE(robot.reaches(Phase::playing));
     REQUIRE(robot.reaches(Phase::idle));
     CHECK(robot.remote.timeouts() == 0);
+}
+
+TEST_CASE("a tap soon after a wake phrase does not end the question that begins") {
+    Plan plan;
+    TurnPlan turn;
+    turn.endpoint_after = 0;
+    plan.turns = {turn};
+    for (const std::uint64_t later : {0U, 300U, 1400U}) {
+        CAPTURE(later);
+        BoardRobot robot{plan};
+        REQUIRE(robot.online());
+        robot.run(700);
+        robot.say();
+        robot.run(later);
+        robot.press();
+        robot.run(300);
+        CHECK(robot.talk->link().state().phase == Phase::capture);
+        CHECK(robot.talk->link().counts().questions == 0);
+        CHECK(robot.talk->link().counts().uploads == 1);
+        robot.press(); // The next one does.
+        REQUIRE(robot.reaches(Phase::playing));
+        CHECK(robot.talk->link().counts().questions == 1);
+        CHECK(robot.server.violations.empty());
+    }
+    BoardRobot robot{plan};
+    REQUIRE(robot.online());
+    robot.run(700);
+    robot.say();
+    robot.run(1700);
+    robot.press(400); // Down in time, up too late.
+    robot.run(100);
+    CHECK(robot.talk->link().counts().questions == 0);
+
+    BoardRobot late{plan};
+    REQUIRE(late.online());
+    late.run(700);
+    late.say();
+    late.run(1700);
+    late.press();
+    late.run(100);
+    CHECK(late.talk->link().counts().questions == 1);
 }

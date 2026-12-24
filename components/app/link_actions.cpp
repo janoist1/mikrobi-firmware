@@ -6,7 +6,7 @@
 
 #include "mikrobi/contract/contract.hpp"
 
-// The other half of Link: what the turn owner decided, and the writer that carries it out.
+// Another part of Link: what the turn owner decided, and the writer that carries it out.
 
 namespace mikrobi::app {
 using session::Effect;
@@ -85,6 +85,7 @@ Result Link::step(const session::Input &input, std::uint64_t detected_us,
         advice_.reset();
         begin_marks(diag::Origin::resume);
         voice_.arm_resume();
+        doubtful_ = false;
         resuming_ =
             step(session::Start{advice, session::Origin::resume}, detected_us) == Result::accept;
     }

@@ -91,14 +91,15 @@ cues::Way Conversation::reach(std::uint32_t way, bool wifi) const noexcept {
 }
 
 // After the pass of the link, so that the cue comes behind what the link did to the voice.
-void Conversation::tell(cues::Way way, bool attempt) noexcept {
+void Conversation::tell(cues::Way way, cues::By attempt) noexcept {
+    using cues::By;
     using session::Phase;
     const auto &counts = link_.counts();
     const auto phase = link_.state().phase;
     cues::Facts facts;
     facts.way = way;
     facts.attempt = attempt;
-    facts.asked = !link_.resuming();
+    facts.opener = link_.resuming() ? By::itself : link_.doubtful() ? By::phrase : By::button;
     facts.opening = phase == Phase::queued || phase == Phase::reserved || phase == Phase::capture;
     facts.working = !facts.opening && phase != Phase::idle && phase != Phase::waiting;
     facts.thinking = phase == Phase::thinking;
@@ -123,19 +124,22 @@ void Conversation::poll(std::uint32_t way, bool wifi) noexcept {
     link_.follow(allowed_ ? way : 0);
     const auto sound = shared_.sound.load(std::memory_order_acquire);
     watch_sound(sound);
-    bool attempt = false;
-    const auto presses = shared_.presses.load(std::memory_order_relaxed);
+    auto attempt = cues::By::itself;
+    const auto presses = shared_.presses.load(std::memory_order_acquire);
     if (presses != presses_) {
         presses_ = presses; // Two presses in one pass are one.
-        attempt = !link_.online();
+        attempt = link_.online() ? attempt : cues::By::button;
         if (sound == Shared::Sound::running) {
-            link_.talk();
+            link_.talk(milliseconds(clock_.now().us) -
+                       shared_.pressed_ms.load(std::memory_order_relaxed));
         }
     }
     // What the session cannot take now is forgotten, because a late start surprises.
     const auto wake = shared_.wake.exchange(0, std::memory_order_relaxed);
     if (wake != 0 && sound == Shared::Sound::running) {
-        attempt = attempt || !link_.online();
+        if (!link_.online() && attempt == cues::By::itself) {
+            attempt = cues::By::phrase;
+        }
         take_wake(wake);
     }
     if (sound != Shared::Sound::running) {
@@ -228,11 +232,13 @@ void FrontPart::pressed(const hal::ButtonEvent &event) noexcept {
     }
     if (event.edge == hal::ButtonEdge::pressed) {
         key_.press(event.observed_at);
+        pressed_ms_ = milliseconds(event.observed_at.us);
         const auto now = clock_.now();
         screen_.touch(now);
         battery_until_us_ = now.us + battery_shown_us;
     } else if (key_.release(event.observed_at)) {
-        shared_.presses.fetch_add(1, std::memory_order_relaxed);
+        shared_.pressed_ms.store(pressed_ms_, std::memory_order_relaxed);
+        shared_.presses.fetch_add(1, std::memory_order_release);
     }
 }
 

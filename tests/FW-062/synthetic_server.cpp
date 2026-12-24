@@ -412,7 +412,8 @@ struct SyntheticServer::State {
 
     void endpoint() {
         const auto boundary = streams.boundary(Sender::device);
-        wire::ListenClose close{"endpoint", boundary.packets, boundary.samples};
+        wire::ListenClose close{plan().timeout ? "timeout" : "endpoint", boundary.packets,
+                                boundary.samples};
         if (plan().bad_endpoint) {
             close.packets += 500;
         } else if (streams.close(Sender::server, turn, upload, close) != wire::Status::accept) {

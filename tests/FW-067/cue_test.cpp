@@ -41,10 +41,10 @@ TEST_CASE("without a way the button and a wake phrase answer at once, and the ro
     CHECK(robot.faces.back() == app::Expression::sleeping);
 
     robot.wifi = true;
-    robot.engine.says = {1, 0};
-    REQUIRE(robot.until([&robot] { return !robot.hits.empty(); }, 1000));
-    robot.engine.says = {};
-    CHECK(sounds(robot, 50));
+    robot.rig.i2s.heard.clear();
+    robot.say();
+    robot.run(300);
+    CHECK_FALSE(sounded(robot)); // It may have been a false one.
     CHECK(robot.shared.notice == cues::Notice::no_internet);
 
     robot.way = 1;
@@ -174,4 +174,59 @@ TEST_CASE("the end of a question is heard while the robot thinks") {
     robot.press(); // The same again, so a cancel takes no later cue away.
     REQUIRE(robot.reaches(Phase::thinking));
     CHECK(sounds(robot, 50));
+}
+
+TEST_CASE("what is said while the button is down gets into the upload") {
+    BoardRobot robot;
+    REQUIRE(robot.online());
+    robot.run(700);
+    for (const std::uint32_t held : {0U, 100U, 400U, 690U}) {
+        CAPTURE(held);
+        robot.press(held);
+        REQUIRE(robot.reaches(Phase::capture));
+        const auto before = robot.value_of("listen_open");
+        const auto wanted = std::min<std::int64_t>(16 * held, 8000);
+        CHECK(before >= wanted - 16);
+        CHECK(before <= std::min<std::int64_t>(wanted + 16 * 60, 8000));
+        robot.press();
+        REQUIRE(robot.reaches(Phase::idle));
+        robot.run(1500);
+    }
+    CHECK(robot.server.violations.empty());
+}
+
+TEST_CASE("a tap that went down in the tail of a cue keeps what is clean") {
+    BoardRobot robot{ending("empty")};
+    REQUIRE(robot.online());
+    robot.press();
+    REQUIRE(robot.until([&robot] { return robot.talk->link().counts().empty == 1; }));
+    robot.run(230 + 400); // The cue, its tail and some more.
+    robot.press(350);
+    REQUIRE(robot.reaches(Phase::capture));
+    const auto before = robot.value_of("listen_open");
+    CHECK(before >= 16 * 100);
+    CHECK(before <= 16 * 260);
+    CHECK(robot.server.violations.empty());
+}
+
+TEST_CASE("a wake phrase that nobody meant ends without a sound and without a word") {
+    for (const bool tapped : {false, true}) {
+        CAPTURE(tapped);
+        Plan plan = ending("empty");
+        plan.turns[0].timeout = true;
+        BoardRobot robot{plan};
+        REQUIRE(robot.online());
+        robot.run(700);
+        robot.rig.i2s.heard.clear();
+        robot.say();
+        REQUIRE(robot.reaches(Phase::capture));
+        if (tapped) {
+            robot.press();
+        }
+        REQUIRE(robot.until([&robot] { return robot.talk->link().counts().empty == 1; }));
+        CHECK(robot.talk->link().counts().questions == 0);
+        CHECK(robot.shared.notice == (tapped ? cues::Notice::unclear : cues::Notice::none));
+        robot.run(300);
+        CHECK(sounded(robot) == tapped);
+    }
 }

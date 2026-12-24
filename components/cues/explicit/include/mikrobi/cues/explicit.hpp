@@ -30,11 +30,14 @@ constexpr bool error(Notice notice) noexcept {
     return notice != Notice::none && notice != Notice::unclear;
 }
 
+// Who wanted a turn. A wake phrase may be a false one, so it alone makes no sound.
+enum class By : std::uint8_t { itself, phrase, button };
+
 // The session as the owner sees it after each pass. The counts only grow.
 struct Facts {
     Way way{};
-    bool attempt{};  // The button or a wake phrase wanted a turn in this pass and got none.
-    bool asked{};    // The user opened the latest turn. False if the robot listened on by itself.
+    By attempt{};    // Who wanted a turn in this pass and got none. `itself` for nobody.
+    By opener{};     // Of the latest turn. Who confirms a phrase with the button is the opener.
     bool opening{};  // The microphone is open for a question or will be next.
     bool working{};  // From the end of the question to the end of the turn.
     bool thinking{}; // The part of it before any reply.

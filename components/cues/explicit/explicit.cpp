@@ -40,22 +40,30 @@ bool Explicit::over(const Facts &facts, std::uint64_t now_us) const noexcept {
 
 std::optional<Cue> Explicit::judge(const Facts &facts, std::uint64_t now_us) noexcept {
     question_ = question_ || facts.questions != seen_.questions;
-    if (facts.broken != seen_.broken || (facts.attempt && facts.way != Way::open)) {
+    const bool sure = facts.opener != By::phrase || question_;
+    const auto sorry = [](bool sounds) {
+        return sounds ? std::optional{Cue::sorry} : std::nullopt;
+    };
+    if (facts.attempt != By::itself && facts.way != Way::open) {
         tell(notice_of(facts.way), now_us);
-        return Cue::sorry;
+        return sorry(facts.attempt == By::button);
+    }
+    if (facts.broken != seen_.broken) {
+        tell(notice_of(facts.way), now_us);
+        return sorry(sure);
     }
     if (facts.failed != seen_.failed) {
         tell(Notice::failed, now_us);
         // The server has excused itself already if there was a reply.
-        return facts.replies == replies_ ? std::optional{Cue::sorry} : std::nullopt;
+        return sorry(sure && facts.replies == replies_);
     }
     if (facts.empty != seen_.empty) {
-        // A robot that listened on by itself and heard nobody just stops.
-        if (!facts.asked && !question_) {
+        // Who listened on by itself, or after a false wake, and heard nobody just stops.
+        if (facts.opener != By::button && !question_) {
             return std::nullopt;
         }
         tell(Notice::unclear, now_us);
-        return facts.asked ? std::optional{Cue::unclear} : std::nullopt;
+        return facts.opener != By::itself ? std::optional{Cue::unclear} : std::nullopt;
     }
     if (over(facts, now_us)) {
         notice_ = Notice::none;
