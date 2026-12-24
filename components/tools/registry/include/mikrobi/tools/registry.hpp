@@ -36,7 +36,8 @@ class Device {
 // body under the ID is `invalid`.
 //
 // `audio.set` names the revision that its sender has seen. If the wanted values have changed since,
-// it is refused. During a question or a reply it is over at once and says that the value waits.
+// it is refused. During a question or a reply a new hearing is over at once and says that the value
+// waits, and a new look is in force as always.
 //
 // Nothing here waits. A job that has no outcome at its deadline is `unknown`, and a later end
 // changes nothing. The ledger lives in memory and outlives a session, but no restart.
@@ -94,7 +95,7 @@ class Registry {
     struct Reply {
         Id id;
         wire::Text status;
-        std::array<char, 704> data{}; // Of all knobs with their limits.
+        std::array<char, 1024> data{}; // Of all knobs with their limits.
         std::size_t size = 0;
     };
 

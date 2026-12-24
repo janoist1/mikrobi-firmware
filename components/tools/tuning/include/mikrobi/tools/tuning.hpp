@@ -10,15 +10,20 @@
 
 namespace mikrobi::tools {
 
-// What the owner may change in the hearing of a running robot.
+// What the owner may change in a running robot: how it hears, and what its face looks like.
 enum class Knob : std::uint8_t {
     speech_gain, // Of what the server gets, on top of the amplifier of the codec.
     hold,        // How long the robot hears nothing after its own sound.
     wake_gain,   // Of what the wake models get.
     wake_a,      // The score that a phrase has to pass. Higher means fewer hits.
     wake_b,
+    eyes, // From here on the face: 1 is classic and 2 modern.
+    mouth,
+    colors,
 };
-constexpr std::size_t knobs = 5;
+constexpr std::size_t knobs = 8;
+// A look changes at once. The hearing waits until nobody talks.
+constexpr bool is_look(Knob knob) noexcept { return knob >= Knob::eyes; }
 
 struct Limits {
     wire::Text name, unit;
@@ -51,6 +56,7 @@ class Tuning {
 
     void took(Knob knob, std::uint16_t value) noexcept;
     std::uint16_t applied(Knob knob) const noexcept { return load(applied_, knob); }
+    bool settled(Knob knob) const noexcept { return wanted(knob) == applied(knob); }
     bool settled() const noexcept; // Everything wanted is in force.
 
     // Names the wanted values: equal ones have the same number, also after a restart.

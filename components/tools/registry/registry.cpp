@@ -257,10 +257,11 @@ bool Registry::over() noexcept {
         return device_.done() == job_;
     }
     const auto &tuning = device_.tuning();
-    job.waits = !tuning.settled();
+    const bool one = job.order.what == Order::What::tune;
+    job.waits = !(one ? tuning.settled(job.order.knob) : tuning.settled());
     job.applied = tuning.applied(job.order.knob);
     job.revision = tuning.revision();
-    return !job.waits || device_.talking();
+    return !job.waits || (device_.talking() && !(one && is_look(job.order.knob)));
 }
 
 void Registry::poll(std::uint64_t now_us) noexcept {

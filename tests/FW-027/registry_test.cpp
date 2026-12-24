@@ -29,7 +29,7 @@ struct Worker final : tools::Device {
         ended = job;
     }
     tools::State now{50, {}, false};
-    tools::Tuning hearing{{300, 200, 300, 853, 0}};
+    tools::Tuning hearing{{300, 200, 300, 853, 0, 0, 0, 0}};
     bool talks = false;
     std::uint8_t asked = 0;
     std::uint32_t job = 0, ended = 0;
@@ -254,8 +254,8 @@ TEST_CASE("the longest answer about the hearing fits") {
     desk.call(std::string(64, 'x'), "audio.get", "{}");
     const auto said = desk.said();
     REQUIRE(said.size() == 1);
-    CHECK(said[0].size() < 64 + 4 + 704);
-    CHECK(said[0].find("wake_b") != std::string::npos);
+    CHECK(said[0].size() < 64 + 4 + 1024);
+    CHECK(said[0].find("colors") != std::string::npos);
     CHECK(said[0].substr(said[0].size() - 3) == "}]}");
 }
 
@@ -371,4 +371,39 @@ TEST_CASE("a hearing that nobody takes has an open end, and another session may 
     CHECK(desk.said() == Said{"a unknown"});
     desk.volume("b", 70);
     CHECK(desk.said() == Said{R"(b ok {"level":70})"});
+}
+
+TEST_CASE("a look is a choice of two, and it is in force at once even during a turn") {
+    Desk desk;
+    desk.worker.hearing.offer(tools::Knob::eyes, 1);
+    desk.worker.hearing.offer(tools::Knob::mouth, 2);
+    desk.worker.hearing.offer(tools::Knob::colors, 2);
+    desk.call("a", "audio.get", "{}");
+    CHECK(
+        desk.said()[0].find(
+            R"({"name":"eyes","unit":"style","value":1,"wanted":1,"default":1,"min":1,"max":2,"step":1},)"
+            R"({"name":"mouth","unit":"style","value":2,"wanted":2,"default":2,"min":1,"max":2,"step":1},)"
+            R"({"name":"colors","unit":"style","value":2,"wanted":2,"default":2,"min":1,"max":2,"step":1}])") !=
+        std::string::npos);
+    int id = 0;
+    for (const std::string name : {"eyes", "mouth", "colors"}) {
+        for (const std::string value : {"0", "3", "257", "65537", "\"classic\""}) {
+            CAPTURE(value);
+            const auto call = "x" + std::to_string(++id);
+            set(desk, call, R"("name":")" + name + R"(","value":)" + value);
+            CHECK(desk.said() == Said{call + " invalid"});
+        }
+    }
+    desk.worker.talks = true;
+    set(desk, "b", R"("name":"eyes","value":2)");
+    CHECK(desk.said().empty()); // The front takes it with its next step.
+    take(desk.worker.hearing);
+    CHECK(desk.said() == Said{ok(desk, "b", R"("waits":false,"value":2)")});
+
+    // A hearing that waits for the end of the turn holds up no look.
+    set(desk, "c", gain_600);
+    CHECK(desk.said() == Said{ok(desk, "c", R"("waits":true,"value":300)")});
+    set(desk, "d", R"("name":"mouth","value":1)");
+    desk.worker.hearing.took(tools::Knob::mouth, 1);
+    CHECK(desk.said() == Said{ok(desk, "d", R"("waits":false,"value":1)")});
 }

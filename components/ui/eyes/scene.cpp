@@ -1,5 +1,7 @@
 #include "mikrobi/ui/scene.hpp"
 
+#include "smooth.hpp"
+
 #include <algorithm>
 
 namespace mikrobi::ui {
@@ -10,9 +12,16 @@ bool same(Rect left, Rect right) noexcept {
            left.height == right.height;
 }
 
+bool same(const Fine &left, const Fine &right) noexcept {
+    return left.x == right.x && left.y == right.y && left.width == right.width &&
+           left.height == right.height && left.radius == right.radius && left.turn == right.turn &&
+           left.upper == right.upper && left.tilt == right.tilt && left.lower == right.lower;
+}
+
 bool same(const Shape &left, const Shape &right) noexcept {
     return left.kind == right.kind && same(left.box, right.box) && left.radius == right.radius &&
-           left.left == right.left && left.right == right.right && left.color == right.color;
+           left.left == right.left && left.right == right.right && left.color == right.color &&
+           same(left.fine, right.fine);
 }
 
 void paint_lid(const Strip &strip, const Shape &shape) noexcept {
@@ -65,13 +74,16 @@ void paint_shape(const Strip &strip, Shape shape, int origin_x) noexcept {
     case Kind::lid:
         paint_lid(strip, shape);
         break;
+    default:
+        paint_smooth(strip, shape);
+        break;
     }
 }
 
 } // namespace
 
 // Bottom up: transit line, two caption lines, then the face. The badge sits in the top right
-// corner, and an equal margin on the left keeps the face centered.
+// corner, and an equal margin on the left keeps the face centered. Below it both margins are free.
 Layout layout_for(Geometry size) noexcept {
     MIKROBI_REQUIRE(supported(size));
     const int width = size.width;
@@ -94,6 +106,10 @@ Layout layout_for(Geometry size) noexcept {
     layout.regions[badge] = jobs;
     layout.regions[caption] = words;
     layout.regions[transit] = info;
+    const int top = jobs.y + jobs.height + scale;
+    const Rect margin{scale, top, side - scale, words.y - scale - top};
+    layout.regions[left_side] = margin;
+    layout.regions[right_side] = {width - side, top, margin.width, margin.height};
     return layout;
 }
 

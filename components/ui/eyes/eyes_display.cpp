@@ -16,7 +16,7 @@ bool usable(const EyesConfig &config) noexcept {
 EyesDisplay::EyesDisplay(hal::Display &port, const hal::MonotonicClock &clock, StripPool &pool,
                          const EyesConfig &config) noexcept
     : port_(port), clock_(clock), pool_(pool), config_(config), supported_(usable(config)),
-      eyes_(supported_ ? config.size : fallback, config.seed), latest_(config.after),
+      eyes_(supported_ ? config.size : fallback, config.seed, config.style), latest_(config.after),
       due_(clock.now()), current_at_(due_) {
     invalidate();
 }
@@ -56,6 +56,13 @@ Status EyesDisplay::show(const VisibleState &state) noexcept {
     return Status::ok;
 }
 
+void EyesDisplay::dress(const Style &style) noexcept {
+    if (!(style == eyes_.style())) {
+        eyes_.dress(style);
+        dressed_ = true;
+    }
+}
+
 void EyesDisplay::poll() noexcept {
     expire();
     port_.poll();
@@ -92,7 +99,11 @@ void EyesDisplay::tick() noexcept {
 
 void EyesDisplay::begin(hal::MonotonicTime at) noexcept {
     MIKROBI_REQUIRE(!active() && !paused_);
-    drawing_ = eyes_.scene(at);
+    eyes_.draw(drawing_, at);
+    if (dressed_) {
+        dressed_ = false;
+        invalidate();
+    }
     dirty_ = stale_;
     if (empty(dirty_[0])) {
         for (std::size_t i = 0; i < region_count; ++i) {

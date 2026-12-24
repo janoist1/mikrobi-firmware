@@ -14,6 +14,9 @@ constexpr std::array<Limits, knobs> table{{
     {"wake_gain", "percent", 100, 1600, 100},
     {"wake_a", "permille", 500, 990, 5},
     {"wake_b", "permille", 500, 990, 5},
+    {"eyes", "style", 1, 2, 1},
+    {"mouth", "style", 1, 2, 1},
+    {"colors", "style", 1, 2, 1},
 }};
 } // namespace
 
@@ -78,7 +81,7 @@ void Tuning::took(Knob knob, std::uint16_t value) noexcept {
 
 bool Tuning::settled() const noexcept {
     for (std::size_t i = 0; i < knobs; ++i) {
-        if (wanted_[i].load(relaxed) != applied_[i].load(relaxed)) {
+        if (!settled(static_cast<Knob>(i))) {
             return false;
         }
     }

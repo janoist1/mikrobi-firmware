@@ -12,8 +12,19 @@
 namespace mikrobi::ui {
 
 // Disjoint screen regions. Nothing is ever drawn outside its own region, so the transit line
-// and the badge stay clear of every pose, caption and mark.
-enum Region : std::size_t { left_eye, right_eye, mark, badge, caption, transit, region_count };
+// and the badge stay clear of every pose, caption and mark. The sides are the margins beside the
+// eyes.
+enum Region : std::size_t {
+    left_eye,
+    right_eye,
+    mark,
+    badge,
+    caption,
+    transit,
+    left_side,
+    right_side,
+    region_count
+};
 
 struct Layout {
     Rect screen{};
@@ -34,20 +45,41 @@ enum class Kind : std::uint8_t {
     rounded, // A rounded rectangle with this radius.
     dome,    // Rounded only at the top.
     lid,     // Filled from the top edge down to a line from `left` to `right` rows.
+    // The smooth ones have soft edges and may be turned. See Fine for their measures.
+    eye,     // A rounded rectangle, cut by an upper lid at a slant and by a curved lower one.
+    heart,   // From here on without lids. The radius is the width of a stroke, if there is one.
+    drop,    // Its tip is at the top.
+    star,    // Four points.
+    spiral,  // A stroke, like all that follow.
+    arch,    // Open at the bottom, or at the top with a negative height.
+    chevron, // Points to the right, or to the left with a negative width.
+    zed,
+    hook, // A question mark without its dot.
+    ear,  // A bow to the right, or to the left with a negative width.
+};
+
+// Of a smooth shape, in 1/16 pixel. The center is relative to the corner of the box.
+struct Fine {
+    std::int16_t x{}, y{};
+    std::int16_t width{}, height{};
+    std::int16_t radius{};
+    std::int16_t turn{};                   // Clockwise, 1024 for a full one.
+    std::int16_t upper{}, tilt{}, lower{}; // How far the lids of an eye reach into it.
 };
 
 struct Shape {
     Kind kind{Kind::none};
-    Rect box{};
+    Rect box{}; // Nothing is painted outside, so it can cut a shape off.
     int radius{};
     int left{};
     int right{};
     std::uint16_t color{};
+    Fine fine{};
 };
 
 // Shapes are painted in order over black, then the lines.
 struct Layer {
-    std::array<Shape, 5> shapes{};
+    std::array<Shape, 8> shapes{};
     std::array<Line, 2> lines{};
 };
 

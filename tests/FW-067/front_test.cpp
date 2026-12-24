@@ -404,3 +404,30 @@ TEST_CASE("without a permission to keep settings nothing is read or written") {
     CHECK(records.writes == 1);
     CHECK(start(true, 70) == 70);
 }
+
+TEST_CASE("the front takes a new look while the robot speaks and repaints all of it") {
+    using tools::Knob;
+    Front front;
+    auto &looks = front.shared.tuning;
+    CHECK(looks.wanted(Knob::eyes) == 1);
+    CHECK(looks.wanted(Knob::mouth) == 1);
+    CHECK(looks.wanted(Knob::colors) == 1);
+    front.shared.expression = Expression::speaking;
+    front.shared.loudness = 200;
+    front.run(1000);
+    for (const auto knob : {Knob::eyes, Knob::mouth, Knob::colors}) {
+        const auto before = front.house.memory;
+        const auto transfers = front.house.transfers.size();
+        looks.want(knob, static_cast<std::uint16_t>(3 - looks.wanted(knob)));
+        front.run(2);
+        CHECK(looks.settled()); // The next step takes it.
+        front.run(200);
+        CHECK(front.house.memory != before);
+        CHECK(front.house.transfers.size() - transfers >= 40); // The whole screen.
+    }
+    looks.want(Knob::hold, 400);
+    looks.want_factory();
+    front.run(2);
+    CHECK(looks.settled());
+    CHECK(looks.applied(Knob::eyes) == 1);
+}
