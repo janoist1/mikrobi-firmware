@@ -99,6 +99,8 @@ class Link final : private wss::Session, private session::Speaker {
     bool reopening() const noexcept { return advice_.has_value(); }
     // The latest start came from the advice of the server and not from the user.
     bool resuming() const noexcept { return resuming_; }
+    // It came from the press that stopped a reply. Maybe the user only wanted silence.
+    bool stopped() const noexcept { return stopped_; }
     // It came from a detector, which may be wrong, and nobody has pressed the button since.
     bool doubtful() const noexcept { return doubtful_; }
     std::uint64_t next_due() const noexcept;
@@ -138,6 +140,7 @@ class Link final : private wss::Session, private session::Speaker {
         Opener opener;
         std::uint64_t mark{};  // Where speech starts, on the capture clock.
         bool detected = false; // By a detector.
+        bool stops = false;    // The same press has stopped a reply.
     };
 
     // wss::Session
@@ -246,6 +249,7 @@ class Link final : private wss::Session, private session::Speaker {
     bool announced_ = false;     // The session knows the tools.
     bool detected_ = false;      // Of the wake that is being sent.
     bool resuming_ = false;      // The latest start came from advice, not from the user.
+    bool stopped_ = false;       // Or from the press that stopped a reply.
     bool doubtful_ = false;      // Or from a detector alone, at this time.
     std::uint64_t phrase_us_ = 0;
     std::deque<Message> outbox_;

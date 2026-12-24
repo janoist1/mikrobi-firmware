@@ -101,6 +101,7 @@ void Link::listen_on(std::uint64_t detected_us) noexcept {
     begin_marks(diag::Origin::resume);
     voice_.arm_resume();
     doubtful_ = false;
+    stopped_ = false;
     resuming_ =
         step(session::Start{advice, session::Origin::resume}, detected_us) == Result::accept;
 }

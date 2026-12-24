@@ -38,6 +38,7 @@ void Link::offer_wanted() noexcept {
     const auto wish = *std::exchange(wanted_, std::nullopt);
     voice_.arm(wish.mark);
     resuming_ = false;
+    stopped_ = wish.stops;
     detected_ = wish.detected;
     const auto result = std::visit([this](const auto &input) { return step(input); }, wish.opener);
     if (result == Result::retry) {
@@ -97,7 +98,7 @@ bool Link::interrupt() noexcept {
     const bool acts = cancel();
     if (turn_.state().phase == Phase::waiting) { // Not after a lost connection.
         note("talk");
-        offer({session::Start{turn_.tag()}, voice_.heard()});
+        offer({session::Start{turn_.tag()}, voice_.heard(), false, true});
     }
     return acts;
 }
