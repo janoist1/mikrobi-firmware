@@ -17,6 +17,7 @@
 #include "mikrobi/power/screen.hpp"
 #include "mikrobi/power/volume.hpp"
 #include "mikrobi/store/store.hpp"
+#include "mikrobi/tools/registry.hpp"
 #include "mikrobi/wake/detector.hpp"
 #include "mikrobi/wake/queue.hpp"
 
@@ -34,6 +35,14 @@ struct Shared {
     std::atomic<std::uint32_t> heard{0};      // Wake phrases since the start, also refused ones.
     static constexpr std::uint8_t first_volume{store::Settings{}.volume_percent};
     std::atomic<std::uint8_t> volume{first_volume}; // In percent.
+    // A volume that somebody asked for by voice: its job, and the percent in the lowest byte. The
+    // front takes it, and says which job the codec has.
+    std::atomic<std::uint32_t> asked{0};
+    std::atomic<std::uint32_t> obeyed{0};
+    // The battery in percent, plus `external` with the cable, or `unmeasured`.
+    static constexpr std::uint8_t external = 128;
+    static constexpr std::uint8_t unmeasured = 255;
+    std::atomic<std::uint8_t> battery{unmeasured};
     // The latest wake that the session has not taken: twice the block that ended it, plus the
     // model. Zero for none. 32 bits, because the chip has no larger atomics. The block may wrap.
     std::atomic<std::uint32_t> wake{0};
@@ -66,6 +75,18 @@ Vitals vitals(const Shared &shared, const app::RemoteVoice &remote,
 // never ends does not keep the robot offline, so there is a limit.
 bool radio_may_start(const Shared &shared, hal::MonotonicTime since,
                      hal::MonotonicTime now) noexcept;
+
+// What the server may ask of the robot itself, for the session task.
+class Controls final : public tools::Device {
+  public:
+    explicit Controls(Shared &shared) noexcept : shared_(shared) {}
+    tools::State state() const noexcept override;
+    void set_volume(std::uint8_t percent, std::uint32_t job) noexcept override;
+    std::uint32_t done() const noexcept override;
+
+  private:
+    Shared &shared_;
+};
 
 // The session on a network that comes and goes. A turn starts with the button or
 // with a wake phrase. The phrase itself is not uploaded, but what follows it is.
@@ -110,6 +131,8 @@ class Conversation {
     Shared &shared_;
     const bool allowed_;
     bool broken_ = false; // The sound, as last told.
+    Controls controls_{shared_};
+    tools::Registry tools_{controls_};
     app::Link link_;
     app::Mood mood_;
     cues::Explicit cues_{quiet};
@@ -230,6 +253,7 @@ class FrontPart {
 
     void pressed(const hal::ButtonEvent &event) noexcept;
     void turn_volume(std::uint64_t now) noexcept;
+    void obey(std::uint64_t now) noexcept;
     void apply_volume(std::uint64_t now) noexcept;
     void watch_battery(hal::MonotonicTime now) noexcept;
     void watch_people(hal::MonotonicTime now) noexcept;
@@ -249,6 +273,7 @@ class FrontPart {
     power::Light light_ = power::Light::on;
     std::optional<View> shown_{};
     std::optional<std::uint8_t> applied_{}; // The volume in the codec that runs.
+    std::uint32_t asked_ = 0;               // The latest one taken from Shared.
     std::uint32_t pressed_ms_ = 0;          // The button, for the last time.
     bool reading_ = false;
     bool warned_ = false; // Once for each time that the battery gets low.

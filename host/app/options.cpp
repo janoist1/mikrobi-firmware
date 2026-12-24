@@ -124,6 +124,10 @@ Taken value(const std::string &name, const std::string &text, Options &out) {
         std::uint32_t seed = 0;
         good = number(text, seed, 1U, 0x7ffffffeU);
         out.seed = seed;
+    } else if (name == "--battery") {
+        std::uint8_t percent = 0;
+        good = number(text, percent, std::uint8_t{0}, std::uint8_t{100});
+        out.battery = percent;
     } else if (name == "--tail-ms") {
         good = number(text, out.tail_ms, 0U, 2000U);
     } else if (name == "--time-limit-ms") {
@@ -236,6 +240,7 @@ const char *const usage_text =
     "  --up-ms, --down-ms     acceptable frame durations, most preferred first (20,60)\n"
     "  --seed N               repeatable jitter, masks and backoff instead of host entropy\n"
     "  --tail-ms N            acoustic tail after playback (200)\n"
+    "  --battery N            what the robot reports in percent, nothing without it\n"
     "  --time-limit-ms N      give up after this time\n"
     "  --manual               push to talk, only finish ends the capture\n"
     "  --no-resume            never offer the previous session\n"
@@ -272,6 +277,7 @@ const char *const output_text =
     "  peer_cancel          the server cancelled the turn\n"
     "  speech_lost, retry_capture  the writer was too slow for the microphone\n"
     "  open_withdrawn       an opener never left, so the session starts again\n"
+    "  tool_result          the answer to a call of the server, value: 1 if it is ok\n"
     "  error                a recoverable error of the server, value: retry_ms\n"
     "  eyes_*               the expression changed: neutral, attention, listening, thinking,\n"
     "                       buffering, speaking, sleeping, error. Sampled once per pass\n"
@@ -289,6 +295,7 @@ const char *const output_text =
     "  speech_lost, withdrawn_opens, transport_aborts, writer_overflows\n"
     "  last_close_code              the last close code that the robot decided\n"
     "  capture_gaps, underruns, played_samples\n"
+    "  volume                       in percent, at the end\n"
     "  played_digest                FNV-1a of the played PCM16, 16 hexadecimal digits\n"
     "\n"
     "exit     0 the scenario or the user ended the run, whatever became of its turns\n"

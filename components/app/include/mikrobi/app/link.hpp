@@ -13,6 +13,7 @@
 #include "mikrobi/app/marker.hpp"
 #include "mikrobi/app/voice.hpp"
 #include "mikrobi/session/limits.hpp"
+#include "mikrobi/tools/registry.hpp"
 #include "mikrobi/wss/client.hpp"
 
 namespace mikrobi::app {
@@ -26,6 +27,7 @@ namespace mikrobi::app {
 //  2. Transport loss, then the turn timer.
 //  3. The outbox moves to the client, first in, first out. A nonempty outbox blocks the turn.
 //  4. Playback, the queued start and the upload run while the writer has room.
+//  5. The tools say one thing if it has room left, so they never hold up a turn.
 class Link final : private wss::Session, private session::Speaker {
   public:
     struct Config {
@@ -50,6 +52,7 @@ class Link final : private wss::Session, private session::Speaker {
         wss::Slot tx;
         wss::Slot rx;
         diag::Recorder *recorder = nullptr;
+        tools::Registry *tools = nullptr; // Offered to the server if there is one.
     };
     Link(const Ports &ports, Config config, Random random);
     ~Link() override = default;
@@ -187,12 +190,15 @@ class Link final : private wss::Session, private session::Speaker {
     void playback() noexcept;
     void open_capture() noexcept;
     void capture() noexcept;
+    void take_call(const wire::Event *event) noexcept;
+    void serve_tools() noexcept;
     bool writable() const noexcept;
 
     const hal::MonotonicClock &clock_;
     Voice &voice_;
     Observer &observer_;
     Marker marker_;
+    tools::Registry *const tools_;
     const Config config_;
     const Random random_;
     Line line_;
@@ -221,6 +227,7 @@ class Link final : private wss::Session, private session::Speaker {
     wss::Decision decision_;
 
     std::optional<Wish> wanted_; // A start that waits for the last turn to settle.
+    bool announced_ = false;     // The session knows the tools.
     bool detected_ = false;      // Of the wake that is being sent.
     bool resuming_ = false;      // The latest start came from advice, not from the user.
     bool doubtful_ = false;      // Or from a detector alone, at this time.

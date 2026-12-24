@@ -1,0 +1,6 @@
+get_filename_component(tools_repo "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+add_executable(tools_test registry_test.cpp)
+target_include_directories(tools_test SYSTEM PRIVATE "${tools_repo}/third_party/doctest")
+target_link_libraries(tools_test PRIVATE mikrobi::tools_registry platform_test_main)
+include("${tools_repo}/third_party/doctest/doctest.cmake")
+doctest_discover_tests(tools_test TEST_PREFIX "tools::" PROPERTIES TIMEOUT 20)

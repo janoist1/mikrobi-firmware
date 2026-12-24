@@ -3,6 +3,7 @@ components/app/line.cpp
 components/app/link.cpp
 components/app/link_actions.cpp
 components/app/link_intents.cpp
+components/app/link_tools.cpp
 components/app/mood.cpp
 components/app/remote_voice.cpp
 components/app/voice_path.cpp
@@ -52,6 +53,7 @@ components/startup/startup.cpp
 components/store/record.cpp
 components/store/record_storage.cpp
 components/store/store.cpp
+components/tools/registry/registry.cpp
 components/ui/boot/boot.cpp
 components/ui/eyes/eyes.cpp
 components/ui/eyes/eyes_display.cpp

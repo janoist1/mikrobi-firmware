@@ -111,6 +111,8 @@ void Link::apply(const session::Action &action, const wire::Event *event) noexce
     case Effect::end:
     case Effect::complete:
         return apply_reply(action, event);
+    case Effect::call:
+        return take_call(event);
     default:
         return apply_control(action);
     }
@@ -292,7 +294,7 @@ void Link::apply_control(const session::Action &action) noexcept {
         note("retry_capture");
         send(wss::Kind::control, {}, action.detail);
         break;
-    default: // No tools, hints or notices are offered. Disconnect has no work of its own.
+    default: // No hints or notices are offered. Disconnect has no work of its own.
         break;
     }
 }
@@ -309,6 +311,10 @@ void Link::ended() noexcept {
     fault_.reset();
     advice_.reset();
     wanted_.reset();
+    announced_ = false;
+    if (tools_ != nullptr) {
+        tools_->close();
+    }
     counts_.disconnects += stopping_us_ ? 0U : 1U; // Our own goodbye is not a loss.
     note("offline", 0, 0, previous_turn_);
 }

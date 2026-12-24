@@ -118,6 +118,7 @@ void report(const app::Robot &robot, std::uint64_t elapsed_us, int code) {
         {"capture_gaps", media.gaps()},
         {"underruns", media.underruns()},
         {"played_samples", media.played().samples()},
+        {"volume", robot.volume()},
     };
     std::printf("{\"type\":\"report\"");
     for (const auto &field : fields) {
@@ -225,6 +226,7 @@ int run(const app::Options &options, app::Inputs inputs) {
     config.seed = options.seed.value_or(1);
     config.tail_ms = options.tail_ms;
     config.run_ms = options.run_ms;
+    config.battery = options.battery;
     const auto robot = std::make_unique<app::Robot>(
         app::Robot::Parts{network, clock, microphone ? *microphone : track,
                           speaker ? *speaker : static_cast<audio::Output &>(sink), printer,

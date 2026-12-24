@@ -96,6 +96,7 @@ TEST_CASE("cancelling an unseen opener starts a new session instead of reusing i
 TEST_CASE("a wake withdrawn together with its upload counts as one withdrawal") {
     VirtualSim sim(Setup{});
     REQUIRE(sim.online());
+    REQUIRE(sim.until([&] { return !sim.server.tools.empty(); })); // Nothing else is on its way.
     sim.network.blocked = true;
     REQUIRE(sim.robot->link().wake(session::Detector::button, false));
     for (int i = 0; i < 3 && sim.robot->link().state().phase != Phase::capture; ++i) {

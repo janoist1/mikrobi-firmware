@@ -1,6 +1,7 @@
 #ifndef MIKROBI_HOST_APP_ROBOT_HPP
 #define MIKROBI_HOST_APP_ROBOT_HPP
 
+#include <algorithm>
 #include <cstdint>
 #include <random>
 
@@ -16,6 +17,18 @@ enum class Outcome : std::uint8_t {
     completed, // The scenario or the user ended the run.
     denied,    // The server or its certificate was refused, or it refused this robot.
     timed_out, // A wait of the scenario or the whole run took too long.
+};
+
+// The sim has a volume that nobody hears, and the battery that a test gives it.
+struct SimDevice final : tools::Device {
+    tools::State state() const noexcept override { return now; }
+    void set_volume(std::uint8_t percent, std::uint32_t job) noexcept override {
+        now.volume = std::max<std::uint8_t>(percent, 10); // As the button of the T25S.
+        latest = job;
+    }
+    std::uint32_t done() const noexcept override { return latest; }
+    tools::State now{50, {}, false};
+    std::uint32_t latest = 0;
 };
 
 // One sim robot. A single owner calls poll at least every 10 ms and whenever next_due has passed
@@ -35,10 +48,11 @@ class Robot {
     };
     struct Config {
         Link::Config link;
-        std::vector<Step> steps;     // Empty for an interactive run.
-        std::uint32_t seed = 1;      // Scenario jitter only.
-        std::uint32_t tail_ms = 200; // Acoustic tail after playback.
-        std::uint64_t run_ms = 0;    // End the run after this time, zero for no limit.
+        std::vector<Step> steps;               // Empty for an interactive run.
+        std::uint32_t seed = 1;                // Scenario jitter only.
+        std::uint32_t tail_ms = 200;           // Acoustic tail after playback.
+        std::optional<std::uint8_t> battery{}; // In percent, on battery.
+        std::uint64_t run_ms = 0;              // End the run after this time, zero for no limit.
     };
     Robot(const Parts &parts, Config config, Link::Random random);
 
@@ -50,6 +64,7 @@ class Robot {
     Link &link() noexcept { return link_; }
     const Link &link() const noexcept { return link_; }
     const Media &media() const noexcept { return media_; }
+    std::uint8_t volume() const noexcept { return device_.now.volume; }
     Outcome outcome() const noexcept { return outcome_; }
     std::size_t steps_done() const noexcept { return step_; }
     // Steps that could not do anything, such as a press without a session.
@@ -72,6 +87,8 @@ class Robot {
     Track *const track_;
     const Config config_;
     Media media_;
+    SimDevice device_;
+    tools::Registry tools_{device_};
     Link link_;
     std::minstd_rand random_;
 

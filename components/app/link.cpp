@@ -28,7 +28,8 @@ bool outputs(Phase phase) noexcept {
 
 Link::Link(const Ports &ports, Config config, Random random)
     : clock_(ports.clock), voice_(ports.voice), observer_(ports.observer), marker_(ports.recorder),
-      config_(std::move(config)), random_(std::move(random)), line_(ports.network, ports.tx.data),
+      tools_(ports.tools), config_(std::move(config)), random_(std::move(random)),
+      line_(ports.network, ports.tx.data),
       client_(line_, ports.clock, *this, config_.endpoint, ports.tx, ports.rx) {}
 
 bool Link::random(std::uint8_t *out, std::size_t length) noexcept { return random_(out, length); }
@@ -51,6 +52,9 @@ wss::Bytes Link::hello() noexcept {
         if (!previous_sid_.empty()) {
             offer_.resume = wire::Resume{previous_sid_, previous_turn_, {}};
         }
+    }
+    if (tools_ != nullptr) {
+        offer_.caps.items[offer_.caps.size++] = "tools";
     }
     std::size_t length = 0;
     [[maybe_unused]] const auto status =
@@ -377,6 +381,7 @@ void Link::poll() noexcept {
     if (limits_.expired(turn_.state(), now())) {
         abort_turn(session::Cause::timeout, now());
     }
+    serve_tools();
     flush();
     settle_abort();
 }

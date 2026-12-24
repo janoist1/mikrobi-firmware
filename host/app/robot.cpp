@@ -14,9 +14,12 @@ Robot::Robot(const Parts &parts, Config config, Link::Random random)
     : clock_(parts.clock), observer_(parts.observer), face_(parts.face), track_(parts.track),
       config_(std::move(config)), media_(parts.clock, parts.input, parts.output,
                                          hal::SampleDuration{std::uint64_t{16} * config_.tail_ms}),
-      link_({parts.network, parts.clock, media_, parts.observer, parts.tx, parts.rx}, config_.link,
-            std::move(random)),
-      random_(config_.seed) {}
+      link_({parts.network, parts.clock, media_, parts.observer, parts.tx, parts.rx, nullptr,
+             &tools_},
+            config_.link, std::move(random)),
+      random_(config_.seed) {
+    device_.now.battery = config_.battery;
+}
 
 std::uint64_t Robot::next_due() const noexcept {
     return std::min(link_.next_due(), next_audio_us_);

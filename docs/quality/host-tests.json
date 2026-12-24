@@ -786,7 +786,19 @@
     "wake::an engine with one model never asks for the second",
     "wake::a full queue drops the newest block and the detector sees the gap",
     "wake::two tasks share the queue without a torn block",
-    "wake::the detector allocates nothing after its start"
+    "wake::the detector allocates nothing after its start",
+    "tools::status tells the volume, and the battery only if it is measured",
+    "tools::the same call runs once, and another body under its ID is refused",
+    "tools::wrong arguments and unknown methods touch nothing",
+    "tools::a job has until its deadline and not a microsecond longer",
+    "tools::a call that was read after its deadline does not begin",
+    "tools::a stuck job delays no read, refuses a second one and is over at its deadline",
+    "tools::a new session gets no result of the old one, but may ask for it",
+    "tools::results that nobody takes and a full ledger are bounded",
+    "board_robot::the server hears what this robot can do, and its volume and battery",
+    "board_robot::a volume by voice reaches the codec during a reply, shows and disturbs nothing",
+    "board_robot::a codec that does not answer leaves the outcome open and the turn alone",
+    "board_robot::a job outlives its session, and the next one may ask for its outcome"
   ],
   "doctest_prefixes": {
     "hal_test": "hal::",
@@ -815,6 +827,7 @@
     "tests/FW-013/wake_test": "wake::",
     "tests/FW-024/power_test": "power::",
     "tests/FW-026/cues_test": "cues::",
+    "tests/FW-027/tools_test": "tools::",
     "tests/FW-067/board_robot_test": "board_robot::",
     "tests/FW-067/ports_test": "ports::"
   },

@@ -64,7 +64,9 @@ class SyntheticServer {
     // What the robot did, in order, without times.
     std::vector<std::string> trace;
     std::vector<std::string> violations;
-    unsigned late_packets = 0; // Upload packets of a stream that was over.
+    std::vector<std::string> tools;   // As the robot offered them in this session.
+    std::vector<std::string> results; // ID, status and data of each result.
+    unsigned late_packets = 0;        // Upload packets of a stream that was over.
     std::uint64_t upload_digest() const;
     std::uint64_t upload_samples() const; // Decoded, over all turns.
     double upload_peak() const;           // Of the decoded speech, 0 to 1.
@@ -73,6 +75,8 @@ class SyntheticServer {
     unsigned masked_keys() const;
 
     Plan plan;
+    void call(const std::string &id, const std::string &name, const std::string &args,
+              std::uint32_t ttl_ms = 2000);
     void send_text(const std::string &text); // Raw, for malformed messages.
 
     void begin_silent_reply(); // Open a reply stream and send nothing on it.

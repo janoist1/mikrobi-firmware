@@ -131,6 +131,7 @@ struct SyntheticServer::State {
         log("hello up=" + std::to_string(ack.up) + " down=" + std::to_string(ack.down) +
             " resume=" + offered + " " + std::string(ack.resume_state));
         ++session;
+        self.tools.clear();
         sid = "session-" + std::to_string(session);
         turn = playback = upload = packets = ended_turn = 0;
         capturing = replying = waiting_drain = false;
@@ -361,6 +362,12 @@ struct SyntheticServer::State {
             }
         } else if (const auto *error = std::get_if<wire::Error>(&event.body)) {
             log("error " + std::string(error->code) + (event.turn ? " turn" : ""));
+        } else if (const auto *offer = std::get_if<wire::Capabilities>(&event.body)) {
+            const auto &names = offer->tools;
+            self.tools.assign(names.items.begin(), names.items.begin() + names.size);
+        } else if (const auto *result = std::get_if<wire::Result>(&event.body)) {
+            self.results.push_back(std::string(result->id) + " " + std::string(result->status) +
+                                   (result->data ? " " + std::string(result->data->json) : ""));
         } else if (const auto *bye = std::get_if<wire::Goodbye>(&event.body)) {
             log("goodbye " + std::string(bye->reason));
         } else {
@@ -490,6 +497,11 @@ void SyntheticServer::step(std::uint64_t now_us) {
     if (!state_->sid.empty()) {
         state_->reply();
     }
+}
+
+void SyntheticServer::call(const std::string &id, const std::string &name, const std::string &args,
+                           std::uint32_t ttl_ms) {
+    state_->send(0, 0, wire::Call{id, name, {args}, ttl_ms});
 }
 
 void SyntheticServer::send_text(const std::string &text) { output += server_frame(true, text); }

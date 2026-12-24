@@ -26,6 +26,7 @@ struct Options {
     std::optional<std::uint32_t> seed;
     std::uint32_t tail_ms = 200;
     std::uint64_t run_ms = 0;
+    std::optional<std::uint8_t> battery;
     bool resume = true, follow = true, manual = false, events = false, help = false;
     bool staging = false; // Allow a server that is not on this machine.
     bool window = false, microphone = false, speaker = false;

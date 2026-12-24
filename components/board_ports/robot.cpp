@@ -51,10 +51,32 @@ bool radio_may_start(const Shared &shared, hal::MonotonicTime since,
            now.us - since.us >= audio_limit_us;
 }
 
+tools::State Controls::state() const noexcept {
+    tools::State state;
+    state.volume = shared_.volume.load(std::memory_order_relaxed);
+    const auto battery = shared_.battery.load(std::memory_order_relaxed);
+    if (battery != Shared::unmeasured) {
+        state.battery = static_cast<std::uint8_t>(battery % Shared::external);
+        state.charging = battery >= Shared::external;
+    }
+    return state;
+}
+
+void Controls::set_volume(std::uint8_t percent, std::uint32_t job) noexcept {
+    shared_.asked.store(job << 8U | percent, std::memory_order_relaxed);
+}
+
+std::uint32_t Controls::done() const noexcept {
+    return shared_.obeyed.load(std::memory_order_acquire);
+}
+
 Conversation::Conversation(const app::Link::Ports &ports, const app::Link::Config &config,
                            app::Link::Random random, Shared &shared)
     : clock_(ports.clock), voice_(ports.voice), observer_(ports.observer), shared_(shared),
-      allowed_(!config.bearer.empty()), link_(ports, config, std::move(random)) {}
+      allowed_(!config.bearer.empty()),
+      link_({ports.network, ports.clock, ports.voice, ports.observer, ports.tx, ports.rx,
+             ports.recorder, &tools_},
+            config, std::move(random)) {}
 
 void Conversation::watch_sound(Shared::Sound sound) noexcept {
     if (sound == Shared::Sound::off || broken_ == (sound == Shared::Sound::failed)) {
@@ -251,6 +273,19 @@ void FrontPart::turn_volume(std::uint64_t now) noexcept {
     }
 }
 
+void FrontPart::obey(std::uint64_t now) noexcept {
+    const auto asked = shared_.asked.load(std::memory_order_relaxed);
+    if (asked == asked_) {
+        return;
+    }
+    asked_ = asked;
+    const auto percent = static_cast<std::uint8_t>(asked & 0xffU);
+    shared_.volume.store(std::clamp(percent, power::softest, power::loudest),
+                         std::memory_order_relaxed);
+    volume_until_us_ = now + volume_shown_us;
+    screen_.touch({now});
+}
+
 // About a millisecond on the I2C bus after each change. Again after each start of the codec,
 // because the start may have written the volume from before.
 void FrontPart::apply_volume(std::uint64_t now) noexcept {
@@ -259,14 +294,17 @@ void FrontPart::apply_volume(std::uint64_t now) noexcept {
         return;
     }
     const auto volume = shared_.volume.load(std::memory_order_relaxed);
-    if (applied_ == volume || now < codec_us_) {
-        return;
-    }
-    if (board_.codec.attenuate(power::attenuation(volume)) == Status::ok) {
+    if (applied_ != volume) {
+        if (now < codec_us_) {
+            return;
+        }
+        if (board_.codec.attenuate(power::attenuation(volume)) != Status::ok) {
+            codec_us_ = now + retry_us;
+            return;
+        }
         applied_ = volume;
-    } else {
-        codec_us_ = now + retry_us;
     }
+    shared_.obeyed.store(asked_ >> 8U, std::memory_order_release);
 }
 
 void FrontPart::watch_battery(hal::MonotonicTime now) noexcept {
@@ -276,6 +314,12 @@ void FrontPart::watch_battery(hal::MonotonicTime now) noexcept {
         power::Sample sample;
         if (board_.supply.read(sample)) {
             battery_.add(sample);
+        }
+        if (const auto &measured = battery_.charge()) {
+            shared_.battery.store(
+                static_cast<std::uint8_t>(measured->percent +
+                                          (measured->external ? Shared::external : 0)),
+                std::memory_order_relaxed);
         }
         if (before && before->external != battery_.charge()->external) {
             screen_.touch(now);
@@ -367,6 +411,7 @@ void FrontPart::poll() noexcept {
     button_.poll();
     const auto now = clock_.now();
     turn_volume(now.us);
+    obey(now.us);
     apply_volume(now.us);
     watch_people(now);
     watch_battery(now);
