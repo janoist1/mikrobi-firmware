@@ -155,6 +155,7 @@ void Link::apply_stop(const session::Action &action) noexcept {
         streams_.close(Sender::device, tag.turn, tag.stream, close);
     MIKROBI_ENSURE(status == wire::Status::accept);
     voice_.close_upload();
+    ++counts_.questions;
     note("listen_stop", tag.turn, tag.stream, close.samples);
     note_level(tag.turn, tag.stream);
     send(wss::Kind::upload, {sid_, tag.turn, tag.stream, close});
@@ -165,6 +166,7 @@ void Link::apply_withdraw(const session::Action &action) noexcept {
     const auto &close = std::get<wire::ListenClose>(action.detail);
     marker_.endpoint({detected_us_});
     voice_.close_upload();
+    counts_.questions += close.reason != "timeout" ? 1U : 0U;
     purge(tag.turn, true);
     const auto status = streams_.close(Sender::server, tag.turn, tag.stream, close);
     if (wire::close_code(status) != 0) {

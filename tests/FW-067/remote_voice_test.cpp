@@ -56,6 +56,7 @@ struct Script final : app::Voice {
     Status next = Status::ok;
     std::atomic<bool> hang{false};
     bool uploading = false;
+    std::optional<cues::Cue> cued;
 
     void stall() {
         while (hang) {
@@ -74,6 +75,7 @@ struct Script final : app::Voice {
     }
     bool deaf() const noexcept override { return false; }
     void upload(wire::Count) noexcept override {}
+    void cue(cues::Cue what) noexcept override { cued = what; }
     CaptureStatus encode(app::Upload &out) noexcept override {
         ++calls;
         stall();
@@ -156,6 +158,8 @@ TEST_CASE("every call crosses to the audio task and back") {
     CHECK(remote.sounding());
     CHECK(remote.report()->played == 2);
     CHECK(remote.mute(9, 0).played == 10);
+    remote.cue(cues::Cue::sorry);
+    CHECK(tasks.voice.cued == cues::Cue::sorry);
     CHECK(remote.timeouts() == 0);
 }
 

@@ -814,6 +814,7 @@
     "tests/FW-015/startup_test": "startup::",
     "tests/FW-013/wake_test": "wake::",
     "tests/FW-024/power_test": "power::",
+    "tests/FW-026/cues_test": "cues::",
     "tests/FW-067/board_robot_test": "board_robot::",
     "tests/FW-067/ports_test": "ports::"
   },

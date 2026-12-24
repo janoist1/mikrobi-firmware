@@ -63,6 +63,7 @@ class RemoteVoice final : public Voice {
     hal::Status end(wire::MediaEnd boundary) noexcept override;
     std::optional<wire::Playout> report() noexcept override;
     Muted mute(wire::Count reported, std::uint64_t detected_us) noexcept override;
+    void cue(cues::Cue what) noexcept override;
 
   private:
     enum class Owner : std::uint8_t { caller, posted, audio, answered };
@@ -82,6 +83,7 @@ class RemoteVoice final : public Voice {
         end,
         report,
         mute,
+        cue,
     };
     struct Seen {
         std::uint64_t heard{};
@@ -98,6 +100,7 @@ class RemoteVoice final : public Voice {
         wire::Count count{};   // A stream or a report.
         wire::Header header{}; // Its payload is in the packet.
         wire::MediaEnd boundary{};
+        cues::Cue cue{};
         // What it gives. The packet serves both ways.
         bool good{};
         hal::Status status{};

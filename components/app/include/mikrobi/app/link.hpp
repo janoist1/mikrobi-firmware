@@ -83,6 +83,8 @@ class Link final : private wss::Session, private session::Speaker {
     bool online() const noexcept { return turn_.state().online; }
     bool denied() const noexcept { return client_.state() == wss::State::denied; }
     const session::State &state() const noexcept { return turn_.state(); }
+    // The latest start came from the advice of the server and not from the user.
+    bool resuming() const noexcept { return resuming_; }
     std::uint64_t next_due() const noexcept;
 
     struct Counts {
@@ -94,8 +96,9 @@ class Link final : private wss::Session, private session::Speaker {
         std::uint32_t last_close{};  // The code of the last close that the robot decided.
         // `completed` counts the outcome ok only. The others ended by turn_end as well.
         std::uint32_t empty{}, busy{}, expired{}, failed{};
-        std::uint32_t broken{};  // Turns that ended without turn_end, unless the user wanted it.
-        std::uint32_t sounded{}; // Reply streams whose first block reached the device.
+        std::uint32_t broken{};    // Turns that ended without turn_end, unless the user wanted it.
+        std::uint32_t questions{}; // Uploads that ended, but not because nobody spoke.
+        std::uint32_t sounded{};   // Reply streams whose first block reached the device.
     };
     const Counts &counts() const noexcept { return counts_; }
     const wss::Counts &transport() const noexcept { return client_.counts(); }
@@ -212,7 +215,7 @@ class Link final : private wss::Session, private session::Speaker {
 
     std::optional<Wish> wanted_; // A start that waits for the last turn to settle.
     bool detected_ = false;      // Of the wake that is being sent.
-    bool resuming_ = false;      // The queued start came from advice, not from the user.
+    bool resuming_ = false;      // The latest start came from advice, not from the user.
     std::deque<Message> outbox_;
     session::Tag cancel_tag_, cancelled_tag_;
     bool blocked_ = false;

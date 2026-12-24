@@ -185,6 +185,13 @@ Voice::Muted RemoteVoice::mute(wire::Count reported, std::uint64_t detected_us) 
     return send() ? block->muted : Muted{reported, false};
 }
 
+void RemoteVoice::cue(cues::Cue what) noexcept {
+    if (auto *block = prepare(Call::cue)) {
+        block->cue = what;
+        send(); // Without an answer there is just no sound.
+    }
+}
+
 // The audio task.
 
 void RemoteVoice::serve(Voice &voice) noexcept {
@@ -254,6 +261,9 @@ void RemoteVoice::run_reply(Voice &voice) noexcept {
         break;
     case Call::report:
         block_.report = voice.report();
+        break;
+    case Call::cue:
+        voice.cue(block_.cue);
         break;
     default:
         MIKROBI_INVARIANT(block_.call == Call::mute);

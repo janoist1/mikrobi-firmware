@@ -26,10 +26,11 @@ VoicePath::VoicePath(const hal::MonotonicClock &clock, Sound &sound, hal::Sample
                      diag::Recorder *recorder, wake::Queue *ears) noexcept
     : clock_(clock), sound_(sound), marker_(recorder),
       front_(vad_, {sound.source(), dsp::Mode::speech, sound.gain_q8()}), ears_(ears),
-      history_(tail), tail_(tail.value) {}
+      history_(tail), cues_(sound.playback(), sound, first_playback_slot), tail_(tail.value) {}
 
 bool VoicePath::configure(const Format &format) noexcept {
     close_upload();
+    end_cue();
     if (audible_) {
         mute(0, clock_.now().us); // The session is gone, and its own mute never got here.
     }
@@ -90,7 +91,8 @@ void VoicePath::captured(const hal::CapturedAudio &event) noexcept {
     dsp::Frame frame;
     if (listen({capture_base_ + event.first.value}, transfer.buffer, frame) == Status::ok) {
         mark_speech(frame.voiced);
-        if (ears_ != nullptr && !uploading_ && !audible_ && frame.first.value >= clean_) {
+        if (ears_ != nullptr && !uploading_ && !audible_ && !cueing_ &&
+            frame.first.value >= clean_) {
             ears_->push(frame.first.value, frame.wake);
         }
         [[maybe_unused]] const auto pushed =
@@ -131,6 +133,12 @@ Status VoicePath::poll() noexcept {
             break;
         }
     }
+    if (cueing_) {
+        cues_.poll();
+        if (!cues_.busy()) {
+            end_cue();
+        }
+    }
     if (!playout_) {
         sound_.playback().poll();
         return Status::ok;
@@ -155,6 +163,7 @@ Status VoicePath::poll() noexcept {
 void VoicePath::close() noexcept {
     closing_ = true;
     close_upload();
+    end_cue();
     sound_.capture().cancel({capture_generation_});
     if (audible_) {
         mute(0, clock_.now().us);
@@ -167,6 +176,7 @@ bool VoicePath::closed() const noexcept {
 
 void VoicePath::arm(std::uint64_t speech) noexcept {
     close_upload();
+    end_cue(); // It would only cost more of the beginning.
     resume_ = false;
     mark_ = speech;
 }
@@ -183,7 +193,7 @@ std::optional<wire::Count> VoicePath::open() noexcept {
     if (!resume_) {
         const auto now = heard();
         mark_ = std::max({mark_, clean_, now - std::min(now, history_reach)});
-        if (audible_ || mark_ > now) {
+        if (audible_ || cueing_ || mark_ > now) {
             return std::nullopt;
         }
     }
@@ -303,6 +313,7 @@ void VoicePath::close_upload() noexcept {
 
 Status VoicePath::begin(wire::Count stream) noexcept {
     MIKROBI_REQUIRE(playout_ && !uploading_);
+    end_cue(); // An answer never waits for it.
     const hal::Generation generation{generation_ + 1};
     const auto status = playout_->begin({generation, stream});
     if (status != Status::ok) {
@@ -332,10 +343,35 @@ Status VoicePath::end(wire::MediaEnd boundary) noexcept { return playout_->end(s
 void VoicePath::silent() noexcept {
     if (audible_) {
         audible_ = false;
-        const auto silence = heard() + capture_lag;
-        [[maybe_unused]] const auto status = history_.drain({playing_}, {silence});
-        clean_ = silence + tail_;
-        MIKROBI_ENSURE(status == Status::ok);
+        quiet();
+    }
+}
+
+// From now on nothing sounds. The capture is clean after the tail.
+void VoicePath::quiet() noexcept {
+    const auto silence = heard() + capture_lag;
+    [[maybe_unused]] const auto status = history_.drain({playing_}, {silence});
+    clean_ = silence + tail_;
+    MIKROBI_ENSURE(status == Status::ok);
+}
+
+void VoicePath::cue(cues::Cue what) noexcept {
+    end_cue();
+    const hal::Generation generation{generation_ + 1};
+    if (closing_ || uploading_ || audible_ || !sound_.idle() ||
+        history_.playback(generation) != Status::ok) {
+        return;
+    }
+    generation_ = playing_ = generation.value;
+    cueing_ = true;
+    cues_.start(what, generation);
+}
+
+void VoicePath::end_cue() noexcept {
+    if (cueing_) {
+        cues_.stop();
+        cueing_ = false;
+        quiet();
     }
 }
 

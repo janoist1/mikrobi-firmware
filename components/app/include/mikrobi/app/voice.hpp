@@ -6,6 +6,7 @@
 #include <optional>
 
 #include "mikrobi/audio/history.hpp"
+#include "mikrobi/cues/tone.hpp"
 #include "mikrobi/diagnostics/recorder.hpp"
 #include "mikrobi/wire/streams.hpp"
 
@@ -76,6 +77,10 @@ class Voice {
         bool in_time{}; // False requires a transport abort.
     };
     virtual Muted mute(wire::Count reported, std::uint64_t detected_us) noexcept = 0;
+
+    // A short sound of the robot itself. Dropped while an upload or a reply is open. A new start or
+    // reply ends it, and like a reply it never gets into an upload.
+    virtual void cue(cues::Cue what) noexcept = 0;
 };
 
 } // namespace mikrobi::app

@@ -9,6 +9,7 @@
 #include "mikrobi/app/sound.hpp"
 #include "mikrobi/app/voice.hpp"
 #include "mikrobi/audio/stream.hpp"
+#include "mikrobi/cues/player.hpp"
 #include "mikrobi/opus/codec.hpp"
 #include "mikrobi/wake/queue.hpp"
 
@@ -21,7 +22,7 @@ class VoicePath : public Voice, private opus::Meter {
   public:
     // `tail` is the acoustic tail after playback in 16 kHz samples. Everything is borrowed.
     // `ears` gets the capture before the speech gain, but nothing while an upload is open, while
-    // the robot speaks and in the tail after it. There is no interruption by voice.
+    // the robot speaks or plays a cue, and in the tail after it. There is no interruption by voice.
     VoicePath(const hal::MonotonicClock &clock, Sound &sound, hal::SampleDuration tail,
               diag::Recorder *recorder = nullptr, wake::Queue *ears = nullptr) noexcept;
     ~VoicePath() override = default;
@@ -55,6 +56,7 @@ class VoicePath : public Voice, private opus::Meter {
     bool sounding() const noexcept override { return sound_.accepted() != before_; }
     std::optional<wire::Playout> report() noexcept override;
     Muted mute(wire::Count reported, std::uint64_t detected_us) noexcept override;
+    void cue(cues::Cue what) noexcept override;
 
     std::uint64_t gaps() const noexcept { return front_.dropped_blocks(); }
     std::uint64_t underruns() const noexcept { return sound_.underruns(); }
@@ -71,6 +73,8 @@ class VoicePath : public Voice, private opus::Meter {
     hal::Status encode_frame(unsigned frame, Upload &out) noexcept;
     void measure(const std::int16_t *speech, wire::Count count) noexcept;
     void silent() noexcept;
+    void quiet() noexcept;
+    void end_cue() noexcept;
 
     const hal::MonotonicClock &clock_;
     Sound &sound_;
@@ -82,6 +86,7 @@ class VoicePath : public Voice, private opus::Meter {
     opus::Storage storage_;
     std::optional<opus::Codec> codec_;
     std::optional<audio::Playout> playout_;
+    cues::Player cues_;
     opus::Output coded_;
 
     // Capture port bookkeeping.
@@ -92,12 +97,13 @@ class VoicePath : public Voice, private opus::Meter {
 
     // Local generations never repeat, also across reconnects.
     std::uint64_t generation_ = 0;
-    std::uint64_t playing_ = 0;   // The latest playback episode.
+    std::uint64_t playing_ = 0;   // The latest playback episode, a reply or a cue.
     std::uint64_t uploading_ = 0; // Zero while no capture is open.
     audio::PlaybackStream stream_{};
     std::uint64_t before_ = 0, unheard_ = 0; // Of the speaker, when the stream began.
     bool voiced_ = false;
     bool audible_ = false; // The history still waits for the end of the sound.
+    bool cueing_ = false;  // The same for a cue. Never both.
 
     bool resume_ = false;
     std::uint64_t mark_ = 0;

@@ -22,6 +22,9 @@ components/board_ports/button_port.cpp
 components/board_ports/panel_display.cpp
 components/board_ports/robot.cpp
 components/board_ports/settings_part.cpp
+components/cues/explicit/explicit.cpp
+components/cues/explicit/player.cpp
+components/cues/explicit/tone.cpp
 components/diagnostics/command.cpp
 components/diagnostics/journal.cpp
 components/diagnostics/recorder.cpp
