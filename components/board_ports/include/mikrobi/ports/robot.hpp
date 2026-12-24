@@ -51,9 +51,14 @@ struct Shared {
     std::atomic<std::uint32_t> wake{0};
     enum class Sound : std::uint8_t { off, running, failed };
     std::atomic<Sound> sound{Sound::off};
-    // Where the start failed, or `done` for a transfer that stopped later. Written before `failed`.
+    // Where the start failed, `done` for a transfer that stopped later, or `codec_lost`. Written
+    // before `failed`.
     std::atomic<audio::driver::Step> fault{};
-    std::atomic<std::uint32_t> faults{0}; // Failed starts and stopped transfers.
+    std::atomic<std::uint32_t> faults{0}; // Failed starts, stopped transfers and lost codecs.
+    // Good starts of the audio, written before `running`, and the one whose codec the front has
+    // found dead. Only the audio task acts on it, because the codec is its own.
+    std::atomic<std::uint32_t> starts{0};
+    std::atomic<std::uint32_t> lost{0};
     // When the audio task last found the driver well. Wraps. The driver fails if either direction
     // stands still for 60 ms, and the microphone is always read.
     std::atomic<std::uint32_t> well_ms{0};
@@ -154,7 +159,8 @@ class AudioPart {
         : duplex_(duplex), clock_(clock), remote_(remote), shared_(shared), sound_(duplex, clock),
           voice_(clock, sound_, tail, recorder, ears) {}
 
-    // Blocks for up to 1.5 s. After a failure `poll` tries again every 5 s.
+    // Blocks for up to 1.5 s. After a failure `poll` tries again: three times 5 s apart, and then
+    // once a minute, until the audio has run for a minute. The error face stays in between.
     audio::driver::Outcome start() noexcept;
     // After each wait on the I2S port.
     void poll() noexcept;
@@ -176,6 +182,11 @@ class AudioPart {
     // A start blocks for up to 1.5 s, and the session fails its calls so long. In between it needs
     // enough time to go online.
     static constexpr std::uint64_t retry_us = 5'000'000;
+    static constexpr std::uint64_t slow_retry_us = 60'000'000;
+    static constexpr unsigned quick_retries = 3;
+
+    void fail(audio::driver::Step step) noexcept;
+    bool codec_lost() const noexcept;
 
     audio::driver::Duplex &duplex_;
     const hal::MonotonicClock &clock_;
@@ -183,7 +194,8 @@ class AudioPart {
     Shared &shared_;
     BoardSound sound_;
     app::VoicePath voice_;
-    std::uint64_t restart_us_ = 0;
+    std::uint64_t started_us_ = 0; // The end of the latest start, good or bad.
+    unsigned retries_ = 0;         // Since the audio last ran for a minute.
 };
 
 // The wake phrases. It only exists if there are models.
@@ -234,6 +246,9 @@ class FrontPart {
     void poll() noexcept;
     bool resting() const noexcept { return light_ == power::Light::off; }
     const std::optional<power::Charge> &charge() const noexcept { return battery_.charge(); }
+    // The codec has shown once that its registers can be read back. Until then only a missing
+    // answer counts as a fault.
+    bool codec_known() const noexcept { return codec_known_; }
     // Poll until it returns true.
     bool close() noexcept;
 
@@ -243,6 +258,8 @@ class FrontPart {
     static constexpr std::uint64_t battery_stale_us = 60'000'000; // Without a good sample.
     static constexpr std::uint64_t warning_shown_us = 8'000'000;
     static constexpr std::uint64_t retry_us = 1'000'000; // Of a codec that does not answer.
+    static constexpr std::uint64_t check_every_us = power::Battery::sample_us;
+    static constexpr unsigned lost_after = 2; // In a row. One can be a disturbed transfer.
 
     // Everything in the picture.
     struct View {
@@ -259,6 +276,7 @@ class FrontPart {
     void turn_volume(std::uint64_t now) noexcept;
     void obey(std::uint64_t now) noexcept;
     void apply_volume(std::uint64_t now) noexcept;
+    void watch_codec(std::uint64_t now) noexcept;
     void watch_battery(hal::MonotonicTime now) noexcept;
     void watch_people(hal::MonotonicTime now) noexcept;
     void set_light(hal::MonotonicTime now) noexcept;
@@ -277,8 +295,12 @@ class FrontPart {
     power::Light light_ = power::Light::on;
     std::optional<View> shown_{};
     std::optional<std::uint8_t> applied_{}; // The volume in the codec that runs.
-    std::uint32_t asked_ = 0;               // The latest one taken from Shared.
-    std::uint32_t pressed_ms_ = 0;          // The button, for the last time.
+    std::uint32_t start_ = 0;               // Of the audio, as `applied_` and the checks know it.
+    unsigned bad_checks_ = 0;               // In a row.
+    bool codec_known_ = false;
+    std::uint64_t check_us_ = 0;   // The next one.
+    std::uint32_t asked_ = 0;      // The latest one taken from Shared.
+    std::uint32_t pressed_ms_ = 0; // The button, for the last time.
     bool reading_ = false;
     bool warned_ = false; // Once for each time that the battery gets low.
     std::uint32_t heard_ = 0;

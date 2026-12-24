@@ -59,14 +59,14 @@ TEST_CASE("a hold turns the volume in the codec, shows it for a while and does n
 TEST_CASE("the volume follows a codec that starts again or does not answer") {
     Front front;
     front.run(20);
-    const auto once = front.house.transfers_i2c;
+    const auto once = front.house.writes_i2c;
     front.run(3000);
-    CHECK(front.house.transfers_i2c == once); // Nothing to do, nothing on the bus.
+    CHECK(front.house.writes_i2c == once); // Nothing to do, nothing written.
 
     front.shared.sound = ports::Shared::Sound::failed;
     front.shared.volume = 80;
     front.run(20);
-    CHECK(front.house.transfers_i2c == once);
+    CHECK(front.house.writes_i2c == once);
     front.shared.sound = ports::Shared::Sound::running;
     front.run(20);
     CHECK(front.house.left == 16);
@@ -79,9 +79,9 @@ TEST_CASE("the volume follows a codec that starts again or does not answer") {
 
     front.house.codec_dead = true;
     front.shared.volume = 90;
-    const auto before = front.house.transfers_i2c;
+    const auto before = front.house.writes_i2c;
     front.run(3000);
-    CHECK(front.house.transfers_i2c - before <= 4); // Once in a second.
+    CHECK(front.house.writes_i2c - before <= 4); // Once in a second.
     front.house.codec_dead = false;
     front.run(1100);
     CHECK(front.house.left == 8);

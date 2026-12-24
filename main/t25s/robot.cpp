@@ -342,8 +342,13 @@ void run_front(void *) {
         esp_random(),
         robot.shared};
     std::optional<power::Charge> logged;
+    bool codec_known = false;
     while (!front_task.stopping) {
         front.poll();
+        if (front.codec_known() && !codec_known) { // Without this line a reset goes unnoticed.
+            codec_known = true;
+            ESP_LOGI(tag, "the registers of the codec read back");
+        }
         if (front.charge()) {
             log_battery(*front.charge(), logged);
         }

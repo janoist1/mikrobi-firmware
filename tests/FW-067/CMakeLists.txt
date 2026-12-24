@@ -10,7 +10,7 @@ include("${ports_repo}/third_party/doctest/doctest.cmake")
 doctest_discover_tests(ports_test TEST_PREFIX "ports::" PROPERTIES TIMEOUT 20)
 
 # The whole robot on spies, next to the sim.
-add_executable(board_robot_test board_robot_test.cpp cue_test.cpp marks_test.cpp
+add_executable(board_robot_test board_robot_test.cpp codec_test.cpp cue_test.cpp marks_test.cpp
     sim_trace.cpp tools_test.cpp wake_test.cpp)
 target_include_directories(board_robot_test SYSTEM PRIVATE "${ports_repo}/third_party/doctest")
 target_include_directories(board_robot_test PRIVATE "${ports_repo}/tests" "${ports_repo}/tests/FW-061")

@@ -73,3 +73,26 @@ TEST_CASE("the set-up stops at the first error, the power-down tries every step"
           std::vector<std::pair<int, int>>{
               {0x0f, 0x34}, {0x19, 0x36}, {0x02, 0xf3}, {0x03, 0xfc}, {0x04, 0xc0}});
 }
+
+TEST_CASE("a check only passes a chip that has power and sound, and it writes nothing") {
+    Bench bench;
+    REQUIRE(bench.codec.start() == Status::ok);
+    CHECK(bench.codec.check() == Status::unavailable); // Still muted.
+    REQUIRE(bench.codec.mute(false) == Status::ok);
+    const auto writes = bench.chip.writes.size();
+    CHECK(bench.codec.check() == Status::ok);
+    for (const int number : {0x02, 0x03, 0x04, 0x19}) {
+        CAPTURE(number);
+        const int before = bench.chip.registers[number];
+        bench.chip.registers[number] = before ^ 0x04;
+        CHECK(bench.codec.check() == Status::unavailable);
+        bench.chip.registers[number] = before;
+    }
+    bench.chip.reset();
+    CHECK(bench.codec.check() == Status::unavailable);
+    bench.chip.answers_at = UINT64_MAX;
+    const auto reads = bench.chip.probes;
+    CHECK(bench.codec.check() == Status::io_error);
+    CHECK(bench.chip.probes == reads + 1); // A dead bus costs one time limit, not four.
+    CHECK(bench.chip.writes.size() == writes);
+}

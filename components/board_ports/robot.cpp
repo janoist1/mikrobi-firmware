@@ -202,34 +202,62 @@ audio::driver::Outcome AudioPart::start() noexcept {
         shared_.fault.store(outcome.step, std::memory_order_relaxed);
         shared_.faults.fetch_add(1, std::memory_order_relaxed);
     }
+    if (outcome.ok()) {
+        shared_.starts.fetch_add(1, std::memory_order_relaxed);
+    }
     // Before `running`, which `vitals` reads with it.
     shared_.well_ms.store(milliseconds(clock_.now().us), std::memory_order_relaxed);
     shared_.sound.store(outcome.ok() ? Shared::Sound::running : Shared::Sound::failed,
                         std::memory_order_release);
-    restart_us_ = clock_.now().us + retry_us;
+    started_us_ = clock_.now().us;
     return outcome;
 }
 
-// A transfer that stands still only comes back with a restart. That blocks for up to 1.7 s, but
-// there is no sound to disturb.
+void AudioPart::fail(audio::driver::Step step) noexcept {
+    shared_.faults.fetch_add(1, std::memory_order_relaxed);
+    shared_.fault.store(step, std::memory_order_relaxed);
+    shared_.sound.store(Shared::Sound::failed, std::memory_order_release);
+}
+
+// Not while a reply plays or is on its way. The codec may only have lost its bus and still sound.
+bool AudioPart::codec_lost() const noexcept {
+    if (shared_.lost.load(std::memory_order_relaxed) !=
+            shared_.starts.load(std::memory_order_relaxed) ||
+        !sound_.idle()) {
+        return false;
+    }
+    const auto expression = shared_.expression.load(std::memory_order_relaxed);
+    return expression != app::Expression::thinking && expression != app::Expression::buffering &&
+           expression != app::Expression::speaking;
+}
+
+// A transfer that stands still, or a codec that has stopped, only comes back with a restart. That
+// blocks for up to 1.7 s, but there is no sound to disturb.
 void AudioPart::poll() noexcept {
     remote_.serve(voice_);
     const auto health = duplex_.poll();
     if (health == Status::ok) {
-        shared_.well_ms.store(milliseconds(clock_.now().us), std::memory_order_relaxed);
+        const auto now = clock_.now().us;
+        shared_.well_ms.store(milliseconds(now), std::memory_order_relaxed);
+        if (codec_lost()) {
+            fail(audio::driver::Step::codec_lost);
+            duplex_.stop(); // The next passes end what is left, as after a stopped transfer.
+        } else if (now - started_us_ >= slow_retry_us) {
+            retries_ = 0;
+        }
         return;
     }
     if (health == Status::io_error &&
         shared_.sound.load(std::memory_order_relaxed) == Shared::Sound::running) {
-        shared_.faults.fetch_add(1, std::memory_order_relaxed);
-        shared_.fault.store(audio::driver::Step::done, std::memory_order_relaxed);
-        shared_.sound.store(Shared::Sound::failed, std::memory_order_release);
+        fail(audio::driver::Step::done);
     }
-    if (clock_.now().us < restart_us_ || !sound_.idle() || !sound_.capture_idle()) {
+    const auto wait = retries_ < quick_retries ? retry_us : slow_retry_us;
+    if (clock_.now().us - started_us_ < wait || !sound_.idle() || !sound_.capture_idle()) {
         return;
     }
     duplex_.stop();
     sound_.playback().poll(); // The driver starts only after all its results are taken.
+    ++retries_;
     start();
 }
 
@@ -293,6 +321,12 @@ void FrontPart::apply_volume(std::uint64_t now) noexcept {
         applied_.reset();
         return;
     }
+    const auto start = shared_.starts.load(std::memory_order_relaxed);
+    if (start != start_) { // Also after a restart that this task has slept through.
+        start_ = start;
+        applied_.reset();
+        bad_checks_ = 0;
+    }
     const auto volume = shared_.volume.load(std::memory_order_relaxed);
     if (applied_ != volume) {
         if (now < codec_us_) {
@@ -307,6 +341,27 @@ void FrontPart::apply_volume(std::uint64_t now) noexcept {
         shared_.applied.store(volume, std::memory_order_relaxed); // Before `obeyed`.
     }
     shared_.obeyed.store(asked_ >> 8U, std::memory_order_release);
+}
+
+// The I2S port runs on without a codec, so somebody has to ask it. About 2 ms on the I2C bus. A
+// chip that has never read back as written cannot be judged by its registers, and restarts would
+// not change that.
+void FrontPart::watch_codec(std::uint64_t now) noexcept {
+    if (now < check_us_ ||
+        shared_.sound.load(std::memory_order_acquire) != Shared::Sound::running) {
+        return;
+    }
+    check_us_ = now + check_every_us;
+    const auto status = board_.codec.check();
+    if (status == Status::ok || (status == Status::unavailable && !codec_known_)) {
+        codec_known_ = codec_known_ || status == Status::ok;
+        if (bad_checks_ >= lost_after) { // It is back before the audio had to act.
+            shared_.lost.store(0, std::memory_order_relaxed);
+        }
+        bad_checks_ = 0;
+    } else if (++bad_checks_ >= lost_after) {
+        shared_.lost.store(start_, std::memory_order_relaxed); // Too late if it has a new start.
+    }
 }
 
 void FrontPart::watch_battery(hal::MonotonicTime now) noexcept {
@@ -418,6 +473,7 @@ void FrontPart::poll() noexcept {
     turn_volume(now.us);
     obey(now.us);
     apply_volume(now.us);
+    watch_codec(now.us);
     watch_people(now);
     watch_battery(now);
     set_light(now);

@@ -29,6 +29,8 @@ constexpr std::uint8_t digital_on = 0x00;
 constexpr std::uint8_t muted = 0x36; // Soft ramp of 0.5 dB per 4 frames, here 32 ms for 96 dB.
 constexpr std::uint8_t audible = 0x32;
 constexpr std::uint8_t output_0_db = 0x1e;
+constexpr std::uint8_t adc_on = 0x00;
+constexpr std::uint8_t dac_on = 0x3c;
 
 // User guide 10.1, up to the volume.
 constexpr Setting power_up[]{
@@ -38,8 +40,8 @@ constexpr Setting power_up[]{
     {0x2b, 0x80},              // Both directions share the word clock.
     {0x00, 0x05},              // Play and record, reference on.
     {0x01, 0x40},              // Analog part and bias on.
-    {adc_power, 0x00},         // Inputs, ADC and microphone bias on.
-    {dac_power, 0x3c},         // DAC and all four outputs on.
+    {adc_power, adc_on},       // Inputs, ADC and microphone bias on.
+    {dac_power, dac_on},       // DAC and all four outputs on.
     {0x0a, 0x00},              // Inputs LIN1 and RIN1.
     {0x09, 0x88},              // Microphone amplifier 24 dB, its maximum.
     {0x0c, 0x0c},              // ADC: I2S, 16 bits.
@@ -63,6 +65,13 @@ constexpr Setting route[]{
     {0x31, output_0_db},
     {chip_power, digital_on},
 };
+// A chip that runs with sound. A reset powers the first three down.
+constexpr Setting running[]{
+    {chip_power, digital_on},
+    {adc_power, adc_on},
+    {dac_power, dac_on},
+    {dac_mute, audible},
+};
 // User guide 10.5.
 constexpr Setting power_down[]{
     {adc_mute, 0x34},  {dac_mute, muted}, {chip_power, digital_off},
@@ -75,10 +84,27 @@ Status Es8388::write(std::uint8_t number, std::uint8_t value) noexcept {
     return bus_.transfer(address_, data, sizeof(data), nullptr, 0, transfer_limit_us);
 }
 
-Status Es8388::probe() noexcept {
-    const std::uint8_t number = 0x00;
-    std::uint8_t value{};
+Status Es8388::read(std::uint8_t number, std::uint8_t &value) noexcept {
     return bus_.transfer(address_, &number, 1, &value, 1, transfer_limit_us);
+}
+
+Status Es8388::probe() noexcept {
+    std::uint8_t value{};
+    return read(0x00, value);
+}
+
+Status Es8388::check() noexcept {
+    for (const auto &setting : running) {
+        std::uint8_t value{};
+        const auto status = read(setting.number, value);
+        if (status != Status::ok) {
+            return status;
+        }
+        if (value != setting.value) {
+            return Status::unavailable;
+        }
+    }
+    return Status::ok;
 }
 
 Status Es8388::start() noexcept {

@@ -1,6 +1,6 @@
 # Firmware work breakdown
 
-**75 firmware tasks** · 48 h 20 min of agent effort. [Device calendar](SCHEDULE.md) · [Server and shared tasks](../../mikrobi-server/docs/TASKS.md) · [Protocol](../../mikrobi-server/docs/PROTOCOL.md) · [Measurement and rollback](../../mikrobi-server/docs/MIGRATION.md).
+**76 firmware tasks** · 49 h 20 min of agent effort. [Device calendar](SCHEDULE.md) · [Server and shared tasks](../../mikrobi-server/docs/TASKS.md) · [Protocol](../../mikrobi-server/docs/PROTOCOL.md) · [Measurement and rollback](../../mikrobi-server/docs/MIGRATION.md).
 
 ## How to take one task
 
@@ -829,6 +829,22 @@ Register capabilities, deadlines and one-shot results for status, volume, Wi-Fi 
 - **Accept** While the codec refuses a level by voice or button, `status` keeps the old one. After the recovery it tells the new one.
 - **Verify** Run the whole robot on driver spies with a write that fails once, fails for longer than the deadline and recovers, with a button change in between.
 - **Source** The review of FW-027.
+
+### FW-078 · Recover from faults in daily use
+
+**L · 60 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
+
+**Needs** FW-077 · **Lane** Control
+
+**Own** `components/board_ports/robot.cpp`, `components/app/link.cpp`
+
+**Status** Implemented on the host, see [evidence](evidence/FW-078.md). The robot is open.
+
+Notice a codec that stops while the I2S transfer runs, and start the audio again within bounds. Ask a server that refused the token again, slowly.
+
+- **Accept** The codec comes back without a person and without cutting a reply. A dead one shows the error face and is tried slowly. A repaired server needs no restart of the robot and never sees more than one attempt in five minutes.
+- **Verify** Run the whole robot on driver spies with one fault, repeated faults, a fault during a reply and a recovery.
+- **Source** The known gaps of FW-055 and FW-067.
 
 ### FW-028 · Apply live audio tuning safely
 

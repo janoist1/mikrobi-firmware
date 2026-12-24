@@ -36,6 +36,7 @@ enum class Step : std::uint8_t {
     first_blocks, // Samples flow in both directions.
     unmute,
     done,
+    codec_lost, // Not a step. For who finds out later that the codec has stopped.
 };
 
 struct Outcome {

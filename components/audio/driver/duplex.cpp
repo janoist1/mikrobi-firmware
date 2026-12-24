@@ -53,6 +53,7 @@ Status Duplex::run(Step step) noexcept {
     case Step::unmute:
         return codec_.mute(false);
     case Step::done:
+    case Step::codec_lost:
         break;
     }
     return Status::invalid;

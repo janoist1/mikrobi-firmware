@@ -31,6 +31,10 @@ class Chip final : public board::Driver {
     int probes{};
     std::uint32_t cost = 300; // Time of a transfer with an answer.
     int address{};
+    bool write_only{}; // It answers a read, but never with what was written.
+
+    // The chip loses everything and answers on, with the power registers of the datasheet.
+    void reset() { registers = {{0x02, 0xc3}, {0x03, 0xfc}, {0x04, 0xc0}, {0x19, 0x32}}; }
 
     Status transfer_i2c(std::uint8_t to, const std::uint8_t *out, std::size_t out_bytes,
                         std::uint8_t *in, std::size_t in_bytes,
@@ -40,7 +44,9 @@ class Chip final : public board::Driver {
         time += dead && absent == Status::timed_out ? timeout_us : cost;
         if (in_bytes != 0) {
             ++probes;
-            in[0] = 0x06;
+            const auto kept = registers.find(out[0]);
+            in[0] = write_only || kept == registers.end() ? 0xff
+                                                          : static_cast<std::uint8_t>(kept->second);
             return dead ? absent : Status::ok;
         }
         if (out_bytes != 2) {

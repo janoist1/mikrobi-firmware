@@ -34,7 +34,7 @@ struct House final : Spy {
     Status transfer_i2c(std::uint8_t address, const std::uint8_t *out, std::size_t out_bytes,
                         std::uint8_t *in, std::size_t in_bytes,
                         std::uint32_t timeout_us) noexcept override {
-        ++transfers_i2c;
+        writes_i2c += in_bytes == 0 ? 1 : 0;
         const bool right_side = out_bytes == 2 && out[0] == 0x1b;
         if (codec_dead || (right_side && right_failures > 0)) {
             right_failures -= right_side && right_failures > 0 ? 1 : 0;
@@ -56,17 +56,19 @@ struct House final : Spy {
     int right = -1;
     int right_failures = 0; // So many writes of the right side fail, after the left one worked.
     int light = -1;
-    int transfers_i2c = 0;
+    int writes_i2c = 0;
     bool codec_dead = false;
 };
 
 struct Front {
-    explicit Front(ports::Shared *with = nullptr) : shared(with != nullptr ? *with : own) {
+    explicit Front(ports::Shared *with = nullptr, audio::driver::Es8388 *chip = nullptr)
+        : shared(with != nullptr ? *with : own) {
         const board::Painter painter{
             nullptr, [](void *, std::uint16_t *, std::uint16_t, std::uint16_t) noexcept {}};
         REQUIRE(board.start(painter, {pool[0].data(), pool[0].size()}).ok());
         shared.sound = ports::Shared::Sound::running;
-        part.emplace(ports::FrontPart::Board{board, panel, codec, supply}, clock, pool, 1, shared);
+        part.emplace(ports::FrontPart::Board{board, panel, chip != nullptr ? *chip : codec, supply},
+                     clock, pool, 1, shared);
     }
     ~Front() {
         for (int i = 0; i < 100 && !part->close(); ++i) {
